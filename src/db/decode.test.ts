@@ -36,10 +36,10 @@ describe('decodeJsonb', () => {
 });
 
 describe('encodeJsonbParam', () => {
-  it('produces parseable JSON text once', () => {
-    const encoded = encodeJsonbParam({ hello: 'world' });
-    expect(typeof encoded).toBe('string');
-    expect(JSON.parse(encoded)).toEqual({ hello: 'world' });
+  it('passes objects through for ::jsonb binding (no pre-stringify)', () => {
+    const value = { hello: 'world', nested: { n: 1 } };
+    expect(encodeJsonbParam(value)).toEqual(value);
+    expect(encodeJsonbParam(null)).toBeNull();
   });
 });
 

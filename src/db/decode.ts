@@ -65,12 +65,13 @@ export function decodeJsonb<T>(value: unknown): T | undefined {
   return undefined;
 }
 
-/** Encode for INSERT … $n::jsonb across node-pg and postgres.js. */
-export function encodeJsonbParam(value: unknown): string {
-  // Always send a JSON text parameter; drivers + ::jsonb cast once.
-  // Passing a pre-stringified value avoids postgres.js re-encoding objects as
-  // nested JSON strings when using sql.unsafe.
-  return JSON.stringify(value);
+/**
+ * Encode for INSERT … $n::jsonb across node-pg and postgres.js.
+ * Pass the JS value through. Pre-stringifying caused double-encoded jsonb
+ * strings under postgres.js `unsafe` (jsonb_typeof = 'string').
+ */
+export function encodeJsonbParam(value: unknown): unknown {
+  return value ?? null;
 }
 
 /**

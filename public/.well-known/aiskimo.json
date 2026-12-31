@@ -15,38 +15,30 @@
   "terms": "https://aiskimo.com/terms",
 
   "mcp": {
-    "package": "aiskimo-mcp",
-    "source": "https://github.com/Mohitu/aiskimo/tree/main/mcp",
+    "registryName": "com.aiskimo/aiskimo",
+    "serverJson": "https://aiskimo.com/server.json",
     "setup": "https://aiskimo.com/mcp",
-    "transport": "stdio",
-    "env": {
-      "AISKIMO_ORIGIN": "https://aiskimo.com"
-    },
+    "transport": "streamable-http",
+    "url": "https://aiskimo.com/api/mcp",
+    "sseBridge": "https://aiskimo.com/mcp/sse",
+    "domainVerification": "https://aiskimo.com/.well-known/mcp-registry-auth",
     "tools": [
       {
-        "name": "aiskimo_trust_search",
-        "aliases": ["search"],
+        "name": "search",
         "summary": "Search/list Trust Index listings with Security and Trust scores."
       },
       {
-        "name": "aiskimo_trust_get",
-        "aliases": ["lookup"],
+        "name": "lookup",
         "summary": "Lookup one listing by slug with per-check evidence."
       },
       {
-        "name": "aiskimo_check_before_install",
-        "aliases": ["check-before-install"],
+        "name": "check_before_install",
         "summary": "Pass/caution/block/unknown verdict for a URL or listing slug before install."
       },
       {
-        "name": "aiskimo_trust_submit",
-        "aliases": ["submit"],
+        "name": "submit",
         "summary": "Submit a listing; automated checks run; pending moderation."
       }
-    ],
-    "alsoAvailable": [
-      "aiskimo_trust_recheck",
-      "aiskimo_request_review"
     ]
   },
 

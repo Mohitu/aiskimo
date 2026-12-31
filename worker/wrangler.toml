@@ -32,6 +32,7 @@ run_worker_first = [
   "/about",
   "/submit",
   "/mcp",
+  "/mcp/sse",
   "/archive",
   "/archive/*",
   "/agent-security",
@@ -44,6 +45,7 @@ run_worker_first = [
   "/llms.txt",
   "/llms-full.txt",
   "/robots.txt",
+  "/server.json",
   "/badge/*",
   "/api/*",
   "/.well-known/*",
@@ -66,8 +68,8 @@ PUBLIC_ORIGIN = "https://aiskimo.com"
 # Runtime still no-ops if env.AISKIMO_AE is missing.
 #
 # Free-plan write budget (Cloudflare Workers Analytics Engine): treat as ~100,000 writes/day.
-# The Worker samples successful HTML/SEO requests (~10%) and always records API + error statuses
-# so we stay under the free allowance. See writeAnalyticsPoint / shouldSampleAnalytics in index.ts.
+# The Worker randomly samples successful HTML/SEO requests (~10% per request) and always records
+# API/MCP + error statuses. Sample rate is stored on each point (doubles[1]).
 [[analytics_engine_datasets]]
 binding = "AISKIMO_AE"
 dataset = "aiskimo_requests"

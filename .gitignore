@@ -37,3 +37,7 @@ Thumbs.db
 *.log
 npm-debug.log*
 firebase-debug.log*
+
+# MCP registry private keys (public half is /.well-known/mcp-registry-auth)
+secrets/
+*.pem

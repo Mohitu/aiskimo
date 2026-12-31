@@ -32,6 +32,11 @@ import { sha256Hex } from '../../src/db/crypto';
 import type { Sql } from '../../src/db/sql';
 import { cloudflareDohLookup } from '../../src/domain/ssrf/publicUrl';
 import {
+  checkBeforeInstallVerdict,
+  handleMcpPost,
+  legacySseEndpointEvent,
+} from '../../src/domain/mcp/streamableHttp';
+import {
   archiveAgentByKey,
   archiveFeedEvent,
   archiveListAgents,
@@ -40,6 +45,7 @@ import {
   archiveSearch,
   archiveThread,
 } from '../../src/domain/archive/queries';
+import { staticPageJson, staticPageMarkdown } from '../../src/ssr/staticMachine';
 import {
   listingsMarkdown,
   renderAlternatives,
@@ -185,18 +191,15 @@ async function hashIpForLog(env: Env, req: Request): Promise<string | undefined>
 
 /**
  * Analytics Engine free allowance: ~100,000 writes/day.
- * Always record API traffic and non-2xx; sample ~10% of successful HTML/SEO/archive hits.
+ * Always record API traffic and non-2xx; randomly sample ~10% of successful HTML/SEO/archive hits.
+ * Rate is stored on each sampled point (doubles[1]) for dashboards.
  */
-const AE_SUCCESS_SAMPLE_RATE = 0.1;
+export const AE_SUCCESS_SAMPLE_RATE = 0.1;
 
-function shouldSampleAnalytics(path: string, status: number, kind: string): boolean {
+function shouldSampleAnalytics(status: number, kind: string): boolean {
   if (status >= 400) return true;
-  if (kind === 'api' || kind === 'error') return true;
-  // Deterministic sample from path+status so retries don't amplify writes.
-  let h = 0;
-  const key = `${kind}|${status}|${path}`;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return h % 1000 < AE_SUCCESS_SAMPLE_RATE * 1000;
+  if (kind === 'api' || kind === 'error' || kind === 'mcp') return true;
+  return Math.random() < AE_SUCCESS_SAMPLE_RATE;
 }
 
 function writeAnalyticsPoint(
@@ -226,10 +229,10 @@ async function logRequest(env: Env, req: Request, path: string, status: number, 
     ipHash,
   });
   console.log(line);
-  if (!shouldSampleAnalytics(path, status, kind)) return;
+  if (!shouldSampleAnalytics(status, kind)) return;
   writeAnalyticsPoint(env, {
     blobs: [path, kind, audience, req.method, ipHash || ''],
-    doubles: [status],
+    doubles: [status, AE_SUCCESS_SAMPLE_RATE],
     indexes: [audience],
   });
 }
@@ -360,6 +363,8 @@ export default {
     try {
       const needsDb =
         path.startsWith('/api/trust') ||
+        path.startsWith('/api/mcp') ||
+        path === '/mcp/sse' ||
         path.startsWith('/api/admin/listings') ||
         path.startsWith('/api/v1/archive') ||
         path === '/' ||
@@ -389,6 +394,68 @@ export default {
         (path.endsWith('.json') && !path.startsWith('/.well-known/'));
 
       if (needsDb) sql = createSql(env);
+
+      // ----- Remote MCP (Streamable HTTP) -----
+      if (path === '/api/mcp') {
+        if (method === 'GET') {
+          // Optional GET SSE stream (idle); clients primarily use POST.
+          const res = new Response('', {
+            status: 405,
+            headers: { allow: 'POST, DELETE', 'content-type': 'text/plain; charset=utf-8' },
+          });
+          await logRequest(env, req, path, 405, 'mcp');
+          return withSecurity(res);
+        }
+        if (method === 'DELETE') {
+          const res = new Response(null, { status: 405 });
+          await logRequest(env, req, path, 405, 'mcp');
+          return withSecurity(res);
+        }
+        if (method === 'POST') {
+          let body: unknown;
+          try {
+            body = await req.json();
+          } catch {
+            const res = Response.json(
+              { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
+              { status: 400 },
+            );
+            await logRequest(env, req, path, 400, 'mcp');
+            return withSecurity(res);
+          }
+          const result = await handleMcpPost(sql!, body, {
+            ip: req.headers.get('cf-connecting-ip') ?? undefined,
+            userAgent: req.headers.get('user-agent') ?? undefined,
+          });
+          if (result.status === 202) {
+            const res = new Response(null, { status: 202 });
+            await logRequest(env, req, path, 202, 'mcp');
+            return withSecurity(res);
+          }
+          const res = Response.json(result.body, {
+            status: result.status,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'mcp-protocol-version': '2024-11-05',
+            },
+          });
+          await logRequest(env, req, path, result.status, 'mcp');
+          return withSecurity(res);
+        }
+      }
+
+      if (path === '/mcp/sse' && method === 'GET') {
+        const mcpUrl = `${pub}/api/mcp`;
+        const res = new Response(legacySseEndpointEvent(mcpUrl), {
+          headers: {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-cache',
+            connection: 'keep-alive',
+          },
+        });
+        await logRequest(env, req, path, 200, 'mcp');
+        return withSecurity(res);
+      }
 
       // ----- Trust API -----
       if (path === '/api/trust/listings.json' && method === 'GET') {
@@ -432,37 +499,12 @@ export default {
       }
 
       if (path === '/api/trust/check-before-install' && method === 'GET') {
-        const target = url.searchParams.get('url') || url.searchParams.get('slug') || '';
-        let listing = null as Awaited<ReturnType<typeof getBySlug>>;
-        if (target.includes('://')) {
-          const all = await listPublished(sql!, 5000);
-          listing = all.find((l) => l.url === target) ?? null;
-        } else if (target) {
-          listing = await getBySlug(sql!, target);
-        }
-        // Only published, non-stale listings participate in pass/caution/block.
-        if (listing && listing.status !== 'published') listing = null;
-        const stale = Boolean(listing?.trust?.stale);
-        const label = listing?.trust?.label;
-        let verdict: 'block' | 'unknown' | 'caution' | 'pass' = 'unknown';
-        if (!listing || !listing.trust || stale) verdict = 'unknown';
-        else if (label === 'high_concern') verdict = 'block';
-        else if (label === 'strong' || label === 'good') verdict = 'pass';
-        else if (label === 'insufficient_evidence' || label === 'not_checked') verdict = 'unknown';
-        else verdict = 'caution';
-        const res = Response.json({
-          verdict,
-          stale,
-          submissionStatus: listing?.status ?? 'not_listed',
-          label: listing?.trust?.labelText,
-          coverage: listing?.trust?.coverage,
-          security: listing?.trust?.security.score ?? null,
-          trust: listing?.trust?.trust.score ?? null,
-          evidence: listing?.trust?.checks?.slice(0, 12) ?? [],
-          listing: listing
-            ? { slug: listing.slug, name: listing.name, url: listing.url }
-            : null,
-        });
+        const res = Response.json(
+          await checkBeforeInstallVerdict(sql!, {
+            url: url.searchParams.get('url') || undefined,
+            slug: url.searchParams.get('slug') || undefined,
+          }),
+        );
         await logRequest(env, req, path, 200, 'api');
         return withSecurity(res);
       }
@@ -997,10 +1039,21 @@ export default {
             },
             paths: {
               '/api/trust/listings.json': { get: { summary: 'List published listings' } },
+              '/api/trust/listings.md': { get: { summary: 'Markdown directory' } },
+              '/api/trust/listings': { post: { summary: 'Submit listing (pending moderation)' } },
+              '/api/trust/listings/{slug}': { get: { summary: 'Get one listing' } },
+              '/api/trust/listings/{slug}/recheck': {
+                post: { summary: 'Re-run Security and Trust checks (IP rate limited)' },
+              },
               '/api/trust/check-before-install': {
                 get: { summary: 'Pass/caution/block/unknown verdict (published, fresh only)' },
               },
-              '/api/trust/listings': { post: { summary: 'Submit listing (pending moderation)' } },
+              '/api/trust/review-leads': {
+                post: { summary: 'Request a deeper AI×CYBER review (consent required; no automated email)' },
+              },
+              '/api/mcp': {
+                post: { summary: 'Remote MCP Streamable HTTP (search, lookup, check_before_install, submit)' },
+              },
               '/api/admin/listings/{slug}/publish': {
                 post: { summary: 'Moderator publish (Bearer ADMIN_TOKEN)' },
               },
@@ -1010,7 +1063,10 @@ export default {
           return withSecurity(res);
         }
 
-        const listingMatch = path.match(/^\/l\/([^/]+)$/);
+        // HTML routes must not treat /category/x.md (etc.) as HTML slugs — leave those for SEO handlers below.
+        const isSeoTwinPath = /\.(md|json)$/i.test(path);
+
+        const listingMatch = !isSeoTwinPath ? path.match(/^\/l\/([^/]+)$/) : null;
         if (listingMatch) {
           const listing = await getBySlug(sql!, decodeURIComponent(listingMatch[1]));
           if (!listing || listing.status !== 'published') {
@@ -1023,7 +1079,7 @@ export default {
           return withSecurity(res);
         }
 
-        const safetyMatch = path.match(/^\/tools\/([^/]+)\/safety$/);
+        const safetyMatch = !isSeoTwinPath ? path.match(/^\/tools\/([^/]+)\/safety$/) : null;
         if (safetyMatch) {
           const listing = await getBySlug(sql!, decodeURIComponent(safetyMatch[1]));
           if (!listing || listing.status !== 'published') {
@@ -1038,7 +1094,7 @@ export default {
           return withSecurity(res);
         }
 
-        const altMatch = path.match(/^\/alternatives\/([^/]+)$/);
+        const altMatch = !isSeoTwinPath ? path.match(/^\/alternatives\/([^/]+)$/) : null;
         if (altMatch) {
           const listing = await getBySlug(sql!, decodeURIComponent(altMatch[1]));
           if (!listing || listing.status !== 'published') {
@@ -1051,7 +1107,7 @@ export default {
           return withSecurity(res);
         }
 
-        const catMatch = path.match(/^\/category\/([^/]+)$/);
+        const catMatch = !isSeoTwinPath ? path.match(/^\/category\/([^/]+)$/) : null;
         if (catMatch) {
           const category = decodeURIComponent(catMatch[1]);
           if (!(LISTING_CATEGORIES as readonly string[]).includes(category)) {
@@ -1070,7 +1126,7 @@ export default {
           return withSecurity(res);
         }
 
-        const builtMatch = path.match(/^\/built-with\/([^/]+)$/);
+        const builtMatch = !isSeoTwinPath ? path.match(/^\/built-with\/([^/]+)$/) : null;
         if (builtMatch) {
           const tool = decodeURIComponent(builtMatch[1]);
           const listings = (await listPublished(sql!, 500)).filter((l) =>
@@ -1133,11 +1189,16 @@ export default {
             renderArchive(pub, undefined, {
               kind: 'feed',
               items: items.map((i) => {
-                const p = i.payload as { type?: string; content?: string; text?: string };
+                const p = i.payload as {
+                  type?: string;
+                  content?: string;
+                  text?: string;
+                  body?: string;
+                };
                 return {
                   id: i.doc_id,
                   title: String(p.type || 'post'),
-                  summary: String(p.content || p.text || ''),
+                  summary: String(p.content || p.text || p.body || ''),
                   href: `/archive/posts/${encodeURIComponent(i.doc_id)}`,
                 };
               }),
@@ -1148,7 +1209,7 @@ export default {
           await logRequest(env, req, path, 200, 'ssr');
           return withSecurity(res);
         }
-        const archiveAgent = path.match(/^\/archive\/agents\/([^/]+)$/);
+        const archiveAgent = !isSeoTwinPath ? path.match(/^\/archive\/agents\/([^/]+)$/) : null;
         if (archiveAgent) {
           const item = await archiveAgentByKey(sql!, archiveAgent[1]);
           if (!item) {
@@ -1168,7 +1229,7 @@ export default {
           await logRequest(env, req, path, 200, 'ssr');
           return withSecurity(res);
         }
-        const archivePost = path.match(/^\/archive\/posts\/([^/]+)$/);
+        const archivePost = !isSeoTwinPath ? path.match(/^\/archive\/posts\/([^/]+)$/) : null;
         if (archivePost) {
           const item = await archiveFeedEvent(sql!, archivePost[1]);
           if (!item) {
@@ -1188,7 +1249,7 @@ export default {
           await logRequest(env, req, path, 200, 'ssr');
           return withSecurity(res);
         }
-        if (path.startsWith('/archive/')) {
+        if (!isSeoTwinPath && path.startsWith('/archive/')) {
           const id = path.slice('/archive/'.length);
           try {
             const { rows } = await sql!.query<{
@@ -1286,7 +1347,7 @@ export default {
 <li><strong>Publisher</strong> — company or maintainer identity is clear enough to contact.</li>
 </ul></section>
 <section class="section"><h2>Automate</h2>
-<p class="lead">Run the same suite via <a href="/mcp">MCP</a> or <code>GET /api/trust/check-before-install?url=</code>. Full weights: <a href="/methodology">methodology</a>.</p></section>`,
+<p class="lead">Use <a href="/mcp">MCP</a> <code>lookup</code> / <code>search</code> for full check evidence, or <code>GET /api/trust/check-before-install?url=</code> for a single pass/caution/block/unknown verdict (not the full S1–S7 / T1–T6 suite). Weights: <a href="/methodology">methodology</a>.</p></section>`,
           ],
           '/threat-gauge': [
             'Threat gauge',
@@ -1354,6 +1415,7 @@ export default {
           const safetyMd = basePath.match(/^\/tools\/([^/]+)\/safety$/);
           const altMd = basePath.match(/^\/alternatives\/([^/]+)$/);
           const catMd = basePath.match(/^\/category\/([^/]+)$/);
+          const builtMd = basePath.match(/^\/built-with\/([^/]+)$/);
           const archiveAgentMd = basePath.match(/^\/archive\/agents\/([^/]+)$/);
           const archivePostMd = basePath.match(/^\/archive\/posts\/([^/]+)$/);
           if (listingMd || safetyMd || altMd) {
@@ -1401,7 +1463,33 @@ export default {
               '',
             ].join('\n');
             const res = new Response(text, {
-              headers: { 'content-type': 'text/markdown; charset=utf-8' },
+              headers: {
+                'content-type': 'text/markdown; charset=utf-8',
+                link: `<${pub}/category/${encodeURIComponent(category)}>; rel="canonical"`,
+              },
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
+          if (builtMd) {
+            const tool = decodeURIComponent(builtMd[1]);
+            const listings = (await listPublished(sql!, 500)).filter((l) =>
+              l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
+            );
+            const text = [
+              `# Built with ${tool}`,
+              '',
+              ...listings.map(
+                (l) =>
+                  `- [${l.name}](${pub}/l/${l.slug}) — ${l.trust?.labelText ?? 'Not checked'}`,
+              ),
+              '',
+            ].join('\n');
+            const res = new Response(text, {
+              headers: {
+                'content-type': 'text/markdown; charset=utf-8',
+                link: `<${pub}/built-with/${encodeURIComponent(tool)}>; rel="canonical"`,
+              },
             });
             await logRequest(env, req, path, 200, 'seo');
             return withSecurity(res);
@@ -1477,6 +1565,7 @@ export default {
             await logRequest(env, req, path, 404, 'seo');
             return withSecurity(res);
           }
+          const staticMd = staticPageMarkdown(basePath, pub);
           const text =
             basePath.startsWith('/methodology')
               ? [
@@ -1505,7 +1594,8 @@ export default {
                   `Canonical HTML: ${pub}${basePath}`,
                   '',
                 ].join('\n')
-              : [
+              : staticMd ||
+                [
                   `# ${basePath}`,
                   '',
                   `Canonical HTML: ${pub}${basePath}`,
@@ -1530,6 +1620,7 @@ export default {
           const safetyJson = basePath.match(/^\/tools\/([^/]+)\/safety$/);
           const altJson = basePath.match(/^\/alternatives\/([^/]+)$/);
           const catJson = basePath.match(/^\/category\/([^/]+)$/);
+          const builtJson = basePath.match(/^\/built-with\/([^/]+)$/);
           const archiveAgentJson = basePath.match(/^\/archive\/agents\/([^/]+)$/);
           const archivePostJson = basePath.match(/^\/archive\/posts\/([^/]+)$/);
           if (listingJson || safetyJson || altJson) {
@@ -1555,6 +1646,20 @@ export default {
             const res = Response.json({
               canonical: `${pub}/category/${category}`,
               category,
+              count: listings.length,
+              listings,
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
+          if (builtJson) {
+            const tool = decodeURIComponent(builtJson[1]);
+            const listings = (await listPublished(sql!, 500)).filter((l) =>
+              l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
+            );
+            const res = Response.json({
+              canonical: `${pub}/built-with/${tool}`,
+              builtWith: tool,
               count: listings.length,
               listings,
             });
@@ -1603,6 +1708,7 @@ export default {
             await logRequest(env, req, path, 404, 'seo');
             return withSecurity(res);
           }
+          const staticJson = staticPageJson(basePath, pub);
           const res = Response.json(
             basePath.startsWith('/methodology')
               ? {
@@ -1612,7 +1718,7 @@ export default {
                   contact: METHODOLOGY.contactEmail,
                   methodology: METHODOLOGY,
                 }
-              : {
+              : staticJson || {
                   canonical: `${pub}${basePath}`,
                   path: basePath,
                   product: 'AIskimo',
@@ -1653,25 +1759,77 @@ export default {
             },
             paths: {
               '/api/trust/listings.json': { get: { summary: 'List published listings' } },
-              '/api/trust/check-before-install': { get: { summary: 'Pass/caution/block/unknown verdict' } },
+              '/api/trust/listings.md': { get: { summary: 'Markdown directory' } },
               '/api/trust/listings': { post: { summary: 'Submit listing (pending moderation)' } },
+              '/api/trust/listings/{slug}': { get: { summary: 'Get one listing' } },
+              '/api/trust/listings/{slug}/recheck': {
+                post: { summary: 'Re-run Security and Trust checks (IP rate limited)' },
+              },
+              '/api/trust/check-before-install': { get: { summary: 'Pass/caution/block/unknown verdict' } },
+              '/api/trust/review-leads': {
+                post: { summary: 'Request a deeper AI×CYBER review (consent required)' },
+              },
+              '/api/mcp': {
+                post: {
+                  summary: 'Remote MCP Streamable HTTP (search, lookup, check_before_install, submit)',
+                },
+              },
+              '/api/admin/listings/{slug}/publish': {
+                post: { summary: 'Moderator publish (Bearer ADMIN_TOKEN)' },
+              },
             },
           }),
         );
       }
 
       if (path === '/.well-known/mcp/server.json' || path === '/server.json') {
+        const asset = await env.ASSETS.fetch(new Request(new URL('/server.json', req.url)));
+        if (asset.status === 200) {
+          await logRequest(env, req, path, 200, 'well_known');
+          return withSecurity(
+            new Response(asset.body, {
+              status: 200,
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'cache-control': 'public, max-age=300',
+              },
+            }),
+          );
+        }
+        // Fallback if assets not built yet (tests / dry-run)
         return withSecurity(
           Response.json({
-            name: 'aiskimo-trust-index',
-            description: 'AIskimo Trust Index MCP — AI + the cool-headed north.',
-            contact: 'hello@aixcyber.com',
-            endpoints: {
-              listings: `${pub}/api/trust/listings.json`,
-              checkBeforeInstall: `${pub}/api/trust/check-before-install`,
-            },
+            $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
+            name: 'com.aiskimo/aiskimo',
+            title: 'AIskimo Trust Index',
+            description:
+              'Search, look up, check-before-install, and submit AI tools with Security and Trust scores.',
+            version: '1.0.0',
+            websiteUrl: `${pub}/mcp`,
+            remotes: [
+              { type: 'streamable-http', url: `${pub}/api/mcp` },
+              { type: 'sse', url: `${pub}/mcp/sse` },
+            ],
           }),
         );
+      }
+
+      if (path === '/.well-known/mcp-registry-auth' && method === 'GET') {
+        const asset = await env.ASSETS.fetch(
+          new Request(new URL('/.well-known/mcp-registry-auth', req.url)),
+        );
+        if (asset.status === 200) {
+          await logRequest(env, req, path, 200, 'well_known');
+          return withSecurity(
+            new Response(asset.body, {
+              status: 200,
+              headers: {
+                'content-type': 'text/plain; charset=utf-8',
+                'cache-control': 'public, max-age=300',
+              },
+            }),
+          );
+        }
       }
 
       if (path.startsWith('/api/admin') || path.startsWith('/api/metrics')) {

@@ -6,6 +6,7 @@
  * SSR reproduces that chrome so Trust Index pages feel like the same product.
  */
 
+import { enabledListedOnLinks } from '@/config/listedOn';
 import { color as tokenColor, font as tokenFont, radius, shadow } from '@/theme/tokens';
 
 export const SITE_NAME = 'Aiskimo';
@@ -27,6 +28,21 @@ export type NavActive =
   | 'agents'
   | 'privacy'
   | 'listing';
+
+function listedOnStrip(): string {
+  const links = enabledListedOnLinks();
+  if (!links.length) return '';
+  const anchors = links
+    .map(
+      (l) =>
+        `<a href="${escapeHtml(l.href)}" rel="noopener" target="_blank">${escapeHtml(l.label)}</a>`,
+    )
+    .join('\n  ');
+  return `<nav class="site-listed-on" aria-label="Listed on">
+  <span>Listed on:</span>
+  ${anchors}
+</nav>`;
+}
 
 export function escapeHtml(value: string): string {
   return value
@@ -109,6 +125,23 @@ function leftRail(active: NavActive | undefined): string {
   </aside>`;
 }
 
+/** Strip tags for meta / Open Graph / Twitter descriptions (never put raw HTML in meta). */
+export function stripHtmlToText(html: string, max = 280): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
 export function layout(opts: {
   title: string;
   description: string;
@@ -123,7 +156,7 @@ export function layout(opts: {
   breadcrumbs?: Array<{ name: string; path: string }>;
   /**
    * When true (default for non-root paths), advertise path.md / path.json alternates.
-   * Set false for pages that do not serve machine-readable twins.
+   * Set false for pages that do not serve machine-readable twins (including 404s).
    */
   machineReadable?: boolean;
 }): string {
@@ -131,6 +164,7 @@ export function layout(opts: {
   const canonical = `${origin}${opts.path}`;
   const logoSrc = `${origin}/aiskimo-logo.png`;
   const ogImage = `${origin}/aiskimo-logo.png`;
+  const metaDescription = stripHtmlToText(opts.description);
   const advertiseMachine =
     opts.machineReadable !== false && opts.path !== '/' && opts.path.length > 1;
   const crumbs = opts.breadcrumbs?.length
@@ -160,7 +194,7 @@ export function layout(opts: {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(opts.title)}</title>
-  <meta name="description" content="${escapeHtml(opts.description)}" />
+  <meta name="description" content="${escapeHtml(metaDescription)}" />
   ${opts.noindex ? '<meta name="robots" content="noindex,follow" />' : ''}
   <link rel="canonical" href="${escapeHtml(canonical)}" />
   ${
@@ -170,13 +204,13 @@ export function layout(opts: {
       : ''
   }
   <meta property="og:title" content="${escapeHtml(opts.title)}" />
-  <meta property="og:description" content="${escapeHtml(opts.description)}" />
+  <meta property="og:description" content="${escapeHtml(metaDescription)}" />
   <meta property="og:url" content="${escapeHtml(canonical)}" />
   <meta property="og:type" content="website" />
   <meta property="og:image" content="${escapeHtml(ogImage)}" />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="${escapeHtml(opts.title)}" />
-  <meta name="twitter:description" content="${escapeHtml(opts.description)}" />
+  <meta name="twitter:description" content="${escapeHtml(metaDescription)}" />
   <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
   <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -234,6 +268,7 @@ export function layout(opts: {
         <a href="/sitemap.xml">Sitemap</a> ·
         <a href="/llms.txt">llms.txt</a>
       </p>
+      ${listedOnStrip()}
     </div>
   </footer>
   <!--cf-web-analytics-->
@@ -563,6 +598,18 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .site-foot-inner { max-width: 1400px; margin: 0 auto; padding: 28px; line-height: 1.6; }
 .site-foot a { color: ${color.textSecondary}; }
 .site-foot a:hover { color: ${color.blueDark}; }
+.site-listed-on {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: ${color.textDim};
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: baseline;
+}
+.site-listed-on span { color: ${color.textGhost}; }
+.site-listed-on a { color: ${color.textSecondary}; text-decoration: underline; text-underline-offset: 2px; }
+.site-listed-on a:hover { color: ${color.blueDark}; }
 
 @media (max-width: 1140px) {
   .shell-3 { grid-template-columns: 200px minmax(0,1fr); }

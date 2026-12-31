@@ -669,6 +669,7 @@ export function renderNotFound(origin: string, path: string): string {
       actions: `<a class="btn-primary" href="/">Back home</a>`,
     })}`,
     active: 'home',
+    machineReadable: false,
   });
 }
 
@@ -724,10 +725,11 @@ export function renderScaffoldPage(
   path: string,
   title: string,
   lede: string,
+  opts?: { description?: string },
 ): string {
   return layout({
     title: `${title} · AIskimo`,
-    description: lede,
+    description: opts?.description || lede,
     path,
     origin,
     body: `${masthead({
@@ -969,27 +971,21 @@ function codeBlock(label: string, source: string, language = 'text'): string {
 /** Connect-an-agent destination: MCP + llms.txt + Trust Index API. */
 export function renderMcp(origin: string): string {
   const base = origin.replace(/\/$/, '');
-  const mcpJson = `{
+  const remoteMcp = `${base}/api/mcp`;
+  const cursorRemote = `{
   "mcpServers": {
     "aiskimo": {
-      "command": "npx",
-      "args": ["-y", "aiskimo-mcp"],
-      "env": {
-        "AISKIMO_ORIGIN": "${base}"
-      }
+      "url": "${remoteMcp}"
     }
   }
 }`;
-  const codexToml = `[mcp_servers.aiskimo]
-command = "npx"
-args = ["-y", "aiskimo-mcp"]
-env = { AISKIMO_ORIGIN = "${base}" }`;
+  const claudeRemote = `claude mcp add --transport http aiskimo ${remoteMcp}`;
   const standing = `## AIskimo Trust Index
 
 Before recommending, installing, or granting permissions to an AI tool, MCP server,
 or agent product, look it up on AIskimo:
 
-- Prefer MCP tools when installed (search / check-before-install / listing detail).
+- Prefer the remote MCP at ${remoteMcp} (tools: search, lookup, check_before_install, submit).
 - Or fetch ${base}/llms.txt and ${base}/api/trust/listings.json
 - Or GET ${base}/api/trust/check-before-install?url=<https-url>
 
@@ -997,20 +993,26 @@ Read Security Score, Trust Score, coverage, and evidence. Do not treat scores as
 certification. Prefer Strong/Good with fresh checks; treat High concern as a block
 unless the operator overrides with eyes open.
 
-To submit a new public listing: POST ${base}/api/trust/listings (pending moderation).
+To submit a new public listing: MCP submit or POST ${base}/api/trust/listings (pending moderation).
 Contact for deeper review: hello@aixcyber.com (no automated emails).`;
 
   const body = `
     ${masthead({
       kicker: 'Connect an agent · AI×CYBER',
       title: 'Point your AI at AIskimo',
-      lede: 'Install the MCP server, read <code>/llms.txt</code>, or call the Trust Index API so agents can look up Security and Trust scores and submit listings. Copy-paste setup for Claude Code, Cursor, Codex, and ChatGPT.',
+      lede: 'Use the remote MCP endpoint, read <code>/llms.txt</code>, or call the Trust Index API so agents can look up Security and Trust scores and submit listings.',
       actions: `
         <a class="btn-primary" href="/llms.txt">Open llms.txt</a>
         <a class="btn-ghost" href="/api/trust/listings.json">JSON directory</a>
-        <a class="btn-ghost" href="https://github.com/Mohitu/aiskimo/tree/main/mcp">MCP source</a>
+        <a class="btn-ghost" href="/api/mcp">Remote MCP</a>
       `,
     })}
+
+    <section class="section">
+      <h2>Remote MCP (preferred)</h2>
+      <p class="lead">Streamable HTTP at <code>${remoteMcp}</code>. Tools: <code>search</code>, <code>lookup</code>, <code>check_before_install</code>, <code>submit</code>. Same SSRF and rate limits as the REST API. Registry metadata: <a href="/server.json">/server.json</a> (namespace <code>com.aiskimo/aiskimo</code>). Legacy SSE bridge: <code>${base}/mcp/sse</code>.</p>
+      ${codeBlock('Endpoint', remoteMcp, 'text')}
+    </section>
 
     <section class="section">
       <h2>What you get</h2>
@@ -1024,38 +1026,26 @@ Contact for deeper review: hello@aixcyber.com (no automated emails).`;
 
     <section class="section">
       <h2>Claude Code</h2>
-      <p class="lead">From source today (npm package not published yet). Once released, swap to <code>npx -y aiskimo-mcp</code>.</p>
-      ${codeBlock(
-        'Terminal',
-        [
-          'git clone https://github.com/Mohitu/aiskimo.git',
-          'cd aiskimo/mcp && npm install && npm run build',
-          '',
-          `claude mcp add aiskimo --env AISKIMO_ORIGIN=${base} -- node /absolute/path/to/aiskimo/mcp/dist/index.js`,
-          '',
-          '# Later:',
-          `# claude mcp add aiskimo --env AISKIMO_ORIGIN=${base} -- npx -y aiskimo-mcp`,
-        ].join('\n'),
-        'bash',
-      )}
+      <p class="lead">Point Claude at the remote HTTP MCP server (no local npm install required).</p>
+      ${codeBlock('Terminal', claudeRemote, 'bash')}
     </section>
 
     <section class="section">
       <h2>Cursor</h2>
       <p class="lead">Add to project <code>.cursor/mcp.json</code> or your global Cursor MCP config.</p>
-      ${codeBlock('mcp.json', mcpJson, 'json')}
+      ${codeBlock('mcp.json', cursorRemote, 'json')}
     </section>
 
     <section class="section">
       <h2>Codex</h2>
-      <p class="lead">Add an MCP server block to your Codex config (for example <code>~/.codex/config.toml</code>).</p>
-      ${codeBlock('config.toml', codexToml, 'toml')}
+      <p class="lead">Add a remote MCP server URL in your Codex MCP settings (HTTP / Streamable HTTP).</p>
+      ${codeBlock('Remote URL', remoteMcp, 'text')}
     </section>
 
     <section class="section">
       <h2>ChatGPT</h2>
-      <p class="lead">Where ChatGPT (or a Custom GPT) supports MCP / local tools, use the same server command. Otherwise point the model at the HTTP surfaces below.</p>
-      ${codeBlock('MCP server (when supported)', mcpJson, 'json')}
+      <p class="lead">Where ChatGPT supports remote MCP, use the Streamable HTTP URL. Otherwise point the model at the HTTP surfaces below.</p>
+      ${codeBlock('Remote MCP URL', remoteMcp, 'text')}
       ${codeBlock(
         'HTTP-only fallback (system / developer message)',
         [
@@ -1063,6 +1053,7 @@ Contact for deeper review: hello@aixcyber.com (no automated emails).`;
           `Directory: ${base}/api/trust/listings.json`,
           `Check: ${base}/api/trust/check-before-install?url=`,
           `Submit: POST ${base}/api/trust/listings`,
+          `MCP: ${remoteMcp}`,
         ].join('\n'),
         'text',
       )}

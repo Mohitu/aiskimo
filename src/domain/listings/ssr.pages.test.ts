@@ -109,7 +109,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain("We'll follow up by email from");
   });
 
-  it('MCP connect page covers Claude, Cursor, Codex, ChatGPT and archive link', () => {
+  it('MCP connect page covers remote MCP URL for Claude, Cursor, Codex, ChatGPT', () => {
     const html = renderMcp('https://aiskimo.com');
     expect(html).toContain('Claude Code');
     expect(html).toContain('Cursor');
@@ -118,7 +118,11 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('/llms.txt');
     expect(html).toContain('/api/trust/listings.json');
     expect(html).toContain('/agents');
-    expect(html).toContain('aiskimo-mcp');
+    expect(html).toContain('/api/mcp');
+    expect(html).toContain('com.aiskimo/aiskimo');
+    expect(html).not.toContain('npx -y aiskimo-mcp');
+    expect(html).toContain('Listed on:');
+    expect(html).toContain('fazier.com');
   });
 
   it('archive detail renders payload content and correct post API link', () => {

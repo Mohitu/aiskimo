@@ -72,8 +72,10 @@ npm run migrate:firestore -- --project aiskimo
    - Account ID
    - API token: Workers Scripts Edit, Hyperdrive Edit (or write), Account read, Analytics Engine, zone route edit for `aiskimo.com`
    - Hyperdrive config targeting the Hexdiv TLS URL; put its id in `worker/wrangler.toml` `[[hyperdrive]]` (Worker prefers `env.HYPERDRIVE` over `DATABASE_URL`)
-   - Analytics Engine binding `AISKIMO_AE` / dataset `aiskimo_requests` is enabled in wrangler (writes no-op if binding absent). Free-plan budget ≈ **100k writes/day**; the Worker samples ~10% of successful HTML/SEO hits and always records API + error statuses
+   - Analytics Engine binding `AISKIMO_AE` / dataset `aiskimo_requests` is enabled in wrangler (writes no-op if binding absent). Free-plan budget ≈ **100k writes/day**; the Worker **randomly** samples ~10% of successful HTML/SEO hits per request and always records API/MCP + error statuses (sample rate stored on each point)
    - Hyperdrive `id` in `worker/wrangler.toml` is `PLACEHOLDER_HEXDIV_HYPERDRIVE_ID` (`00000000-0000-4000-8000-ffffffffffff`) until you paste the real config UUID at deploy
+   - Remote MCP: `POST https://aiskimo.com/api/mcp` (Streamable HTTP); registry `server.json` name `com.aiskimo/aiskimo`; HTTP domain verification at `/.well-known/mcp-registry-auth` (private key stays in `secrets/`, not committed)
+   - Footer “Listed on” strip is config-driven (`src/config/listedOn.ts`); Glama stays disabled until the connector exists; Fazier uses `https://fazier.com/` until a listing URL exists
    - Confirm **AI bot blocking OFF** on the zone
 3. **Firebase (legacy until cutover)**
    - Read access / ADC to run `migrate:firestore`

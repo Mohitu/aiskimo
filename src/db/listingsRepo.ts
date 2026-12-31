@@ -412,7 +412,7 @@ export async function submitListing(
     id,
     slug,
     status: meta.asSeed ? 'published' : 'pending',
-    submittedBy: meta.asSeed ? 'seed' : 'human',
+    submittedBy: meta.asSeed ? 'seed' : input.submittedBy === 'agent' ? 'agent' : 'human',
   });
 
   await sql.query(

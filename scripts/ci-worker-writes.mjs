@@ -114,6 +114,50 @@ try {
   }
   console.log('well-known aiskimo.json ok');
 
+  const mcpInit = await worker.fetch('/api/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+  });
+  if (mcpInit.status !== 200) {
+    throw new Error(`mcp initialize expected 200, got ${mcpInit.status}`);
+  }
+  const mcpInitBody = await mcpInit.json();
+  if (!mcpInitBody.result?.serverInfo?.name) {
+    throw new Error(`mcp initialize missing serverInfo: ${JSON.stringify(mcpInitBody)}`);
+  }
+  const mcpTools = await worker.fetch('/api/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+  });
+  const mcpToolsBody = await mcpTools.json();
+  const toolNames = (mcpToolsBody.result?.tools || []).map((t) => t.name).sort();
+  const expectedTools = ['check_before_install', 'lookup', 'search', 'submit'];
+  if (JSON.stringify(toolNames) !== JSON.stringify(expectedTools)) {
+    throw new Error(`mcp tools mismatch: ${JSON.stringify(toolNames)}`);
+  }
+  const mcpSse = await worker.fetch('/mcp/sse');
+  if (mcpSse.status !== 200 || !(await mcpSse.text()).includes('/api/mcp')) {
+    throw new Error('mcp/sse bridge missing endpoint event');
+  }
+  const serverJson = await worker.fetch('/server.json');
+  if (serverJson.status !== 200) throw new Error(`server.json expected 200, got ${serverJson.status}`);
+  const serverBody = await serverJson.json();
+  if (serverBody.name !== 'com.aiskimo/aiskimo') {
+    throw new Error(`server.json name expected com.aiskimo/aiskimo, got ${serverBody.name}`);
+  }
+  console.log('remote mcp ok', toolNames.join(','));
+
+  const catMd = await worker.fetch('/category/mcp.md');
+  if (catMd.status !== 200) throw new Error(`/category/mcp.md expected 200, got ${catMd.status}`);
+  const privacyJson = await worker.fetch('/privacy.json');
+  const privacyBody = await privacyJson.json();
+  if (privacyJson.status !== 200 || !/train/i.test(JSON.stringify(privacyBody))) {
+    throw new Error('privacy.json should include substantive privacy content');
+  }
+  console.log('seo twins ok');
+
   const submitUrl = `https://example.com/ci-write-${suffix}`;
   const submitRes = await worker.fetch('/api/trust/listings', {
     method: 'POST',
