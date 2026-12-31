@@ -72,7 +72,7 @@ describe('sitemap', () => {
       trust: { ...emptyReport(), label: 'not_checked', labelText: 'Not checked' },
     };
     const locs = listingSitemapEntries('https://aiskimo.com', [unchecked], []).map((e) => e.loc);
-    expect(locs).toContain('https://aiskimo.com/l/ocean');
+    expect(locs).not.toContain('https://aiskimo.com/l/ocean');
     expect(locs).not.toContain('https://aiskimo.com/tools/ocean/safety');
     expect(locs).not.toContain('https://aiskimo.com/alternatives/ocean');
   });

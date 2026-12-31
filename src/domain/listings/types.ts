@@ -29,6 +29,11 @@ export interface Listing {
   /** Latest dual-score report, denormalised for listing pages. */
   trust?: DualTrustReport;
   host: string;
+  /** Importer provenance (mcp-registry, github-topic, …). */
+  importSource?: string;
+  importRef?: string;
+  /** SPDX-ish or raw licence string when known. */
+  license?: string;
 }
 
 export interface ListingSubmission {
@@ -43,6 +48,9 @@ export interface ListingSubmission {
   /** Honeypot — must be empty. */
   website?: string;
   submittedBy?: SubmitterKind;
+  importSource?: string;
+  importRef?: string;
+  license?: string;
 }
 
 /** Lead capture for AI×CYBER deeper security reviews — no email is sent. */

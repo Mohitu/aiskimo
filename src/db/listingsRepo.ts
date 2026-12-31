@@ -69,7 +69,8 @@ const CATALOGUE_FROM = `
 const CATALOGUE_COLUMNS = `
   l.id, l.slug, l.name, l.description, l.url, l.kind, l.categories,
   l.github_url, l.mcp_endpoint, l.logo_url, l.built_with, l.submitted_by,
-  l.status, l.host, l.created_at, l.updated_at,
+  l.status, l.host, l.import_source, l.import_ref, l.license,
+  l.created_at, l.updated_at,
   l.security_score, l.trust_score, l.last_checked_at, l.last_changed_at,
   l.latest_scan_id, l.coverage, l.combined_label, l.stale,
   s.version AS scan_version,
@@ -925,57 +926,126 @@ export async function purgeExpiredReviewLeads(sql: Sql): Promise<number> {
   return rowCount ?? 0;
 }
 
+/**
+ * Find an existing listing by normalized GitHub repo URL
+ * (https://github.com/owner/repo), matching listings.github_url or listings.url.
+ */
+export async function findByGithubRepoUrl(
+  sql: Sql,
+  githubUrl: string,
+): Promise<ListingRow | null> {
+  const { normalizeGithubRepoUrl } = await import('@/domain/listings/importSources');
+  const normalized = normalizeGithubRepoUrl(githubUrl);
+  if (!normalized) return null;
+  const like = `${normalized}%`;
+  const { rows } = await sql.query<ListingRow>(
+    `SELECT * FROM listings
+     WHERE lower(coalesce(github_url, '')) LIKE $1
+        OR lower(url) LIKE $1
+        OR lower(replace(coalesce(github_url, ''), 'www.github.com', 'github.com')) LIKE $1
+        OR lower(replace(url, 'www.github.com', 'github.com')) LIKE $1
+     LIMIT 25`,
+    [like],
+  );
+  for (const row of rows) {
+    const g = normalizeGithubRepoUrl(row.github_url || undefined);
+    const u = normalizeGithubRepoUrl(row.url);
+    if (g === normalized || u === normalized) return row;
+  }
+  return null;
+}
+
 export async function upsertSeedListing(
   sql: Sql,
   input: ListingSubmission & { slug?: string },
   opts: { runChecks: boolean },
 ): Promise<Listing> {
-  // Prefer match by URL so re-seeds and registry duplicates don't trip listings_url_unique.
-  const byUrl = await sql.query<ListingRow>('SELECT * FROM listings WHERE url = $1 LIMIT 1', [
-    input.url,
-  ]);
+  // Dedupe: importer provenance, then normalised URL, then GitHub repo when
+  // the match is the same product (not a different monorepo package).
+  let existingRow: ListingRow | undefined;
+  if (input.importSource && input.importRef) {
+    const byRef = await sql.query<ListingRow>(
+      `SELECT * FROM listings WHERE import_source = $1 AND import_ref = $2 LIMIT 1`,
+      [input.importSource, input.importRef],
+    );
+    existingRow = byRef.rows[0];
+  }
+  if (!existingRow) {
+    const { normalizeListingUrlKey } = await import('@/domain/listings/importSources');
+    const urlKey = normalizeListingUrlKey(input.url);
+    const byUrl = await sql.query<ListingRow>('SELECT * FROM listings WHERE url = $1 LIMIT 1', [
+      input.url,
+    ]);
+    existingRow = byUrl.rows[0];
+    if (!existingRow) {
+      const candidates = await sql.query<ListingRow>(
+        `SELECT * FROM listings WHERE lower(url) LIKE $1 LIMIT 25`,
+        [`%${urlKey.split('/')[0]}%`],
+      );
+      existingRow = candidates.rows.find((row) => normalizeListingUrlKey(row.url) === urlKey);
+    }
+  }
+  if (!existingRow && input.githubUrl) {
+    const repoHit = await findByGithubRepoUrl(sql, input.githubUrl);
+    if (repoHit) {
+      const sameRef =
+        !input.importRef || !repoHit.import_ref || repoHit.import_ref === input.importRef;
+      const { githubRepoSubpath } = await import('@/domain/listings/importSources');
+      const incomingSub = githubRepoSubpath(input.url) || githubRepoSubpath(input.githubUrl);
+      const storedSub = githubRepoSubpath(repoHit.url) || githubRepoSubpath(repoHit.github_url);
+      const sameSub = !incomingSub || !storedSub || incomingSub === storedSub;
+      if (sameRef && sameSub) existingRow = repoHit;
+    }
+  }
   const slug =
-    byUrl.rows[0]?.slug || input.slug || nextSlug(input.name, await takenSlugs(sql));
-  const existing = byUrl.rows[0]
-    ? byUrl
+    existingRow?.slug || input.slug || nextSlug(input.name, await takenSlugs(sql));
+  const existing = existingRow
+    ? { rows: [existingRow] }
     : await sql.query<ListingRow>('SELECT * FROM listings WHERE slug = $1 LIMIT 1', [slug]);
 
   let listing: Listing;
   if (existing.rows[0]) {
     const prev = rowToListing(existing.rows[0]);
+    // Never overwrite curated listings on re-import. Only fill blank optional
+    // provenance fields and keep the stored trust report / submitted_by intact.
+    const importSource = prev.importSource || input.importSource;
+    const importRef = prev.importRef || input.importRef;
+    const license = prev.license || input.license;
     listing = {
-      ...buildListing(
-        { ...input },
-        {
-          id: prev.id,
-          slug,
-          now: prev.createdAt,
-          status: 'published',
-          submittedBy: 'seed',
-        },
-      ),
-      updatedAt: new Date().toISOString(),
-      trust: prev.trust,
+      ...prev,
+      importSource,
+      importRef,
+      license,
+      githubUrl: prev.githubUrl || input.githubUrl,
+      mcpEndpoint: prev.mcpEndpoint || input.mcpEndpoint,
     };
-    await sql.query(
-      `UPDATE listings SET
-        name=$2, description=$3, url=$4, kind=$5, categories=$6::text[], github_url=$7,
-        mcp_endpoint=$8, built_with=$9::text[], host=$10, updated_at=$11::timestamptz, submitted_by='seed'
-       WHERE id=$1`,
-      [
-        listing.id,
-        listing.name,
-        listing.description,
-        listing.url,
-        listing.kind,
-        encodePgArray(listing.categories, 'text'),
-        listing.githubUrl ?? null,
-        listing.mcpEndpoint ?? null,
-        encodePgArray(listing.builtWith, 'text'),
-        listing.host,
-        listing.updatedAt,
-      ],
-    );
+    if (
+      importSource !== prev.importSource ||
+      importRef !== prev.importRef ||
+      license !== prev.license ||
+      listing.githubUrl !== prev.githubUrl ||
+      listing.mcpEndpoint !== prev.mcpEndpoint
+    ) {
+      await sql.query(
+        `UPDATE listings SET
+          import_source = COALESCE(import_source, $2),
+          import_ref = COALESCE(import_ref, $3),
+          license = COALESCE(license, $4),
+          github_url = COALESCE(github_url, $5),
+          mcp_endpoint = COALESCE(mcp_endpoint, $6),
+          updated_at = $7::timestamptz
+         WHERE id = $1`,
+        [
+          prev.id,
+          importSource ?? null,
+          importRef ?? null,
+          license ?? null,
+          listing.githubUrl ?? null,
+          listing.mcpEndpoint ?? null,
+          new Date().toISOString(),
+        ],
+      );
+    }
   } else {
     const id = randomId('lst');
     listing = buildListing(
@@ -985,10 +1055,12 @@ export async function upsertSeedListing(
     await sql.query(
       `INSERT INTO listings (
         id, slug, name, description, url, kind, categories, github_url, mcp_endpoint,
-        logo_url, built_with, submitted_by, status, host, created_at, updated_at
+        logo_url, built_with, submitted_by, status, host, import_source, import_ref, license,
+        created_at, updated_at
       ) VALUES (
         $1,$2,$3,$4,$5,$6,$7::text[],$8,$9,
-        $10,$11::text[],$12,$13,$14,$15::timestamptz,$16::timestamptz
+        $10,$11::text[],$12,$13,$14,$15,$16,$17,
+        $18::timestamptz,$19::timestamptz
       )`,
       [
         listing.id,
@@ -1005,6 +1077,9 @@ export async function upsertSeedListing(
         listing.submittedBy,
         listing.status,
         listing.host,
+        listing.importSource ?? null,
+        listing.importRef ?? null,
+        listing.license ?? null,
         listing.createdAt,
         listing.updatedAt,
       ],

@@ -17,6 +17,7 @@ import {
 import {
   displayedAlternatives,
   isAlternativesIndexable,
+  isListingIndexable,
   isSafetyIndexable,
 } from '@/domain/listings/seoIndexability';
 import {
@@ -1038,6 +1039,7 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
     mainClass: 'wrap',
     pagesCss: true,
     pagesJs: true,
+    noindex: !isListingIndexable(listing),
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },

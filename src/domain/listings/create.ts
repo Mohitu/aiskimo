@@ -30,6 +30,9 @@ export function buildListing(
     createdAt: now,
     updatedAt: now,
     host: hostFromUrl(input.url.trim()),
+    importSource: input.importSource?.trim() || undefined,
+    importRef: input.importRef?.trim() || undefined,
+    license: input.license?.trim() || undefined,
   };
 }
 

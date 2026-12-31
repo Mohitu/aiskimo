@@ -6,6 +6,7 @@ import {
   hasIndexableScan,
   indexableAlternativesSlugs,
   isAlternativesIndexable,
+  isListingIndexable,
   isSafetyIndexable,
 } from './seoIndexability';
 import { listingSitemapEntries } from './sitemap';
@@ -44,9 +45,23 @@ function checkedListing(i: number, category = 'saas'): Listing {
   };
 }
 
-function insufficientAt(coverage: number, i: number): Listing {
+function insufficientAt(coverage: number, i: number, withKnown = false): Listing {
   const base = checkedListing(i);
   const trust = emptyReport('2026-06-01T00:00:00.000Z');
+  const known: CheckResult[] = withKnown
+    ? [
+        {
+          id: 'transport_security',
+          pillar: 'security',
+          status: 'pass',
+          summary: `HTTPS reachable for insuff ${i}`,
+          evidence: { reachable: true },
+          points: 10,
+          maxPoints: 10,
+          scoringNote: 'pass',
+        },
+      ]
+    : [];
   return {
     ...base,
     id: `lst_ie_${i}`,
@@ -58,16 +73,23 @@ function insufficientAt(coverage: number, i: number): Listing {
       labelText: 'Insufficient evidence',
       coverage,
       stale: false,
-      security: { ...trust.security, coverage, score: null, band: 'unscored' },
+      checks: known,
+      security: {
+        ...trust.security,
+        coverage,
+        score: null,
+        band: 'unscored',
+        checks: known.filter((c) => c.pillar === 'security'),
+      },
       trust: { ...trust.trust, coverage, score: null, band: 'unscored' },
     },
   };
 }
 
 describe('SEO round 12 launch fixes', () => {
-  it('1: insufficient_evidence at any coverage is unscanned for safety + alternatives', () => {
-    const mid = insufficientAt(30, 1);
-    const low = insufficientAt(15, 2);
+  it('1: insufficient_evidence stays unscanned for safety + alternatives; /l may index', () => {
+    const mid = insufficientAt(30, 1, true);
+    const low = insufficientAt(0, 2, false);
     const peers = [3, 4, 5].map((i) => checkedListing(i));
     const pool = [mid, low, ...peers];
 
@@ -76,18 +98,22 @@ describe('SEO round 12 launch fixes', () => {
     expect(isSafetyIndexable(mid)).toBe(false);
     expect(isSafetyIndexable(low)).toBe(false);
     expect(isAlternativesIndexable(mid, pool)).toBe(false);
+    expect(isListingIndexable(mid)).toBe(true);
+    expect(isListingIndexable(low)).toBe(false);
 
     const safety = renderSafetyPage('https://aiskimo.com', mid, pool);
     expect(safety).toContain('name="robots" content="noindex,follow"');
 
     const locs = listingSitemapEntries('https://aiskimo.com', pool, ['saas']).map((e) => e.loc);
+    expect(locs).toContain('https://aiskimo.com/l/insuff-1');
+    expect(locs).not.toContain('https://aiskimo.com/l/insuff-2');
     expect(locs).not.toContain('https://aiskimo.com/tools/insuff-1/safety');
     expect(locs).not.toContain('https://aiskimo.com/tools/insuff-2/safety');
     expect(locs).not.toContain('https://aiskimo.com/alternatives/insuff-1');
 
     // Peers that are only insufficient_evidence do not satisfy the 3-scanned rule.
     const subject = checkedListing(10);
-    const weakPeers = [11, 12, 13].map((i) => insufficientAt(40, i));
+    const weakPeers = [11, 12, 13].map((i) => insufficientAt(40, i, true));
     expect(isAlternativesIndexable(subject, [subject, ...weakPeers])).toBe(false);
     expect(indexableAlternativesSlugs([subject, ...weakPeers]).has(subject.slug)).toBe(false);
   });
