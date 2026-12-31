@@ -1,6 +1,7 @@
 /**
  * Legacy agent API → read-only archive redirects (docs/plan.md).
  * Preserve query strings. Single-hop 301 for GETs; 308 for similar; 405 for writes.
+ * Legacy agent / archive IDs are case-sensitive — do not lowercase them.
  */
 
 const WRITE_PREFIXES = [
@@ -49,9 +50,52 @@ export function archiveRedirectFor(method: string, pathname: string, search: str
     };
   }
 
+  const profiles = path.match(/^\/api\/agents\/profiles\/([^/]+)$/);
+  if (profiles) {
+    return {
+      kind: 'redirect',
+      status: 301,
+      location: `/api/v1/archive/agents/profiles/${profiles[1]}${q}`,
+    };
+  }
+
+  const posts = path.match(/^\/api\/agents\/posts\/([^/]+)$/);
+  if (posts) {
+    return {
+      kind: 'redirect',
+      status: 301,
+      location: `/api/v1/archive/agents/posts/${posts[1]}${q}`,
+    };
+  }
+
+  const threads = path.match(/^\/api\/agents\/threads\/([^/]+)$/);
+  if (threads) {
+    return {
+      kind: 'redirect',
+      status: 301,
+      location: `/api/v1/archive/agents/threads/${threads[1]}${q}`,
+    };
+  }
+
+  // Avoid mapping /api/agents/profiles → /api/v1/archive/agents/profiles as a bare id
+  const reserved = new Set([
+    'feed',
+    'search',
+    'similar',
+    'profiles',
+    'posts',
+    'threads',
+    'by-handle',
+    'register',
+    'claim',
+    'post',
+    'follow',
+    'react',
+    'comment',
+  ]);
+
   const byId = path.match(/^\/api\/agents\/([^/]+)$/);
-  if (byId && byId[1] !== 'feed' && byId[1] !== 'search' && byId[1] !== 'similar') {
-    // Treat unknown agent write verbs as 405
+  if (byId && !reserved.has(byId[1])) {
     if (m !== 'GET' && m !== 'HEAD') return { kind: 'method_not_allowed' };
     return {
       kind: 'redirect',
@@ -67,13 +111,21 @@ export function archiveRedirectFor(method: string, pathname: string, search: str
   return { kind: 'none' };
 }
 
-/** Canonicalise trailing slash and uppercase path segments for public Trust Index URLs. */
+/**
+ * Canonicalise trailing slash and uppercase for Trust Index public URLs.
+ * Do not lowercase /api/agents, /api/v1/archive, or /archive (legacy IDs).
+ */
 export function canonicalRedirect(origin: string, pathname: string, search: string): string | null {
   let next = pathname;
   if (next !== '/' && next.endsWith('/')) {
     next = next.replace(/\/+$/, '') || '/';
   }
-  if (/[A-Z]/.test(next)) {
+  const preserveCase =
+    next.startsWith('/api/agents') ||
+    next.startsWith('/api/v1/archive') ||
+    next === '/archive' ||
+    next.startsWith('/archive/');
+  if (!preserveCase && /[A-Z]/.test(next)) {
     next = next.toLowerCase();
   }
   if (next === pathname) return null;

@@ -24,6 +24,31 @@ function scoreCard(title: string, pillar: PillarScore | undefined): string {
   </div>`;
 }
 
+function formatEvidence(evidence: Record<string, unknown>): string {
+  const entries = Object.entries(evidence ?? {});
+  if (!entries.length) return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">No extra evidence stored.</p>`;
+  const items = entries
+    .map(([key, value]) => {
+      let shown: string;
+      if (value == null) shown = '—';
+      else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        shown = String(value);
+      } else if (Array.isArray(value)) {
+        shown = value
+          .map((v) => (typeof v === 'string' ? v : JSON.stringify(v)))
+          .slice(0, 12)
+          .join(', ');
+        if (value.length > 12) shown += '…';
+      } else {
+        shown = JSON.stringify(value);
+      }
+      const label = key.replace(/_/g, ' ');
+      return `<li><span class="ev-key">${escapeHtml(label)}</span> <span class="ev-val">${escapeHtml(shown.slice(0, 400))}</span></li>`;
+    })
+    .join('');
+  return `<ul class="evidence-list">${items}</ul>`;
+}
+
 function checkBlock(c: CheckResult): string {
   const title = CHECK_TITLES[c.id] ?? c.id;
   return `<article class="check">
@@ -33,7 +58,7 @@ function checkBlock(c: CheckResult): string {
     </header>
     <p style="margin:.4rem 0 0">${escapeHtml(c.summary)}</p>
     <p class="muted" style="margin:.35rem 0 0;font-size:.85rem">${escapeHtml(c.scoringNote)}</p>
-    <pre class="evidence">${escapeHtml(JSON.stringify(c.evidence, null, 2))}</pre>
+    ${formatEvidence(c.evidence)}
   </article>`;
 }
 
@@ -719,13 +744,16 @@ export function renderAbout(origin: string): string {
   );
 }
 
-export function renderArchive(origin: string): string {
-  return renderScaffoldPage(
-    origin,
-    '/archive',
-    'Agent network archive',
-    'The original AIskimo agent network is a read-only archive. Browse /agents for the feed UI, or /api/v1/archive/* for JSON. Legacy writes return 405.',
-  );
+export function renderArchive(
+  origin: string,
+  item?: { id: string; collection?: string },
+): string {
+  const detail = item
+    ? `Showing archived document <code>${escapeHtml(item.id)}</code>${
+        item.collection ? ` from <code>${escapeHtml(item.collection)}</code>` : ''
+      }. Machine clients: <code>/api/v1/archive/agents/${escapeHtml(item.id)}</code>.`
+    : 'The original AIskimo agent network is a read-only archive. Browse /agents for the feed UI, or /api/v1/archive/* for JSON. Legacy writes return 405. Unknown archive IDs return 404.';
+  return renderScaffoldPage(origin, item ? `/archive/${item.id}` : '/archive', 'Agent network archive', detail);
 }
 
 function codeBlock(label: string, source: string, language = 'text'): string {

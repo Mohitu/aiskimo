@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { listingSitemapEntries, renderSitemapXml } from './sitemap';
+import { listingSitemapEntries, renderSitemapIndex, renderSitemapXml } from './sitemap';
 import type { Listing } from './types';
+import { emptyReport } from '@/domain/trust/aggregate';
+import type { DualTrustReport } from '@/domain/trust/types';
+
+const checkedTrust = {
+  ...emptyReport('2026-06-01T00:00:00.000Z'),
+  label: 'caution',
+  labelText: 'Caution',
+  coverage: 80,
+} as DualTrustReport;
 
 const sample: Listing = {
   id: '1',
@@ -16,27 +25,44 @@ const sample: Listing = {
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-02T00:00:00Z',
   host: 'demo.example',
+  trust: checkedTrust,
 };
 
 describe('sitemap', () => {
-  it('includes listing, alternatives, category and built-with URLs', () => {
+  it('includes listing, alternatives, category and built-with URLs for checked listings', () => {
     const entries = listingSitemapEntries('https://aiskimo.com', [sample], ['saas', 'mcp']);
     const locs = entries.map((e) => e.loc);
     expect(locs).toContain('https://aiskimo.com/');
     expect(locs).toContain('https://aiskimo.com/l/demo-tool');
     expect(locs).toContain('https://aiskimo.com/alternatives/demo-tool');
+    expect(locs).toContain('https://aiskimo.com/tools/demo-tool/safety');
     expect(locs).toContain('https://aiskimo.com/category/saas');
     expect(locs).toContain('https://aiskimo.com/built-with/openai');
   });
 
-  it('renders valid-looking xml', () => {
+  it('omits safety and alternatives for unchecked listings', () => {
+    const unchecked: Listing = {
+      ...sample,
+      slug: 'ocean',
+      trust: { ...emptyReport(), label: 'not_checked', labelText: 'Not checked' },
+    };
+    const locs = listingSitemapEntries('https://aiskimo.com', [unchecked], []).map((e) => e.loc);
+    expect(locs).toContain('https://aiskimo.com/l/ocean');
+    expect(locs).not.toContain('https://aiskimo.com/tools/ocean/safety');
+    expect(locs).not.toContain('https://aiskimo.com/alternatives/ocean');
+  });
+
+  it('renders valid-looking xml and a multi-child index', () => {
     const xml = renderSitemapXml(
       listingSitemapEntries('https://aiskimo.com', [sample], ['saas']),
     );
     expect(xml).toContain('<?xml version="1.0"');
     expect(xml).toContain('<urlset');
     expect(xml).toContain('<loc>https://aiskimo.com/l/demo-tool</loc>');
-    expect(xml).not.toContain('<loc>https://aiskimo.com/l/demo-tool</loc></loc>');
+    const index = renderSitemapIndex('https://aiskimo.com', [sample]);
+    expect(index).toContain('/sitemaps/listings.xml');
+    expect(index).toContain('/sitemaps/categories.xml');
+    expect(index).toContain('/sitemaps/resources.xml');
   });
 
   it('skips non-published listings', () => {

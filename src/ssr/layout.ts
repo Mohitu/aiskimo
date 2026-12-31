@@ -559,12 +559,28 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .top-inner { max-width: 1100px; padding: 0 20px; height: 68px; gap: 16px; }
   .shell { max-width: 1100px; padding: 24px 20px 100px; gap: 28px; }
 }
+.evidence-list {
+  list-style: none; margin: .65rem 0 0; padding: 0;
+  display: grid; gap: 6px;
+  font-size: .85rem; color: ${color.textSecondary};
+}
+.evidence-list .ev-key {
+  display: inline-block; min-width: 7.5rem;
+  font-family: ${font.mono}; font-size: 11px; letter-spacing: .02em;
+  color: ${color.textDim}; text-transform: lowercase;
+}
+.evidence-list .ev-val { color: ${color.inkDeep}; word-break: break-word; }
+
 @media (max-width: 760px) {
   .top-inner { padding: 0 14px; height: 60px; gap: 10px; }
-  .brand { width: auto; flex: 1; min-width: 0; gap: 8px; }
-  .brand img { height: 28px; }
-  .wordmark { font-size: 19px; }
+  .brand { width: auto; flex: 1; min-width: 0; gap: 8px; overflow: hidden; }
+  .brand img { height: 28px; flex: none; }
+  .wordmark {
+    font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 42vw;
+  }
   .search { display: none; }
+  .top-actions .btn-ghost { display: none; }
+  .top-actions .btn-ink { padding: 0 10px; font-size: 12px; height: 36px; }
   .btn-ink { padding: 0 12px; font-size: 13px; }
   .shell, .shell-2, .shell-3 {
     display: flex; flex-direction: column; gap: 16px;
@@ -582,5 +598,10 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .site-foot-inner { padding: 24px 14px 96px; }
   .bottom-nav { display: flex; }
   .maincol, .shell { overflow-x: hidden; }
+}
+@media (max-width: 420px) {
+  /* Avoid brand/button collision at ~390px; Submit lives in bottom nav. */
+  .top-actions { display: none; }
+  .wordmark { max-width: none; }
 }
 `;

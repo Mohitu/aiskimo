@@ -425,6 +425,33 @@ server.registerTool(
 );
 
 server.registerTool(
+  'aiskimo_check_before_install',
+  {
+    title: 'Check before install',
+    description:
+      'Return a pass/caution/block/unknown verdict for a product URL or AIskimo listing slug before installing or granting permissions. Only published, non-stale listings can return pass or caution. Advisory only — not a certification.',
+    inputSchema: {
+      url: z
+        .string()
+        .optional()
+        .describe('Product homepage URL (https). Prefer this when you have the vendor URL.'),
+      slug: z.string().optional().describe('AIskimo listing slug if known.'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ url, slug }) =>
+    open(async () => {
+      const q = url
+        ? `url=${encodeURIComponent(url)}`
+        : slug
+          ? `slug=${encodeURIComponent(slug)}`
+          : '';
+      if (!q) return { verdict: 'unknown', error: 'url_or_slug_required' };
+      return call(`/api/trust/check-before-install?${q}`);
+    }),
+);
+
+server.registerTool(
   'aiskimo_request_review',
   {
     title: 'Request a deeper AI×CYBER security review',

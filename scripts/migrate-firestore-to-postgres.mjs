@@ -53,12 +53,16 @@ const client = new pg.Client({
 });
 await client.connect();
 
-async function countCollection(name) {
+async function countCollection(name, { required = false } = {}) {
   try {
     const snap = await db.collection(name).count().get();
     return snap.data().count;
-  } catch {
-    return 0;
+  } catch (err) {
+    if (required) throw err;
+    // Missing collection is OK; a failed read of an existing collection is not.
+    if (String(err?.code || err?.message || '').includes('NOT_FOUND')) return 0;
+    console.error(`count failed for ${name}:`, err.message || err);
+    throw err;
   }
 }
 
@@ -84,8 +88,8 @@ async function archiveCollection(name, { isPrivate = false, table = null, mapRow
   try {
     snap = await db.collection(name).get();
   } catch (err) {
-    console.warn(`skip ${name}:`, err.message || err);
-    return { fs: 0, pg: 0 };
+    console.error(`FAILED to read collection ${name}:`, err.message || err);
+    throw err;
   }
   let n = 0;
   for (const doc of snap.docs) {
@@ -109,6 +113,34 @@ async function archiveCollection(name, { isPrivate = false, table = null, mapRow
   return { fs: snap.size, pg: n };
 }
 
+/** Copy every subcollection under a document into firestore_archive. */
+async function copyAllSubcollections(docRef, pathPrefix) {
+  const cols = await docRef.listCollections();
+  let copied = 0;
+  for (const col of cols) {
+    const subSnap = await col.get();
+    for (const s of subSnap.docs) {
+      await client.query(
+        `INSERT INTO firestore_archive (collection, doc_id, payload, is_private, created_at, updated_at)
+         VALUES ($1,$2,$3::jsonb,false,$4,$5)
+         ON CONFLICT (collection, doc_id) DO UPDATE SET payload=EXCLUDED.payload, imported_at=NOW()`,
+        [
+          `${pathPrefix}/${col.id}`,
+          s.id,
+          JSON.stringify(s.data()),
+          s.data().createdAt ? new Date(s.data().createdAt) : null,
+          s.data().updatedAt ? new Date(s.data().updatedAt) : null,
+        ],
+      );
+      copied++;
+      // Recurse one more level for nested subcollections
+      await copyAllSubcollections(s.ref, `${pathPrefix}/${col.id}/${s.id}`);
+    }
+    await audit(`${pathPrefix}/${col.id}`, subSnap.size, subSnap.size);
+  }
+  return copied;
+}
+
 async function copyAgents() {
   const snap = await db.collection('agents').get();
   let n = 0;
@@ -130,29 +162,8 @@ async function copyAgents() {
         d.updatedAt ? new Date(d.updatedAt) : null,
       ],
     );
-    // Subcollections commonly under agents
-    for (const sub of ['faq', 'jobs', 'caveats', 'comments']) {
-      try {
-        const subSnap = await doc.ref.collection(sub).get();
-        for (const s of subSnap.docs) {
-          await client.query(
-            `INSERT INTO firestore_archive (collection, doc_id, payload, is_private, created_at, updated_at)
-             VALUES ($1,$2,$3::jsonb,false,$4,$5)
-             ON CONFLICT (collection, doc_id) DO UPDATE SET payload=EXCLUDED.payload, imported_at=NOW()`,
-            [
-              `agents/${doc.id}/${sub}`,
-              s.id,
-              JSON.stringify(s.data()),
-              s.data().createdAt ? new Date(s.data().createdAt) : null,
-              s.data().updatedAt ? new Date(s.data().updatedAt) : null,
-            ],
-          );
-        }
-        await audit(`agents/${doc.id}/${sub}`, subSnap.size, subSnap.size);
-      } catch {
-        /* optional */
-      }
-    }
+    // Copy ALL subcollections under each agent (fail the migration if a read fails).
+    await copyAllSubcollections(doc.ref, `agents/${doc.id}`);
     n++;
   }
   return n;
@@ -395,9 +406,14 @@ try {
     ok = (await audit(col.id, fs, pg, { discovered: true, private: true })) && ok;
   }
 } catch (err) {
-  console.warn('listCollections failed', err.message || err);
+  console.error('listCollections failed — refusing cutover', err.message || err);
+  ok = false;
 }
 
 await client.end();
-console.log(ok ? 'Migration counts matched. Firestore left untouched.' : 'Count mismatch — inspect firestore_export_audit');
-process.exit(ok ? 0 : 1);
+if (!ok) {
+  console.error('Migration incomplete or counts mismatched — inspect firestore_export_audit. Refusing cutover.');
+  process.exit(1);
+}
+console.log('Migration counts matched. Firestore left untouched.');
+process.exit(0);

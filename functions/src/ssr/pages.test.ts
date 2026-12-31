@@ -7,14 +7,14 @@ import type { CheckResult } from '@/domain/trust/types';
 function sampleListing(): Listing {
   const checks: CheckResult[] = [
     {
-      id: 'https_tls',
+      id: 'transport_security',
       pillar: 'security',
       status: 'pass',
       summary: 'ok',
       evidence: { reachable: true },
       ...(() => {
-        const p = pointsForStatus('pass', 20);
-        return { points: p.points, maxPoints: 20, scoringNote: p.scoringNote };
+        const p = pointsForStatus('pass', 10);
+        return { points: p.points, maxPoints: 10, scoringNote: p.scoringNote };
       })(),
     },
     {
@@ -24,8 +24,8 @@ function sampleListing(): Listing {
       summary: 'missing',
       evidence: {},
       ...(() => {
-        const p = pointsForStatus('warn', 20);
-        return { points: p.points, maxPoints: 20, scoringNote: p.scoringNote };
+        const p = pointsForStatus('warn', 15);
+        return { points: p.points, maxPoints: 15, scoringNote: p.scoringNote };
       })(),
     },
   ];
@@ -65,7 +65,7 @@ describe('SSR pages', () => {
     const html = renderListing('https://aiskimo.com', listing, [listing]);
     expect(html).toContain('Security breakdown');
     expect(html).toContain('Trust breakdown');
-    expect(html).toContain('HTTPS / TLS');
+    expect(html).toContain('Transport security');
     expect(html).toContain('Privacy policy');
     expect(html).toContain('Request a deeper security review');
     expect(html).toContain('/methodology');
@@ -75,7 +75,7 @@ describe('SSR pages', () => {
   it('methodology documents weights and limits', () => {
     const html = renderMethodology('https://aiskimo.com');
     expect(html).toContain('Methodology');
-    expect(html).toContain('HTTPS / TLS');
+    expect(html).toContain('Transport security');
     expect(html).toContain('Privacy policy');
     expect(html).toContain('Out of scope');
     expect(html).toContain('aixcyber.com');

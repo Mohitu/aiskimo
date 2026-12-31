@@ -72,3 +72,40 @@ export function encodeJsonbParam(value: unknown): string {
   // nested JSON strings when using sql.unsafe.
   return JSON.stringify(value);
 }
+
+/**
+ * Encode a Postgres array literal for drivers with `fetch_types: false`
+ * (postgres.js in Workers). Pass with an explicit `::$type[]` cast.
+ * Example: `VALUES ($1::text[])` + encodePgArray(['a','b'], 'text')
+ */
+export function encodePgArray(
+  values: Array<string | number | boolean | null>,
+  _kind: 'text' | 'bigint' | 'int' = 'text',
+): string {
+  if (!values.length) return '{}';
+  const parts = values.map((v) => {
+    if (v == null) return 'NULL';
+    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+    const s = String(v);
+    if (/^[A-Za-z0-9_@.-]+$/.test(s)) return s;
+    return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  });
+  return `{${parts.join(',')}}`;
+}
+
+/** Decode bigint[] / int[] that may arrive as "{1,2}" strings. */
+export function decodeNumberArray(value: unknown): number[] {
+  if (value == null) return [];
+  if (Array.isArray(value)) return value.map(Number).filter((n) => !Number.isNaN(n));
+  if (typeof value !== 'string') return [];
+  const s = value.trim();
+  if (s === '{}' || s === '') return [];
+  if (s.startsWith('{') && s.endsWith('}')) {
+    return s
+      .slice(1, -1)
+      .split(',')
+      .map((x) => Number(x.trim()))
+      .filter((n) => !Number.isNaN(n));
+  }
+  return [];
+}

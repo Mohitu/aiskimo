@@ -60,6 +60,9 @@ jobs:
       - name: Decode + Postgres smoke
         run: node scripts/ci-postgres-smoke.mjs
 
+      - name: Worker write paths (submit, recheck, lead)
+        run: node scripts/ci-worker-writes.mjs
+
       - name: Build SPA assets
         run: npm run build
 

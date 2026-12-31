@@ -1,118 +1,170 @@
+/**
+ * Dual-score aggregation — docs/methodology.md draft v0.1.
+ *
+ * Score = 100 × Σ(weight × value) / Σ(weights of known applicable)
+ * Coverage = Σ(weights known) / Σ(weights all applicable)
+ * Unknown reduces coverage; not_applicable (skip) excluded from both.
+ */
+
 import {
-  DEFAULT_LIMITATIONS,
-  STALE_AFTER_DAYS,
-  TRUST_CHECK_VERSION,
-  labelText,
   type CheckResult,
   type CheckStatus,
   type CombinedLabel,
   type DualTrustReport,
   type PillarScore,
   type ScorePillar,
+  DEFAULT_LIMITATIONS,
+  TRUST_CHECK_VERSION,
+  labelText,
 } from './types';
 
-export function bandForScore(score: number | null): PillarScore['band'] {
-  if (score == null) return 'unscored';
-  if (score >= 75) return 'strong';
-  if (score >= 45) return 'moderate';
+export function pointsForStatus(
+  status: CheckStatus,
+  maxPoints: number,
+): { points: number; scoringNote: string } {
+  switch (status) {
+    case 'pass':
+      return { points: maxPoints, scoringNote: `Pass: full ${maxPoints} points.` };
+    case 'warn':
+      return {
+        points: Math.round(maxPoints * 0.5),
+        scoringNote: `Partial: half weight (${Math.round(maxPoints * 0.5)} of ${maxPoints}).`,
+      };
+    case 'fail':
+      return { points: 0, scoringNote: `Fail: 0 of ${maxPoints} points.` };
+    case 'unknown':
+      return {
+        points: 0,
+        scoringNote: `Unknown: excluded from score; reduces coverage (weight ${maxPoints}).`,
+      };
+    case 'skip':
+      return {
+        points: 0,
+        scoringNote: `Not applicable: excluded from score and coverage (weight ${maxPoints}).`,
+      };
+  }
+}
+
+export function bandForScore(
+  score: number | null,
+  coverage = 100,
+): PillarScore['band'] {
+  if (score == null || coverage < 60) return 'unscored';
+  if (score >= 80) return 'strong';
+  if (score >= 65) return 'moderate';
   return 'weak';
 }
 
-function coverageOf(checks: CheckResult[]): number {
-  const applicable = checks.filter((c) => c.status !== 'skip');
-  if (applicable.length === 0) return 0;
-  const known = applicable.filter((c) => c.status !== 'unknown');
-  return Math.round((known.length / applicable.length) * 100);
+function summaryForPillar(
+  pillar: ScorePillar,
+  score: number | null,
+  coverage: number,
+  label: CombinedLabel,
+): string {
+  const name = pillar === 'security' ? 'Security Score' : 'Trust Score';
+  if (label === 'not_checked') return `${name}: not checked yet.`;
+  if (coverage < 60 || score == null) {
+    return `${name}: insufficient evidence (${coverage}% coverage).`;
+  }
+  return `${name}: ${score}/100 (${coverage}% coverage).`;
 }
 
+/**
+ * Weighted score + coverage for one pillar.
+ * Unknown checks are excluded from the score numerator/denominator but reduce coverage.
+ * Skip (not applicable) is excluded from both score and coverage.
+ */
 export function scorePillar(pillar: ScorePillar, checks: CheckResult[]): PillarScore {
-  const mine = checks.filter((c) => c.pillar === pillar);
-  // Unknown and skip do not contribute to maxPoints / points.
-  const scored = mine.filter((c) => c.status === 'pass' || c.status === 'warn' || c.status === 'fail');
-  const points = scored.reduce((sum, c) => sum + c.points, 0);
-  const maxPoints = scored.reduce((sum, c) => sum + c.maxPoints, 0);
-  const rawScore = maxPoints === 0 ? null : Math.round((points / maxPoints) * 100);
-  const coverage = coverageOf(mine);
-  const score = coverage < 60 ? null : rawScore;
-  const band = bandForScore(score);
+  const pillarChecks = checks.filter((c) => c.pillar === pillar);
+  const applicable = pillarChecks.filter((c) => c.status !== 'skip');
+  const known = applicable.filter((c) => c.status !== 'unknown');
 
-  const failing = scored.filter((c) => c.status === 'fail').map((c) => c.id);
-  const warning = scored.filter((c) => c.status === 'warn').map((c) => c.id);
-  const unknown = mine.filter((c) => c.status === 'unknown').map((c) => c.id);
+  const applicableWeight = applicable.reduce((sum, c) => sum + c.maxPoints, 0);
+  const knownWeight = known.reduce((sum, c) => sum + c.maxPoints, 0);
+  const points = known.reduce((sum, c) => sum + c.points, 0);
 
-  let summary: string;
-  if (coverage < 60) {
-    summary = `Insufficient evidence (${coverage}% coverage). Unknown: ${unknown.join(', ') || 'n/a'}.`;
-  } else if (score == null) {
-    summary = `No ${pillar} checks produced a score.`;
-  } else if (band === 'strong') {
-    summary = `${pillar === 'security' ? 'Security' : 'Trust'} score ${score}/100 — automated checks look solid. Review evidence.`;
-  } else if (band === 'moderate') {
-    summary = `${pillar === 'security' ? 'Security' : 'Trust'} score ${score}/100 — warnings: ${warning.join(', ') || 'see breakdown'}.`;
-  } else {
-    summary = `${pillar === 'security' ? 'Security' : 'Trust'} score ${score}/100 — failed: ${failing.join(', ') || 'see breakdown'}.`;
+  const coverage =
+    applicableWeight === 0 ? 0 : Math.round((100 * knownWeight) / applicableWeight);
+
+  let rawScore: number | null = null;
+  if (knownWeight > 0) {
+    rawScore = Math.round((100 * points) / knownWeight);
   }
+
+  const score = coverage < 60 ? null : rawScore;
 
   return {
     pillar,
     score,
     rawScore,
     points,
-    maxPoints,
+    maxPoints: applicableWeight,
     coverage,
-    band,
-    summary,
-    checks: mine,
+    band: bandForScore(score, coverage),
+    summary: '',
+    checks: pillarChecks,
   };
 }
 
-export function combineLabel(
-  security: PillarScore,
-  trust: PillarScore,
-  opts?: { hasScan?: boolean },
-): CombinedLabel {
-  if (opts?.hasScan === false) return 'not_checked';
+/**
+ * Combined label — first matching rule in methodology order.
+ */
+export function combineLabel(security: PillarScore, trust: PillarScore): CombinedLabel {
+  const checks = [...security.checks, ...trust.checks];
+  if (checks.length === 0) return 'not_checked';
 
-  const coverage = Math.min(security.coverage, trust.coverage);
-  const highWeightFails = [...security.checks, ...trust.checks].some(
+  const highFail = checks.some(
     (c) =>
       c.status === 'fail' &&
-      (c.id === 'exposed_secrets' ||
-        c.id === 'known_vulnerabilities' ||
-        c.id === 'mcp_permissions'),
+      (c.id === 'known_vulnerabilities' ||
+        c.id === 'publisher_identity' ||
+        Boolean(c.evidence.malicious) ||
+        Boolean(c.evidence.impersonation) ||
+        Boolean(c.evidence.kev)),
   );
-  const lowScore =
-    coverage >= 60 &&
-    ((security.rawScore != null && security.rawScore < 40) ||
-      (trust.rawScore != null && trust.rawScore < 40));
+  if (highFail) return 'high_concern';
 
-  if (highWeightFails || lowScore) return 'high_concern';
-  if (coverage < 60) return 'insufficient_evidence';
+  const secLow =
+    security.score != null && security.coverage >= 60 && security.score < 40;
+  const trustLow = trust.score != null && trust.coverage >= 60 && trust.score < 40;
+  if (secLow || trustLow) return 'high_concern';
 
-  const sec = security.score;
-  const tru = trust.score;
-  if (sec != null && tru != null && sec >= 80 && tru >= 80 && coverage >= 80) return 'strong';
-  if (sec != null && tru != null && sec >= 65 && tru >= 65 && coverage >= 60) return 'good';
+  if (security.coverage < 60 || trust.coverage < 60) return 'insufficient_evidence';
+
+  const s = security.score ?? 0;
+  const t = trust.score ?? 0;
+  if (s >= 80 && t >= 80 && security.coverage >= 80 && trust.coverage >= 80) {
+    return 'strong';
+  }
+  if (s >= 65 && t >= 65 && security.coverage >= 60 && trust.coverage >= 60) {
+    return 'good';
+  }
   return 'caution';
 }
 
-export function isStale(checkedAt: string, now = new Date()): boolean {
-  const t = Date.parse(checkedAt);
-  if (Number.isNaN(t)) return true;
-  const ageMs = now.getTime() - t;
-  return ageMs > STALE_AFTER_DAYS * 24 * 60 * 60 * 1000;
-}
+/** @deprecated alias — prefer combineLabel */
+export const deriveCombinedLabel = (
+  security: PillarScore,
+  trust: PillarScore,
+  _checks?: CheckResult[],
+): CombinedLabel => combineLabel(security, trust);
 
 export function buildDualReport(
   checks: CheckResult[],
   checkedAt: string = new Date().toISOString(),
-  opts?: { lastChangedAt?: string; lastAttemptAt?: string; scanFailed?: boolean; now?: Date },
+  opts: {
+    lastAttemptAt?: string;
+    lastChangedAt?: string;
+    stale?: boolean;
+    scanFailed?: boolean;
+    limitations?: string[];
+  } = {},
 ): DualTrustReport {
   const security = scorePillar('security', checks);
   const trust = scorePillar('trust', checks);
-  const label = combineLabel(security, trust, { hasScan: true });
-  const coverage = Math.round((security.coverage + trust.coverage) / 2);
-  const stale = isStale(checkedAt, opts?.now) || Boolean(opts?.scanFailed);
+  const label = combineLabel(security, trust);
+  security.summary = summaryForPillar('security', security.score, security.coverage, label);
+  trust.summary = summaryForPillar('trust', trust.score, trust.coverage, label);
 
   return {
     security,
@@ -120,42 +172,33 @@ export function buildDualReport(
     checks,
     label,
     labelText: labelText(label),
-    coverage,
-    stale,
+    coverage: Math.min(security.coverage, trust.coverage),
+    stale: opts.stale ?? false,
     checkedAt,
-    lastAttemptAt: opts?.lastAttemptAt ?? checkedAt,
-    lastChangedAt: opts?.lastChangedAt ?? checkedAt,
-    scanFailed: opts?.scanFailed,
-    limitations: [...DEFAULT_LIMITATIONS],
+    lastAttemptAt: opts.lastAttemptAt,
+    lastChangedAt: opts.lastChangedAt,
+    scanFailed: opts.scanFailed,
+    limitations: opts.limitations ?? [...DEFAULT_LIMITATIONS],
     methodologyPath: '/methodology',
     version: TRUST_CHECK_VERSION,
   };
 }
 
-/** Points awarded from a check status against its max weight. */
-export function pointsForStatus(
-  status: CheckStatus,
-  maxPoints: number,
-): { points: number; scoringNote: string } {
-  switch (status) {
-    case 'pass':
-      return { points: maxPoints, scoringNote: `Full ${maxPoints} points (pass).` };
-    case 'warn':
-      return {
-        points: Math.round(maxPoints * 0.5),
-        scoringNote: `Half credit (${Math.round(maxPoints * 0.5)}/${maxPoints}) for a warning.`,
-      };
-    case 'fail':
-      return { points: 0, scoringNote: `0/${maxPoints} points (fail).` };
-    case 'unknown':
-      return {
-        points: 0,
-        scoringNote: 'Unknown — fetch/check could not complete; not scored as Fail.',
-      };
-    case 'skip':
-      return {
-        points: 0,
-        scoringNote: 'Skipped — not counted toward the pillar total.',
-      };
-  }
+export const assembleReport = buildDualReport;
+
+export function emptyReport(checkedAt = new Date().toISOString()): DualTrustReport {
+  return buildDualReport([], checkedAt);
+}
+
+/** Verdict for check-before-install REST / MCP. */
+export type InstallVerdict = 'block' | 'unknown' | 'caution' | 'pass';
+
+export function installVerdict(report: DualTrustReport | undefined): InstallVerdict {
+  if (!report || report.label === 'not_checked') return 'unknown';
+  if (report.stale) return 'unknown';
+  if (report.label === 'high_concern') return 'block';
+  if (report.label === 'insufficient_evidence') return 'unknown';
+  if (report.label === 'caution') return 'caution';
+  if (report.label === 'strong' || report.label === 'good') return 'pass';
+  return 'unknown';
 }

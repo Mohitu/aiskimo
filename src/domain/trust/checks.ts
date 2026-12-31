@@ -1,10 +1,17 @@
 /**
- * Automated Security + Trust checks for a listing.
+ * Automated Security (S1–S7) + Trust (T1–T6) checks — docs/methodology.md.
  *
  * Network I/O goes through injected `fetch` so tests run offline.
+ * safeFetch never auto-follows redirects; every hop is validated for SSRF.
  */
 
 import type { ListingKind } from '@/domain/listings/types';
+import {
+  assertPublicHttpsUrl,
+  isBlockedRedirectUrl,
+  isPrivateIp,
+  type DnsLookup,
+} from '@/domain/ssrf/publicUrl';
 import { buildDualReport, pointsForStatus } from './aggregate';
 import {
   SECURITY_WEIGHTS,
@@ -36,6 +43,8 @@ export interface TrustCheckDeps {
   fetch: typeof fetch;
   now?: () => Date;
   lookupDomainAge?: (hostname: string) => Promise<DomainAgeResult | null>;
+  /** Optional DNS resolver for SSRF (Node dns or Cloudflare). */
+  dnsLookup?: DnsLookup;
 }
 
 const SECURITY_HEADERS = [
@@ -77,14 +86,6 @@ const RISKY_MCP_TOOLS = [
   'run_command',
 ];
 
-const SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
-  { name: 'AWS access key', re: /AKIA[0-9A-Z]{16}/g },
-  { name: 'Slack token', re: /xox[baprs]-[0-9A-Za-z-]{10,}/g },
-  { name: 'GitHub PAT', re: /ghp_[0-9A-Za-z]{36}/g },
-  { name: 'Generic API key assignment', re: /(?:api[_-]?key|secret[_-]?key|auth[_-]?token)\s*[:=]\s*['"][^'"]{16,}['"]/gi },
-  { name: 'Private key block', re: /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/g },
-];
-
 function finish(
   id: CheckId,
   pillar: ScorePillar,
@@ -100,76 +101,183 @@ function finish(
     status,
     summary,
     evidence,
-    points: status === 'skip' ? 0 : points,
-    maxPoints: status === 'skip' ? weight : weight,
+    points: status === 'skip' || status === 'unknown' ? 0 : points,
+    maxPoints: weight,
     scoringNote,
   };
 }
 
-function sec(id: SecurityCheckId, status: CheckStatus, summary: string, evidence: Record<string, unknown>) {
+function sec(
+  id: SecurityCheckId,
+  status: CheckStatus,
+  summary: string,
+  evidence: Record<string, unknown>,
+) {
   return finish(id, 'security', status, summary, evidence, SECURITY_WEIGHTS[id]);
 }
 
-function trust(id: TrustCheckId, status: CheckStatus, summary: string, evidence: Record<string, unknown>) {
+function trust(
+  id: TrustCheckId,
+  status: CheckStatus,
+  summary: string,
+  evidence: Record<string, unknown>,
+) {
   return finish(id, 'trust', status, summary, evidence, TRUST_WEIGHTS[id]);
 }
 
-async function safeFetch(
+async function assertFetchUrl(deps: TrustCheckDeps, url: string): Promise<void> {
+  assertPublicHttpsUrl(url, 'fetch');
+  if (deps.dnsLookup) {
+    const host = new URL(url).hostname;
+    const addrs = await deps.dnsLookup(host);
+    for (const addr of addrs) {
+      if (isPrivateIp(addr)) throw new Error('fetch_private_resolved');
+    }
+  }
+}
+
+/**
+ * Fetch without automatic redirects. Validate every Location hop.
+ * Returns the final non-redirect response, or null on failure / SSRF block.
+ */
+export async function safeFetch(
   deps: TrustCheckDeps,
   url: string,
   init?: RequestInit,
+  maxRedirects = 5,
 ): Promise<Response | null> {
+  let current = url;
+  for (let i = 0; i <= maxRedirects; i++) {
+    try {
+      await assertFetchUrl(deps, current);
+    } catch {
+      return null;
+    }
+    let res: Response | null | undefined;
+    try {
+      res = await deps.fetch(current, {
+        redirect: 'manual',
+        ...init,
+        headers: {
+          'user-agent': 'AIskimoTrustCheck/2.0 (+https://aiskimo.com; AI×CYBER)',
+          accept: 'text/html,application/json,*/*',
+          ...(init?.headers ?? {}),
+        },
+      });
+    } catch {
+      return null;
+    }
+    if (!res) return null;
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return null;
+      let next: string;
+      try {
+        next = new URL(loc, current).toString();
+      } catch {
+        return null;
+      }
+      if (isBlockedRedirectUrl(next)) return null;
+      current = next;
+      continue;
+    }
+    return res;
+  }
+  return null;
+}
+
+function parseGithubRepo(url: string): { owner: string; repo: string } | null {
   try {
-    return await deps.fetch(url, {
-      redirect: 'follow',
-      ...init,
-      headers: {
-        'user-agent': 'AIskimoTrustCheck/2.0 (+https://aiskimo.com; AI×CYBER)',
-        accept: 'text/html,application/json,*/*',
-        ...(init?.headers ?? {}),
-      },
-    });
+    const u = new URL(url);
+    if (!/github\.com$/i.test(u.hostname)) return null;
+    const parts = u.pathname.split('/').filter(Boolean);
+    if (parts.length < 2) return null;
+    return { owner: parts[0], repo: parts[1].replace(/\.git$/, '') };
   } catch {
     return null;
   }
 }
 
-export async function checkHttpsTls(target: TrustCheckTarget, deps: TrustCheckDeps): Promise<CheckResult> {
+/** S1 — Transport security */
+export async function checkTransportSecurity(
+  target: TrustCheckTarget,
+  deps: TrustCheckDeps,
+): Promise<CheckResult> {
   let parsed: URL;
   try {
     parsed = new URL(target.url);
   } catch {
-    return sec('https_tls', 'fail', 'URL is not parseable.', { url: target.url });
+    return sec('transport_security', 'fail', 'URL is not parseable.', { url: target.url });
   }
-  if (parsed.protocol !== 'https:') {
-    return sec('https_tls', 'fail', 'Site is not served over HTTPS.', {
+  if (parsed.protocol === 'http:') {
+    return sec('transport_security', 'fail', 'Site is not served over HTTPS.', {
       protocol: parsed.protocol,
       url: target.url,
     });
   }
+  if (parsed.protocol !== 'https:') {
+    return sec('transport_security', 'fail', 'Unsupported URL scheme.', {
+      protocol: parsed.protocol,
+    });
+  }
+
   const res = await safeFetch(deps, target.url, { method: 'GET' });
   if (!res) {
-    return sec('https_tls', 'unknown', 'Could not reach the site over HTTPS.', {
+    return sec('transport_security', 'unknown', 'Could not reach the site over HTTPS.', {
       url: target.url,
       reachable: false,
     });
   }
-  return sec('https_tls', 'pass', `Reached over HTTPS (HTTP ${res.status}).`, {
-    url: target.url,
-    finalUrl: res.url,
-    status: res.status,
-    reachable: true,
-  });
+
+  // Probe HTTP→HTTPS redirect (best-effort; SSRF-safe)
+  let httpRedirects = false;
+  try {
+    const httpUrl = new URL(target.url);
+    httpUrl.protocol = 'http:';
+    // Only probe if hostname is not a literal private IP
+    assertPublicHttpsUrl(target.url, 'probe');
+    const probe = await deps.fetch(httpUrl.toString(), {
+      redirect: 'manual',
+      method: 'GET',
+      headers: { 'user-agent': 'AIskimoTrustCheck/2.0 (+https://aiskimo.com)' },
+    });
+    if (probe.status >= 300 && probe.status < 400) {
+      const loc = probe.headers.get('location') || '';
+      httpRedirects = /^https:/i.test(loc) || loc.startsWith('https:');
+    }
+  } catch {
+    /* ignore probe failures */
+  }
+
+  if (httpRedirects) {
+    return sec(
+      'transport_security',
+      'pass',
+      `Reached over HTTPS (HTTP ${res.status}); HTTP redirects to HTTPS.`,
+      { url: target.url, status: res.status, httpRedirects: true, reachable: true },
+    );
+  }
+  return sec(
+    'transport_security',
+    'warn',
+    `Reached over HTTPS (HTTP ${res.status}); HTTP→HTTPS redirect not confirmed.`,
+    { url: target.url, status: res.status, httpRedirects: false, reachable: true },
+  );
 }
 
-export async function checkSecurityHeaders(
+/** @deprecated use checkTransportSecurity */
+export const checkHttpsTls = checkTransportSecurity;
+
+/** S7 — Web security configuration */
+export async function checkWebSecurityConfig(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
   cached?: Response | null,
 ): Promise<CheckResult> {
   const res = cached ?? (await safeFetch(deps, target.url, { method: 'GET' }));
   if (!res) {
-    return sec('security_headers', 'unknown', 'Could not fetch headers.', { reachable: false });
+    return sec('web_security_config', 'unknown', 'Could not fetch headers.', { reachable: false });
   }
 
   const present: string[] = [];
@@ -185,7 +293,7 @@ export async function checkSecurityHeaders(
 
   const hasHsts = present.includes('strict-transport-security');
   if (present.length === 0) {
-    return sec('security_headers', 'fail', 'No common security headers observed.', {
+    return sec('web_security_config', 'fail', 'No common security headers observed.', {
       present,
       missing,
       values,
@@ -193,157 +301,127 @@ export async function checkSecurityHeaders(
   }
   if (hasHsts && present.length >= 3) {
     return sec(
-      'security_headers',
+      'web_security_config',
       'pass',
       `Found ${present.length}/${SECURITY_HEADERS.length} security headers including HSTS.`,
       { present, missing, values },
     );
   }
   return sec(
-    'security_headers',
+    'web_security_config',
     'warn',
     `Partial security headers (${present.length}/${SECURITY_HEADERS.length}). Missing: ${missing.join(', ')}.`,
     { present, missing, values },
   );
 }
 
-function parseGithubRepo(url: string): { owner: string; repo: string } | null {
-  try {
-    const u = new URL(url);
-    if (!/github\.com$/i.test(u.hostname)) return null;
-    const parts = u.pathname.split('/').filter(Boolean);
-    if (parts.length < 2) return null;
-    return { owner: parts[0], repo: parts[1].replace(/\.git$/, '') };
-  } catch {
-    return null;
-  }
-}
+/** @deprecated use checkWebSecurityConfig */
+export const checkSecurityHeaders = checkWebSecurityConfig;
 
-export async function checkExposedSecrets(
+/** S2 — Authentication */
+export async function checkAuthentication(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
+  html?: string | null,
 ): Promise<CheckResult> {
-  if (!target.githubUrl) {
-    return sec('exposed_secrets', 'skip', 'No public GitHub repository linked.', {});
-  }
-  const parsed = parseGithubRepo(target.githubUrl);
-  if (!parsed) {
-    return sec('exposed_secrets', 'warn', 'GitHub URL could not be parsed.', {
-      githubUrl: target.githubUrl,
+  const body =
+    html ??
+    (await (async () => {
+      const res = await safeFetch(deps, target.url);
+      return res ? await res.text() : null;
+    })());
+
+  if (body == null) {
+    return sec('authentication', 'unknown', 'Could not load page to inspect auth signals.', {
+      reachable: false,
     });
   }
 
-  const paths = ['README.md', 'README', '.env.example', 'docker-compose.yml', 'config.example.json'];
-  const findings: Array<{ path: string; pattern: string; excerpt: string }> = [];
+  const authPatterns = [
+    /sign\s*in/i,
+    /log\s*in/i,
+    /sso/i,
+    /oauth/i,
+    /api[_ ]?key/i,
+    /authenticate/i,
+    /create\s+(an\s+)?account/i,
+  ];
+  const hits = authPatterns.filter((re) => re.test(body)).map((re) => re.source);
 
-  for (const path of paths) {
-    const rawUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/HEAD/${path}`;
-    const res = await safeFetch(deps, rawUrl);
-    if (!res || !res.ok) continue;
-    const text = await res.text();
-    for (const pattern of SECRET_PATTERNS) {
-      pattern.re.lastIndex = 0;
-      const match = pattern.re.exec(text);
-      if (match) {
-        findings.push({
-          path,
-          pattern: pattern.name,
-          excerpt: match[0].slice(0, 24) + '…',
-        });
-      }
+  if (hits.length >= 2) {
+    return sec('authentication', 'pass', 'Page appears to require or offer account authentication.', {
+      matched: hits,
+    });
+  }
+  if (hits.length === 1) {
+    return sec('authentication', 'warn', 'Weak auth signal on the public page.', { matched: hits });
+  }
+  return sec(
+    'authentication',
+    'warn',
+    'No clear login/SSO/API-key requirement detected on the homepage.',
+    { matched: [] },
+  );
+}
+
+/** @deprecated */
+export const checkAuthSignals = checkAuthentication;
+
+/** S3 — Permissions and least privilege */
+export async function checkPermissions(
+  target: TrustCheckTarget,
+  deps: TrustCheckDeps,
+): Promise<CheckResult> {
+  const hasMcpSurface = target.kind === 'mcp_server' || Boolean(target.mcpEndpoint);
+  if (!hasMcpSurface && !target.githubUrl) {
+    // Hosted product with no permission manifest — unknown, not skip (still applicable for remote tools)
+    if (target.kind === 'tool' || target.kind === 'agent') {
+      return sec(
+        'permissions',
+        'unknown',
+        'No MCP endpoint or public repo to inspect requested permissions.',
+        { kind: target.kind },
+      );
     }
+    return sec('permissions', 'unknown', 'No permission manifest available.', {});
   }
 
-  if (findings.length > 0) {
+  if (!hasMcpSurface && target.githubUrl) {
+    // Sample README for permission claims
+    const parsed = parseGithubRepo(target.githubUrl);
+    if (!parsed) {
+      return sec('permissions', 'unknown', 'GitHub URL could not be parsed for permissions.', {});
+    }
+    const rawUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/HEAD/README.md`;
+    const res = await safeFetch(deps, rawUrl);
+    if (!res || !res.ok) {
+      return sec('permissions', 'unknown', 'Could not read README for permission claims.', {
+        owner: parsed.owner,
+        repo: parsed.repo,
+      });
+    }
+    const text = await res.text();
+    const risky = RISKY_MCP_TOOLS.filter((r) => new RegExp(`\\b${r}\\b`, 'i').test(text));
+    if (risky.length) {
+      return sec(
+        'permissions',
+        'warn',
+        `README mentions broad access terms: ${risky.slice(0, 5).join(', ')}.`,
+        { risky, source: 'readme' },
+      );
+    }
     return sec(
-      'exposed_secrets',
-      'fail',
-      `Possible secret material patterns in public files (${findings.length}).`,
-      { owner: parsed.owner, repo: parsed.repo, findings: findings.slice(0, 10), pathsScanned: paths },
+      'permissions',
+      'pass',
+      'README sampled; no obviously unrestricted shell/filesystem/credential claims.',
+      { risky: [], source: 'readme' },
     );
-  }
-
-  return sec(
-    'exposed_secrets',
-    'pass',
-    'No common secret patterns in sampled public files.',
-    { owner: parsed.owner, repo: parsed.repo, pathsScanned: paths, findings: [] },
-  );
-}
-
-export async function checkKnownVulnerabilities(
-  target: TrustCheckTarget,
-  deps: TrustCheckDeps,
-): Promise<CheckResult> {
-  if (!target.githubUrl) {
-    return sec('known_vulnerabilities', 'skip', 'No GitHub repository linked.', {});
-  }
-  const parsed = parseGithubRepo(target.githubUrl);
-  if (!parsed) {
-    return sec('known_vulnerabilities', 'skip', 'GitHub URL could not be parsed.', {});
-  }
-
-  const url = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/security-advisories`;
-  const res = await safeFetch(deps, url, {
-    headers: { accept: 'application/vnd.github+json' },
-  });
-
-  if (!res || res.status === 404 || res.status === 403) {
-    return sec(
-      'known_vulnerabilities',
-      'skip',
-      'GitHub security advisories are not publicly listed for this repository.',
-      { status: res?.status ?? null },
-    );
-  }
-  if (!res.ok) {
-    return sec('known_vulnerabilities', 'skip', `Advisories query returned HTTP ${res.status}.`, {
-      status: res.status,
-    });
-  }
-
-  const advisories = (await res.json()) as Array<{
-    ghsa_id?: string;
-    severity?: string;
-    summary?: string;
-    state?: string;
-  }>;
-  const open = advisories.filter((a) => a.state === 'published' || !a.state);
-  if (open.length === 0) {
-    return sec('known_vulnerabilities', 'pass', 'No published GitHub security advisories returned.', {
-      count: 0,
-    });
-  }
-  const critical = open.filter((a) => (a.severity || '').toLowerCase() === 'critical');
-  const high = open.filter((a) => (a.severity || '').toLowerCase() === 'high');
-  const status: CheckStatus = critical.length || high.length ? 'fail' : 'warn';
-  return sec(
-    'known_vulnerabilities',
-    status,
-    `${open.length} published advisory(ies); critical=${critical.length}, high=${high.length}.`,
-    {
-      count: open.length,
-      items: open.slice(0, 10).map((a) => ({
-        id: a.ghsa_id,
-        severity: a.severity,
-        summary: a.summary,
-      })),
-    },
-  );
-}
-
-export async function checkMcpPermissions(
-  target: TrustCheckTarget,
-  deps: TrustCheckDeps,
-): Promise<CheckResult> {
-  if (target.kind !== 'mcp_server' && !target.mcpEndpoint) {
-    return sec('mcp_permissions', 'skip', 'Not an MCP server listing (or no MCP endpoint provided).', {});
   }
 
   const endpoint = target.mcpEndpoint || target.url;
   const res = await safeFetch(deps, endpoint);
   if (!res) {
-    return sec('mcp_permissions', 'unknown', 'MCP endpoint was not reachable.', {
+    return sec('permissions', 'unknown', 'MCP endpoint was not reachable.', {
       endpoint,
       reachable: false,
     });
@@ -362,7 +440,7 @@ export async function checkMcpPermissions(
 
   if (!json) {
     return sec(
-      'mcp_permissions',
+      'permissions',
       'warn',
       'Endpoint reachable but no JSON MCP manifest with tools/permissions found.',
       { endpoint, status: res.status, contentType, bodyPreview: bodyText.slice(0, 200) },
@@ -388,7 +466,7 @@ export async function checkMcpPermissions(
 
   if (risky.length > 0) {
     return sec(
-      'mcp_permissions',
+      'permissions',
       'warn',
       `MCP manifest declares ${toolNames.length} tool(s); risky names: ${risky.join(', ')}.`,
       { endpoint, toolNames, risky, permissions },
@@ -397,7 +475,7 @@ export async function checkMcpPermissions(
 
   if (toolNames.length || permissions) {
     return sec(
-      'mcp_permissions',
+      'permissions',
       'pass',
       `MCP-like JSON found with ${toolNames.length} tool(s); no obviously risky tool names matched.`,
       { endpoint, toolNames, permissions, keys: Object.keys(json).slice(0, 30) },
@@ -405,56 +483,225 @@ export async function checkMcpPermissions(
   }
 
   return sec(
-    'mcp_permissions',
+    'permissions',
     'warn',
     'JSON found at MCP endpoint but tools/permissions were not obvious.',
     { endpoint, keys: Object.keys(json).slice(0, 30) },
   );
 }
 
-export async function checkAuthSignals(
+/** @deprecated */
+export const checkMcpPermissions = checkPermissions;
+
+/** S4 — Known vulnerabilities */
+export async function checkKnownVulnerabilities(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
-  html?: string | null,
 ): Promise<CheckResult> {
-  const body =
-    html ??
-    (await (async () => {
-      const res = await safeFetch(deps, target.url);
-      return res ? await res.text() : null;
-    })());
+  if (!target.githubUrl) {
+    return sec(
+      'known_vulnerabilities',
+      'unknown',
+      'No GitHub repository linked; advisory surface unavailable.',
+      {},
+    );
+  }
+  const parsed = parseGithubRepo(target.githubUrl);
+  if (!parsed) {
+    return sec('known_vulnerabilities', 'unknown', 'GitHub URL could not be parsed.', {});
+  }
 
-  if (body == null) {
-    return sec('auth_signals', 'unknown', 'Could not load page to inspect auth signals.', {
-      reachable: false,
+  const url = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/security-advisories`;
+  const res = await safeFetch(deps, url, {
+    headers: { accept: 'application/vnd.github+json' },
+  });
+
+  if (!res || res.status === 404 || res.status === 403) {
+    return sec(
+      'known_vulnerabilities',
+      'unknown',
+      'GitHub security advisories are not publicly listed for this repository.',
+      { status: res?.status ?? null },
+    );
+  }
+  if (!res.ok) {
+    return sec('known_vulnerabilities', 'unknown', `Advisories query returned HTTP ${res.status}.`, {
+      status: res.status,
     });
   }
 
-  const authPatterns = [
-    /sign\s*in/i,
-    /log\s*in/i,
-    /sso/i,
-    /oauth/i,
-    /api[_ ]?key/i,
-    /authenticate/i,
-    /create\s+(an\s+)?account/i,
-  ];
-  const hits = authPatterns.filter((re) => re.test(body)).map((re) => re.source);
-
-  if (hits.length >= 2) {
-    return sec('auth_signals', 'pass', 'Page appears to require or offer account authentication.', {
-      matched: hits,
+  const advisories = (await res.json()) as Array<{
+    ghsa_id?: string;
+    severity?: string;
+    summary?: string;
+    state?: string;
+  }>;
+  const open = advisories.filter((a) => a.state === 'published' || !a.state);
+  if (open.length === 0) {
+    return sec('known_vulnerabilities', 'pass', 'No published GitHub security advisories returned.', {
+      count: 0,
     });
   }
-  if (hits.length === 1) {
-    return sec('auth_signals', 'warn', 'Weak auth signal on the public page.', { matched: hits });
+  const critical = open.filter((a) => (a.severity || '').toLowerCase() === 'critical');
+  const high = open.filter((a) => (a.severity || '').toLowerCase() === 'high');
+  const status: CheckStatus = critical.length || high.length ? 'fail' : 'warn';
+  return sec(
+    'known_vulnerabilities',
+    status,
+    `${open.length} published advisory(ies); critical=${critical.length}, high=${high.length}.`,
+    {
+      count: open.length,
+      kev: false,
+      malicious: false,
+      items: open.slice(0, 10).map((a) => ({
+        id: a.ghsa_id,
+        severity: a.severity,
+        summary: a.summary,
+      })),
+    },
+  );
+}
+
+/** S5 — Dependencies and release integrity */
+export async function checkDependenciesIntegrity(
+  target: TrustCheckTarget,
+  deps: TrustCheckDeps,
+): Promise<CheckResult> {
+  if (!target.githubUrl) {
+    return sec(
+      'dependencies_integrity',
+      'unknown',
+      'Hosted product with no linked repository; dependency provenance unavailable.',
+      {},
+    );
+  }
+  const parsed = parseGithubRepo(target.githubUrl);
+  if (!parsed) {
+    return sec('dependencies_integrity', 'unknown', 'GitHub URL could not be parsed.', {});
+  }
+
+  const files = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'Cargo.lock', 'go.sum'];
+  const found: string[] = [];
+  for (const path of files) {
+    const rawUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/HEAD/${path}`;
+    const res = await safeFetch(deps, rawUrl);
+    if (res && res.ok) found.push(path);
+  }
+
+  const releasesUrl = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/releases?per_page=1`;
+  const rel = await safeFetch(deps, releasesUrl, {
+    headers: { accept: 'application/vnd.github+json' },
+  });
+  let hasRelease = false;
+  if (rel && rel.ok) {
+    const data = (await rel.json()) as unknown[];
+    hasRelease = Array.isArray(data) && data.length > 0;
+  }
+
+  const evidence = { owner: parsed.owner, repo: parsed.repo, lockfiles: found, hasRelease };
+  if (found.length && hasRelease) {
+    return sec(
+      'dependencies_integrity',
+      'pass',
+      `Lockfile(s) present (${found.join(', ')}) and at least one GitHub release.`,
+      evidence,
+    );
+  }
+  if (found.length || hasRelease) {
+    return sec(
+      'dependencies_integrity',
+      'warn',
+      'Partial release/dependency traceability on the public repository.',
+      evidence,
+    );
   }
   return sec(
-    'auth_signals',
+    'dependencies_integrity',
     'warn',
-    'No clear login/SSO/API-key requirement detected on the homepage.',
-    { matched: [] },
+    'No lockfile or releases found on the public repository.',
+    evidence,
   );
+}
+
+/** S6 — Maintenance */
+export async function checkMaintenance(
+  target: TrustCheckTarget,
+  deps: TrustCheckDeps,
+): Promise<CheckResult> {
+  if (!target.githubUrl) {
+    // Try Last-Modified on homepage
+    const res = await safeFetch(deps, target.url, { method: 'GET' });
+    if (!res) {
+      return sec('maintenance', 'unknown', 'No repository and homepage unreachable.', {});
+    }
+    const lm = res.headers.get('last-modified');
+    if (!lm) {
+      return sec(
+        'maintenance',
+        'unknown',
+        'No repository linked and no Last-Modified header on the homepage.',
+        {},
+      );
+    }
+    const ageDays = Math.floor((Date.now() - new Date(lm).getTime()) / 86400000);
+    if (ageDays <= 180) {
+      return sec('maintenance', 'pass', `Homepage Last-Modified within 180 days (${ageDays}d).`, {
+        lastModified: lm,
+        ageDays,
+        source: 'last-modified',
+      });
+    }
+    if (ageDays <= 365) {
+      return sec('maintenance', 'warn', `Homepage Last-Modified ${ageDays} days ago.`, {
+        lastModified: lm,
+        ageDays,
+        source: 'last-modified',
+      });
+    }
+    return sec('maintenance', 'fail', `Homepage Last-Modified more than a year ago (${ageDays}d).`, {
+      lastModified: lm,
+      ageDays,
+      source: 'last-modified',
+    });
+  }
+
+  const parsed = parseGithubRepo(target.githubUrl);
+  if (!parsed) {
+    return sec('maintenance', 'unknown', 'GitHub URL could not be parsed.', {});
+  }
+  const api = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`;
+  const res = await safeFetch(deps, api, {
+    headers: { accept: 'application/vnd.github+json' },
+  });
+  if (!res || !res.ok) {
+    return sec('maintenance', 'unknown', `GitHub API returned ${res?.status ?? 'error'}.`, {
+      status: res?.status ?? null,
+    });
+  }
+  const data = (await res.json()) as {
+    pushed_at?: string;
+    archived?: boolean;
+    updated_at?: string;
+  };
+  if (data.archived) {
+    return sec('maintenance', 'fail', 'Repository is archived.', {
+      archived: true,
+      pushedAt: data.pushed_at,
+    });
+  }
+  const pushedAt = data.pushed_at ?? data.updated_at;
+  if (!pushedAt) {
+    return sec('maintenance', 'unknown', 'No push/update timestamp from GitHub.', {});
+  }
+  const ageDays = Math.floor((Date.now() - new Date(pushedAt).getTime()) / 86400000);
+  const evidence = { pushedAt, ageDays, archived: false, source: 'github' };
+  if (ageDays <= 180) {
+    return sec('maintenance', 'pass', `Last push within 180 days (${ageDays}d).`, evidence);
+  }
+  if (ageDays <= 365) {
+    return sec('maintenance', 'warn', `Last push ${ageDays} days ago.`, evidence);
+  }
+  return sec('maintenance', 'fail', `No maintenance for more than 365 days (${ageDays}d).`, evidence);
 }
 
 async function findPolicy(
@@ -465,7 +712,13 @@ async function findPolicy(
   textRe: RegExp,
   paths: string[],
   keyword: RegExp,
-): Promise<{ found: boolean; href?: string; textMention: boolean; probedUrl: string | null }> {
+): Promise<{
+  found: boolean;
+  href?: string;
+  textMention: boolean;
+  probedUrl: string | null;
+  policyText?: string;
+}> {
   let href: string | undefined;
   let linkFound = false;
   for (const re of linkRes) {
@@ -479,14 +732,27 @@ async function findPolicy(
   const textMention = textRe.test(body);
   const origin = new URL(targetUrl).origin;
   let probedUrl: string | null = null;
+  let policyText: string | undefined;
   for (const path of paths) {
     const res = await safeFetch(deps, origin + path, { method: 'GET' });
     if (res && res.ok) {
       const t = await res.text();
       if (t.length > 400 && keyword.test(t)) {
-        probedUrl = res.url;
+        probedUrl = res.url || origin + path;
+        policyText = t.slice(0, 8000);
         break;
       }
+    }
+  }
+  if (!policyText && href) {
+    try {
+      const abs = new URL(href, targetUrl).toString();
+      if (!isBlockedRedirectUrl(abs) || abs.startsWith('https:')) {
+        const res = await safeFetch(deps, abs);
+        if (res && res.ok) policyText = (await res.text()).slice(0, 8000);
+      }
+    } catch {
+      /* ignore */
     }
   }
   return {
@@ -494,9 +760,11 @@ async function findPolicy(
     href: href ?? probedUrl ?? undefined,
     textMention,
     probedUrl,
+    policyText,
   };
 }
 
+/** T2 — Privacy policy */
 export async function checkPrivacyPolicy(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
@@ -530,13 +798,14 @@ export async function checkPrivacyPolicy(
       probedUrl: result.probedUrl,
     });
   }
-  return trust('privacy_policy', 'warn', 'No privacy policy link or common path found.', {
+  return trust('privacy_policy', 'fail', 'No privacy policy link or common path found.', {
     linkOnHomepage: false,
     textMention: false,
   });
 }
 
-export async function checkTerms(
+/** T3 — Data collection, retention and deletion */
+export async function checkDataRetention(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
   html?: string | null,
@@ -548,49 +817,93 @@ export async function checkTerms(
       return res ? await res.text() : null;
     })());
   if (body == null) {
-    return trust('terms', 'unknown', 'Could not load page to look for terms.', { reachable: false });
-  }
-  const result = await findPolicy(
-    body,
-    target.url,
-    deps,
-    [
-      /href=["']([^"']*terms[^"']*)["']/i,
-      /href=["']([^"']*tos[^"']*)["']/i,
-      /href=["']([^"']*legal[^"']*)["']/i,
-    ],
-    /terms\s*(of\s*(service|use)|and\s*conditions)/i,
-    ['/terms', '/terms-of-service', '/tos', '/legal/terms', '/terms-of-use'],
-    /terms/i,
-  );
-  if (result.found) {
-    return trust('terms', 'pass', 'Terms of service / use found.', {
-      href: result.href,
-      textMention: result.textMention,
-      probedUrl: result.probedUrl,
-    });
-  }
-  return trust('terms', 'warn', 'No terms of service link or common path found.', {
-    linkOnHomepage: false,
-  });
-}
-
-export async function checkThirdParties(
-  target: TrustCheckTarget,
-  deps: TrustCheckDeps,
-  html?: string | null,
-): Promise<CheckResult> {
-  const body =
-    html ??
-    (await (async () => {
-      const res = await safeFetch(deps, target.url);
-      return res ? await res.text() : null;
-    })());
-  if (body == null) {
-    return trust('third_parties', 'unknown', 'Could not load page to inspect third-party scripts.', {
+    return trust('data_retention', 'unknown', 'Could not load page for retention language.', {
       reachable: false,
     });
   }
+  const policy = await findPolicy(
+    body,
+    target.url,
+    deps,
+    [/href=["']([^"']*privacy[^"']*)["']/i],
+    /privacy\s*policy/i,
+    ['/privacy', '/privacy-policy', '/legal/privacy'],
+    /privacy/i,
+  );
+  const text = `${body}\n${policy.policyText ?? ''}`;
+  const hasCollection = /collect|personal\s+data|information\s+we\s+collect/i.test(text);
+  const hasRetention = /retain|retention|stored\s+for|how\s+long/i.test(text);
+  const hasDeletion = /delet(e|ion)|erasure|right\s+to\s+be\s+forgotten|remove\s+your\s+data/i.test(
+    text,
+  );
+  const explained = [hasCollection, hasRetention, hasDeletion].filter(Boolean).length;
+  const evidence = {
+    hasCollection,
+    hasRetention,
+    hasDeletion,
+    href: policy.href,
+    vendorDeclared: true,
+  };
+  if (explained === 3) {
+    return trust(
+      'data_retention',
+      'pass',
+      'Policy language covers collection, retention, and deletion.',
+      evidence,
+    );
+  }
+  if (explained > 0) {
+    return trust(
+      'data_retention',
+      'warn',
+      `Only ${explained}/3 of collection, retention, and deletion are explained.`,
+      evidence,
+    );
+  }
+  if (/indefinite|unlimited\s+retention|as\s+long\s+as\s+we\s+wish/i.test(text) && !hasDeletion) {
+    return trust(
+      'data_retention',
+      'fail',
+      'Policy suggests unrestricted retention without a deletion option.',
+      evidence,
+    );
+  }
+  return trust(
+    'data_retention',
+    'unknown',
+    'Could not find collection/retention/deletion language.',
+    evidence,
+  );
+}
+
+/** T4 — Training and sharing */
+export async function checkTrainingSharing(
+  target: TrustCheckTarget,
+  deps: TrustCheckDeps,
+  html?: string | null,
+): Promise<CheckResult> {
+  const body =
+    html ??
+    (await (async () => {
+      const res = await safeFetch(deps, target.url);
+      return res ? await res.text() : null;
+    })());
+  if (body == null) {
+    return trust('training_sharing', 'unknown', 'Could not load page for training/sharing signals.', {
+      reachable: false,
+    });
+  }
+
+  const policy = await findPolicy(
+    body,
+    target.url,
+    deps,
+    [/href=["']([^"']*privacy[^"']*)["']/i],
+    /privacy\s*policy/i,
+    ['/privacy', '/privacy-policy'],
+    /privacy/i,
+  );
+  const text = `${body}\n${policy.policyText ?? ''}`;
 
   const scriptSrcs = [...body.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map((m) => m[1]);
   const hosts = new Set<string>();
@@ -603,7 +916,6 @@ export async function checkThirdParties(
   }
   const pageHost = new URL(target.url).hostname.replace(/^www\./, '').toLowerCase();
   const thirdPartyHosts = [...hosts].filter((h) => h !== pageHost && !h.endsWith('.' + pageHost));
-
   const detected: string[] = [];
   for (const t of KNOWN_TRACKERS) {
     const needle = t.host.replace(/\.$/, '').toLowerCase();
@@ -613,30 +925,58 @@ export async function checkThirdParties(
   }
   const unique = [...new Set(detected)];
 
-  if (unique.length >= 3) {
+  const mentionsTraining = /train(ing)?\s+(our\s+)?(models?|ai)|improve\s+our\s+models?/i.test(text);
+  const optOut = /opt[\s-]?out|do\s+not\s+train|control/i.test(text);
+  const shares = /share[sd]?\s+with\s+third|third[\s-]part(y|ies)|service\s+providers/i.test(text);
+
+  const evidence = {
+    knownTrackers: unique,
+    thirdPartyHosts: thirdPartyHosts.slice(0, 40),
+    mentionsTraining,
+    optOut,
+    shares,
+    vendorDeclared: true,
+  };
+
+  if (mentionsTraining && !optOut) {
     return trust(
-      'third_parties',
-      'warn',
-      `Multiple known trackers/analytics detected: ${unique.join(', ')}.`,
-      { scriptCount: scriptSrcs.length, thirdPartyHosts: thirdPartyHosts.slice(0, 40), knownTrackers: unique },
+      'training_sharing',
+      'fail',
+      'Training use disclosed without a clear user control / opt-out.',
+      evidence,
     );
   }
-  if (unique.length > 0) {
-    return trust('third_parties', 'warn', `Known tracker/analytics detected: ${unique.join(', ')}.`, {
-      scriptCount: scriptSrcs.length,
-      thirdPartyHosts: thirdPartyHosts.slice(0, 40),
-      knownTrackers: unique,
-    });
+  if ((mentionsTraining && optOut) || (!mentionsTraining && unique.length <= 1)) {
+    return trust(
+      'training_sharing',
+      'pass',
+      mentionsTraining
+        ? 'Training practices disclosed with a documented control.'
+        : `Limited third-party tracker surface (${unique.length}); no clear training misuse signal.`,
+      evidence,
+    );
+  }
+  if (unique.length >= 3 || (shares && !optOut)) {
+    return trust(
+      'training_sharing',
+      'warn',
+      `Sharing/tracker disclosure incomplete or controls limited (${unique.join(', ') || 'n/a'}).`,
+      evidence,
+    );
   }
   return trust(
-    'third_parties',
-    'pass',
-    `Observed ${thirdPartyHosts.length} third-party script host(s); no well-known trackers matched.`,
-    { scriptCount: scriptSrcs.length, thirdPartyHosts: thirdPartyHosts.slice(0, 40), knownTrackers: [] },
+    'training_sharing',
+    'warn',
+    'Training/sharing disclosure is incomplete on the sampled pages.',
+    evidence,
   );
 }
 
-export async function checkCompanyIdentity(
+/** @deprecated */
+export const checkThirdParties = checkTrainingSharing;
+
+/** T1 — Publisher identity */
+export async function checkPublisherIdentity(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
   html?: string | null,
@@ -648,7 +988,7 @@ export async function checkCompanyIdentity(
       return res ? await res.text() : null;
     })());
   if (body == null) {
-    return trust('company_identity', 'unknown', 'Could not load page to inspect identity signals.', {
+    return trust('publisher_identity', 'unknown', 'Could not load page to inspect identity signals.', {
       reachable: false,
     });
   }
@@ -660,89 +1000,146 @@ export async function checkCompanyIdentity(
   if (/linkedin\.com\/company\//i.test(body)) signals.push('linkedin-company');
   if (/\b(pty\s*ltd|llc|inc\.|limited|gmbh|a\.?b\.?n\.?)\b/i.test(body)) signals.push('legal-entity');
   if (/href=["'][^"']*company/i.test(body)) signals.push('company');
+  if (target.githubUrl && parseGithubRepo(target.githubUrl)) signals.push('github-link');
 
   if (signals.length >= 2) {
-    return trust('company_identity', 'pass', `Company/identity signals found: ${signals.join(', ')}.`, {
-      signals,
-    });
+    return trust(
+      'publisher_identity',
+      'pass',
+      `Publisher/identity signals found: ${signals.join(', ')}.`,
+      { signals },
+    );
   }
   if (signals.length === 1) {
-    return trust('company_identity', 'warn', `Only weak identity signal: ${signals[0]}.`, { signals });
+    return trust(
+      'publisher_identity',
+      'warn',
+      `Publisher named with limited verification: ${signals[0]}.`,
+      { signals },
+    );
   }
-  return trust('company_identity', 'warn', 'No clear company/team/about identity signals on the homepage.', {
-    signals: [],
+  return trust(
+    'publisher_identity',
+    'warn',
+    'No clear company/team/about identity signals on the homepage.',
+    { signals: [] },
+  );
+}
+
+/** @deprecated */
+export const checkCompanyIdentity = checkPublisherIdentity;
+
+/** T5 — Security and incident disclosure */
+export async function checkSecurityDisclosure(
+  target: TrustCheckTarget,
+  deps: TrustCheckDeps,
+  html?: string | null,
+): Promise<CheckResult> {
+  const paths = ['/.well-known/security.txt', '/security.txt'];
+  for (const path of paths) {
+    try {
+      const u = new URL(path, target.url);
+      const res = await safeFetch(deps, u.toString());
+      if (res && res.ok) {
+        const text = await res.text();
+        if (/contact\s*:/i.test(text) || /mailto:/i.test(text) || text.length > 40) {
+          const hasProcess = /policy|acknowledg|disclosure/i.test(text);
+          return trust(
+            'security_disclosure',
+            hasProcess ? 'pass' : 'warn',
+            hasProcess
+              ? `Found security.txt with contact and disclosure signals at ${path}.`
+              : `Found security contact at ${path}.`,
+            { path, status: res.status, preview: text.slice(0, 200), hasProcess },
+          );
+        }
+      }
+    } catch {
+      /* try next */
+    }
+  }
+  const body = html ?? null;
+  if (body && /security@|responsible\s*disclosure|vulnerability\s*disclosure/i.test(body)) {
+    return trust(
+      'security_disclosure',
+      'warn',
+      'Homepage mentions security / disclosure contact (general contact only).',
+      { homepageMention: true },
+    );
+  }
+  if (body == null) {
+    return trust(
+      'security_disclosure',
+      'unknown',
+      'Could not load page to look for security contact.',
+      { reachable: false },
+    );
+  }
+  return trust('security_disclosure', 'fail', 'No security.txt or obvious disclosure contact found.', {
+    pathsChecked: paths,
   });
 }
 
-export async function checkRepoHealth(
+/** @deprecated */
+export const checkSecurityContact = checkSecurityDisclosure;
+
+/** T6 — Ownership and change transparency */
+export async function checkOwnershipTransparency(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
+  html?: string | null,
 ): Promise<CheckResult> {
-  if (!target.githubUrl) {
-    return trust('repo_health', 'skip', 'No public GitHub repository linked.', {});
-  }
-  const parsed = parseGithubRepo(target.githubUrl);
-  if (!parsed) {
-    return trust('repo_health', 'warn', 'GitHub URL could not be parsed.', { githubUrl: target.githubUrl });
-  }
-
-  const api = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`;
-  const res = await safeFetch(deps, api, {
-    headers: { accept: 'application/vnd.github+json' },
-  });
-  if (!res || res.status === 404) {
-    return trust('repo_health', 'fail', 'GitHub repository not found or not public.', {
-      owner: parsed.owner,
-      repo: parsed.repo,
-      status: res?.status ?? null,
+  const body =
+    html ??
+    (await (async () => {
+      const res = await safeFetch(deps, target.url);
+      return res ? await res.text() : null;
+    })());
+  if (body == null) {
+    return trust('ownership_transparency', 'unknown', 'Could not load page for ownership signals.', {
+      reachable: false,
     });
   }
-  if (!res.ok) {
-    return trust('repo_health', 'warn', `GitHub API returned HTTP ${res.status}.`, { status: res.status });
+
+  const signals: string[] = [];
+  if (/changelog|release\s+notes|what.?s\s+new/i.test(body)) signals.push('changelog');
+  if (/acquired|acquisition|under\s+new\s+ownership/i.test(body)) signals.push('ownership-change');
+  if (/href=["'][^"']*(about|company|legal)/i.test(body)) signals.push('about-or-legal');
+  if (target.githubUrl) signals.push('public-repo');
+
+  // Domain age as weak ownership continuity signal
+  let ageDays: number | null = null;
+  try {
+    const hostname = new URL(target.url).hostname.replace(/^www\./, '');
+    const lookup = deps.lookupDomainAge ?? ((h) => defaultLookupDomainAge(h, deps));
+    const result = await lookup(hostname);
+    ageDays = result?.ageDays ?? null;
+    if (ageDays != null && ageDays >= 180) signals.push('established-domain');
+  } catch {
+    /* ignore */
   }
 
-  const data = (await res.json()) as {
-    license?: { spdx_id?: string; name?: string } | null;
-    pushed_at?: string;
-    archived?: boolean;
-    stargazers_count?: number;
-    open_issues_count?: number;
-    html_url?: string;
-  };
-
-  const license = data.license?.spdx_id || data.license?.name || null;
-  const pushedAt = data.pushed_at ?? null;
-  const daysSincePush = pushedAt
-    ? Math.floor((Date.now() - new Date(pushedAt).getTime()) / (24 * 60 * 60 * 1000))
-    : null;
-
-  const issues: string[] = [];
-  if (!license || license === 'NOASSERTION') issues.push('no OSI-style license detected');
-  if (data.archived) issues.push('repository is archived');
-  if (daysSincePush != null && daysSincePush > 365) issues.push('no push in over a year');
-
-  const evidence = {
-    owner: parsed.owner,
-    repo: parsed.repo,
-    license,
-    pushedAt,
-    daysSincePush,
-    archived: !!data.archived,
-    stars: data.stargazers_count ?? 0,
-    openIssues: data.open_issues_count ?? 0,
-    htmlUrl: data.html_url,
-  };
-
-  if (data.archived || (daysSincePush != null && daysSincePush > 365 && !license)) {
-    return trust('repo_health', 'fail', `Repository issues: ${issues.join('; ')}.`, evidence);
+  const evidence = { signals, ageDays };
+  if (signals.includes('changelog') && signals.length >= 2) {
+    return trust(
+      'ownership_transparency',
+      'pass',
+      `Ownership/change transparency signals: ${signals.join(', ')}.`,
+      evidence,
+    );
   }
-  if (issues.length) {
-    return trust('repo_health', 'warn', `Repository warnings: ${issues.join('; ')}.`, evidence);
+  if (signals.length >= 1) {
+    return trust(
+      'ownership_transparency',
+      'warn',
+      `Partial ownership/change documentation: ${signals.join(', ')}.`,
+      evidence,
+    );
   }
   return trust(
-    'repo_health',
-    'pass',
-    `Public repo with license ${license}; last push ${pushedAt}.`,
+    'ownership_transparency',
+    'unknown',
+    'No ownership or change-history signals found on sampled pages.',
     evidence,
   );
 }
@@ -769,111 +1166,62 @@ export async function defaultLookupDomainAge(
   }
 }
 
+/** @deprecated — domain age folded into ownership_transparency / publisher signals */
 export async function checkDomainAge(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
 ): Promise<CheckResult> {
-  let hostname: string;
-  try {
-    hostname = new URL(target.url).hostname.replace(/^www\./, '');
-  } catch {
-    return trust('domain_age', 'skip', 'Could not parse hostname.', {});
-  }
-
-  const lookup = deps.lookupDomainAge ?? ((h) => defaultLookupDomainAge(h, deps));
-  const result = await lookup(hostname);
-  if (!result || result.ageDays == null) {
-    return trust('domain_age', 'skip', 'Domain registration date unavailable via RDAP.', {
-      hostname,
-      source: result?.source ?? null,
-    });
-  }
-
-  const evidence = {
-    hostname,
-    registeredAt: result.registeredAt,
-    ageDays: result.ageDays,
-    source: result.source,
-  };
-  if (result.ageDays < 30) {
-    return trust('domain_age', 'fail', `Domain is only ${result.ageDays} days old.`, evidence);
-  }
-  if (result.ageDays < 180) {
-    return trust('domain_age', 'warn', `Domain is ${result.ageDays} days old (under 6 months).`, evidence);
-  }
-  return trust(
-    'domain_age',
-    'pass',
-    `Domain is about ${Math.floor(result.ageDays / 30)} months old.`,
-    evidence,
-  );
+  return checkOwnershipTransparency(target, deps);
 }
 
-export async function checkSecurityContact(
+/** @deprecated — secrets sampling is no longer a dedicated Security check */
+export async function checkExposedSecrets(
+  target: TrustCheckTarget,
+  deps: TrustCheckDeps,
+): Promise<CheckResult> {
+  // Keep export for older tests; map into dependencies integrity probe surface.
+  return checkDependenciesIntegrity(target, deps);
+}
+
+/** @deprecated */
+export async function checkRepoHealth(
+  target: TrustCheckTarget,
+  deps: TrustCheckDeps,
+): Promise<CheckResult> {
+  return checkMaintenance(target, deps);
+}
+
+/** @deprecated */
+export async function checkTerms(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
   html?: string | null,
 ): Promise<CheckResult> {
-  const paths = ['/.well-known/security.txt', '/security.txt'];
-  for (const path of paths) {
-    try {
-      const u = new URL(path, target.url);
-      const res = await safeFetch(deps, u.toString());
-      if (res && res.ok) {
-        const text = await res.text();
-        if (/contact\s*:/i.test(text) || /mailto:/i.test(text) || text.length > 40) {
-          return sec('security_contact', 'pass', `Found security contact at ${path}.`, {
-            path,
-            status: res.status,
-            preview: text.slice(0, 200),
-          });
-        }
-      }
-    } catch {
-      /* try next */
-    }
-  }
-  const body = html ?? null;
-  if (body && /security@|responsible\s*disclosure|vulnerability\s*disclosure/i.test(body)) {
-    return sec(
-      'security_contact',
-      'pass',
-      'Homepage mentions security / disclosure contact.',
-      { homepageMention: true },
-    );
-  }
-  if (body == null) {
-    return sec('security_contact', 'unknown', 'Could not load page to look for security contact.', {
-      reachable: false,
-    });
-  }
-  return sec('security_contact', 'warn', 'No security.txt or obvious disclosure contact found.', {
-    pathsChecked: paths,
-  });
+  return checkDataRetention(target, deps, html);
 }
 
-/** Run the full dual-score suite. */
+/** Run the full dual-score suite (S1–S7 + T1–T6). */
 export async function runTrustChecks(
   target: TrustCheckTarget,
   deps: TrustCheckDeps,
 ): Promise<DualTrustReport> {
   const home = await safeFetch(deps, target.url, { method: 'GET' });
-  const html = home ? await home.text() : null;
+  const html = home ? await home.clone().text() : null;
 
   const checks = await Promise.all([
-    checkHttpsTls(target, deps),
-    checkSecurityHeaders(target, deps, home),
-    checkExposedSecrets(target, deps),
+    checkTransportSecurity(target, deps),
+    checkAuthentication(target, deps, html),
+    checkPermissions(target, deps),
     checkKnownVulnerabilities(target, deps),
-    checkMcpPermissions(target, deps),
-    checkAuthSignals(target, deps, html),
-    checkSecurityContact(target, deps, html),
+    checkDependenciesIntegrity(target, deps),
+    checkMaintenance(target, deps),
+    checkWebSecurityConfig(target, deps, home),
+    checkPublisherIdentity(target, deps, html),
     checkPrivacyPolicy(target, deps, html),
-    checkTerms(target, deps, html),
-    checkThirdParties(target, deps, html),
-    checkCompanyIdentity(target, deps, html),
-    checkRepoHealth(target, deps),
-    checkDomainAge(target, deps),
+    checkDataRetention(target, deps, html),
+    checkTrainingSharing(target, deps, html),
+    checkSecurityDisclosure(target, deps, html),
+    checkOwnershipTransparency(target, deps, html),
   ]);
 
   const now = deps.now?.() ?? new Date();

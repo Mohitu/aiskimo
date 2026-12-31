@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { assertPublicHttpsUrl, isBlockedRedirectUrl } from './publicUrl';
+import {
+  assertPublicHttpsUrl,
+  assertPublicHttpsUrlResolved,
+  isBlockedRedirectUrl,
+  isPrivateIp,
+} from './publicUrl';
 
 describe('assertPublicHttpsUrl', () => {
   it('allows public https hosts', () => {
@@ -17,5 +22,12 @@ describe('assertPublicHttpsUrl', () => {
   it('flags blocked redirects', () => {
     expect(isBlockedRedirectUrl('https://localhost/x')).toBe(true);
     expect(isBlockedRedirectUrl('https://example.com')).toBe(false);
+  });
+
+  it('rejects hostnames that resolve to private addresses', async () => {
+    expect(isPrivateIp('10.1.2.3')).toBe(true);
+    await expect(
+      assertPublicHttpsUrlResolved('https://evil.example/', 'url', async () => ['10.0.0.8']),
+    ).rejects.toThrow(/private_resolved/);
   });
 });

@@ -1,5 +1,5 @@
 import { buildDualReport } from '@/domain/trust/aggregate';
-import type { DualTrustReport } from '@/domain/trust/types';
+import { TRUST_CHECK_VERSION, type DualTrustReport } from '@/domain/trust/types';
 import type { Listing, ListingKind, ListingStatus, SubmitterKind } from '@/domain/listings/types';
 import { decodeJsonb, decodeTextArray } from './decode';
 
@@ -57,15 +57,24 @@ export function rowToListing(row: ListingRow, report?: DualTrustReport): Listing
 /** Ensure older scans gain methodology v0.1 labels/coverage without a full recheck. */
 export function normalizeReport(report: DualTrustReport | undefined): DualTrustReport | undefined {
   if (!report) return undefined;
-  if (report.label && typeof report.coverage === 'number' && Array.isArray(report.checks)) {
-    return report;
-  }
   if (!Array.isArray(report.checks) || report.checks.length === 0) return report;
-  return buildDualReport(report.checks, report.checkedAt || new Date().toISOString(), {
+
+  const rebuilt = buildDualReport(report.checks, report.checkedAt || new Date().toISOString(), {
     lastChangedAt: report.lastChangedAt,
     lastAttemptAt: report.lastAttemptAt,
     scanFailed: report.scanFailed,
+    stale: report.stale || report.version !== TRUST_CHECK_VERSION,
+    limitations: report.limitations,
   });
+
+  if (report.version && report.version !== TRUST_CHECK_VERSION) {
+    rebuilt.limitations = [
+      ...(rebuilt.limitations ?? []),
+      `Stored scan used methodology ${report.version}; current is ${TRUST_CHECK_VERSION}. A rescan is queued.`,
+    ];
+    rebuilt.stale = true;
+  }
+  return rebuilt;
 }
 
 export function decodeScanReport(value: unknown): DualTrustReport | undefined {

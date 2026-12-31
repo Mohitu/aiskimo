@@ -1,17 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  checkHttpsTls,
-  checkSecurityHeaders,
+  checkTransportSecurity,
+  checkWebSecurityConfig,
   checkPrivacyPolicy,
-  checkDomainAge,
-  checkRepoHealth,
-  checkThirdParties,
-  checkMcpPermissions,
-  checkExposedSecrets,
-  checkCompanyIdentity,
+  checkOwnershipTransparency,
+  checkMaintenance,
+  checkTrainingSharing,
+  checkPermissions,
+  checkDependenciesIntegrity,
+  checkPublisherIdentity,
+  checkAuthentication,
   runTrustChecks,
+  safeFetch,
   type TrustCheckDeps,
 } from './checks';
+import { isBlockedRedirectUrl } from '@/domain/ssrf/publicUrl';
 
 function htmlResponse(body: string, init?: { status?: number; headers?: Record<string, string> }) {
   return new Response(body, {
@@ -27,26 +30,26 @@ function jsonResponse(data: unknown, status = 200) {
   });
 }
 
-describe('security + trust checks', () => {
-  it('fails https_tls for non-https URLs', async () => {
+describe('security + trust checks (methodology v0.1)', () => {
+  it('fails transport_security for non-https URLs', async () => {
     const deps: TrustCheckDeps = { fetch: vi.fn() };
-    const result = await checkHttpsTls({ url: 'http://example.com', kind: 'tool' }, deps);
+    const result = await checkTransportSecurity({ url: 'http://example.com', kind: 'tool' }, deps);
     expect(result.status).toBe('fail');
-    expect(result.pillar).toBe('security');
+    expect(result.id).toBe('transport_security');
     expect(result.points).toBe(0);
   });
 
-  it('passes https_tls when reachable', async () => {
+  it('passes/warns transport_security when reachable over HTTPS', async () => {
     const fetchMock = vi.fn(async () => htmlResponse('<html></html>'));
-    const result = await checkHttpsTls(
+    const result = await checkTransportSecurity(
       { url: 'https://example.com', kind: 'tool' },
       { fetch: fetchMock as unknown as typeof fetch },
     );
-    expect(result.status).toBe('pass');
-    expect(result.points).toBe(result.maxPoints);
+    expect(['pass', 'warn']).toContain(result.status);
+    expect(result.maxPoints).toBe(10);
   });
 
-  it('grades security headers into the security pillar', async () => {
+  it('grades web security headers (S7 weight 5)', async () => {
     const res = htmlResponse('ok', {
       headers: {
         'strict-transport-security': 'max-age=63072000',
@@ -54,28 +57,14 @@ describe('security + trust checks', () => {
         'x-content-type-options': 'nosniff',
       },
     });
-    const result = await checkSecurityHeaders(
+    const result = await checkWebSecurityConfig(
       { url: 'https://example.com', kind: 'tool' },
       { fetch: vi.fn() as unknown as typeof fetch },
       res,
     );
-    expect(result.pillar).toBe('security');
+    expect(result.id).toBe('web_security_config');
+    expect(result.maxPoints).toBe(5);
     expect(result.status).toBe('pass');
-  });
-
-  it('flags exposed secret patterns', async () => {
-    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
-      if (String(url).includes('README.md')) {
-        return new Response('token = "ghp_123456789012345678901234567890123456"\n', { status: 200 });
-      }
-      return new Response('missing', { status: 404 });
-    });
-    const result = await checkExposedSecrets(
-      { url: 'https://acme.example', kind: 'tool', githubUrl: 'https://github.com/acme/tool' },
-      { fetch: fetchMock as unknown as typeof fetch },
-    );
-    expect(result.status).toBe('fail');
-    expect(result.pillar).toBe('security');
   });
 
   it('finds privacy policy for trust pillar', async () => {
@@ -95,8 +84,8 @@ describe('security + trust checks', () => {
     expect(result.status).toBe('pass');
   });
 
-  it('scores domain age on the trust pillar', async () => {
-    const young = await checkDomainAge(
+  it('scores ownership transparency (replaces bare domain_age check)', async () => {
+    const result = await checkOwnershipTransparency(
       { url: 'https://new.example', kind: 'tool' },
       {
         fetch: vi.fn() as unknown as typeof fetch,
@@ -106,12 +95,13 @@ describe('security + trust checks', () => {
           source: 'test',
         }),
       },
+      '<html></html>',
     );
-    expect(young.pillar).toBe('trust');
-    expect(young.status).toBe('fail');
+    expect(result.id).toBe('ownership_transparency');
+    expect(result.pillar).toBe('trust');
   });
 
-  it('inspects repo health', async () => {
+  it('inspects maintenance from repo push dates', async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         license: { spdx_id: 'MIT' },
@@ -121,33 +111,34 @@ describe('security + trust checks', () => {
         html_url: 'https://github.com/acme/tool',
       }),
     );
-    const result = await checkRepoHealth(
+    const result = await checkMaintenance(
       { url: 'https://acme.example', kind: 'tool', githubUrl: 'https://github.com/acme/tool' },
       { fetch: fetchMock as unknown as typeof fetch },
     );
     expect(result.status).toBe('pass');
-    expect(result.pillar).toBe('trust');
+    expect(result.id).toBe('maintenance');
   });
 
-  it('detects trackers on trust pillar', async () => {
+  it('detects trackers under training_sharing', async () => {
     const html = `
       <script src="https://www.googletagmanager.com/gtag/js"></script>
       <script src="https://cdn.segment.com/analytics.js"></script>
+      <script src="https://static.hotjar.com/c.js"></script>
     `;
-    const result = await checkThirdParties(
+    const result = await checkTrainingSharing(
       { url: 'https://example.com', kind: 'tool' },
       { fetch: vi.fn() as unknown as typeof fetch },
       html,
     );
-    expect(result.pillar).toBe('trust');
+    expect(result.id).toBe('training_sharing');
     expect(result.status).toBe('warn');
   });
 
-  it('flags risky MCP tools on security pillar', async () => {
+  it('flags risky MCP tools on permissions (S3)', async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({ tools: [{ name: 'search' }, { name: 'run_command' }] }),
     );
-    const result = await checkMcpPermissions(
+    const result = await checkPermissions(
       {
         url: 'https://mcp.example/manifest.json',
         kind: 'mcp_server',
@@ -155,19 +146,52 @@ describe('security + trust checks', () => {
       },
       { fetch: fetchMock as unknown as typeof fetch },
     );
-    expect(result.pillar).toBe('security');
+    expect(result.id).toBe('permissions');
+    expect(result.maxPoints).toBe(20);
     expect(result.status).toBe('warn');
     expect((result.evidence.risky as string[]).length).toBeGreaterThan(0);
   });
 
-  it('detects company identity signals', async () => {
+  it('detects publisher identity signals', async () => {
     const html = `<a href="/about">About</a> <a href="https://linkedin.com/company/acme">LinkedIn</a>`;
-    const result = await checkCompanyIdentity(
+    const result = await checkPublisherIdentity(
       { url: 'https://example.com', kind: 'tool' },
       { fetch: vi.fn() as unknown as typeof fetch },
       html,
     );
     expect(result.status).toBe('pass');
+    expect(result.id).toBe('publisher_identity');
+  });
+
+  it('authentication weight is 20', async () => {
+    const result = await checkAuthentication(
+      { url: 'https://example.com', kind: 'tool' },
+      { fetch: vi.fn() as unknown as typeof fetch },
+      '<a>Sign in</a> <button>Log in</button> OAuth SSO',
+    );
+    expect(result.maxPoints).toBe(20);
+    expect(result.status).toBe('pass');
+  });
+
+  it('safeFetch refuses private redirect hops', async () => {
+    expect(isBlockedRedirectUrl('https://127.0.0.1/x')).toBe(true);
+    const fetchMock = vi.fn(async () =>
+      new Response(null, { status: 302, headers: { location: 'https://127.0.0.1/secret' } }),
+    );
+    const res = await safeFetch(
+      { fetch: fetchMock as unknown as typeof fetch },
+      'https://example.com/start',
+    );
+    expect(res).toBeNull();
+  });
+
+  it('dependencies_integrity is unknown without a repo', async () => {
+    const result = await checkDependenciesIntegrity(
+      { url: 'https://hosted.example', kind: 'tool' },
+      { fetch: vi.fn() as unknown as typeof fetch },
+    );
+    expect(result.status).toBe('unknown');
+    expect(result.id).toBe('dependencies_integrity');
   });
 
   it('runTrustChecks returns dual scores with methodology link', async () => {
@@ -180,15 +204,22 @@ describe('security + trust checks', () => {
       }
       if (url.includes('api.github.com')) {
         if (url.includes('security-advisories')) return jsonResponse([]);
+        if (url.includes('/releases')) return jsonResponse([{ tag_name: 'v1' }]);
         return jsonResponse({
           license: { spdx_id: 'Apache-2.0' },
           pushed_at: new Date().toISOString(),
           archived: false,
         });
       }
-      if (url.includes('raw.githubusercontent.com')) return new Response('ok', { status: 200 });
+      if (url.includes('raw.githubusercontent.com')) {
+        if (url.includes('lock')) return new Response('{}', { status: 200 });
+        return new Response('ok', { status: 200 });
+      }
+      if (url.startsWith('http://')) {
+        return new Response(null, { status: 301, headers: { location: 'https://example.com/' } });
+      }
       return htmlResponse(
-        `<html><a href="/privacy">Privacy Policy</a><a href="/terms">Terms</a><a href="/about">About us</a><a href="/contact">Contact</a></html>`,
+        `<html><a href="/privacy">Privacy Policy</a><a href="/about">About us</a><a href="/contact">Contact</a><a href="/changelog">Changelog</a> Sign in OAuth</html>`,
         {
           headers: {
             'strict-transport-security': 'max-age=1',
@@ -209,8 +240,24 @@ describe('security + trust checks', () => {
       { fetch: fetchMock as unknown as typeof fetch, now: () => new Date('2026-06-01T00:00:00Z') },
     );
 
-    expect(report.security.score).not.toBeNull();
-    expect(report.trust.score).not.toBeNull();
+    expect(report.checks).toHaveLength(13);
+    expect(report.checks.map((c) => c.id)).toEqual(
+      expect.arrayContaining([
+        'transport_security',
+        'authentication',
+        'permissions',
+        'known_vulnerabilities',
+        'dependencies_integrity',
+        'maintenance',
+        'web_security_config',
+        'publisher_identity',
+        'privacy_policy',
+        'data_retention',
+        'training_sharing',
+        'security_disclosure',
+        'ownership_transparency',
+      ]),
+    );
     expect(report.methodologyPath).toBe('/methodology');
     expect(report.checkedAt).toBe('2026-06-01T00:00:00.000Z');
     expect(report.checks.every((c) => c.scoringNote)).toBe(true);

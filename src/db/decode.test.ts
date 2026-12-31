@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { decodeJsonb, decodeTextArray, encodeJsonbParam } from './decode';
+import {
+  decodeJsonb,
+  decodeNumberArray,
+  decodeTextArray,
+  encodeJsonbParam,
+  encodePgArray,
+} from './decode';
 
 describe('decodeTextArray', () => {
   it('passes through real arrays', () => {
@@ -34,5 +40,19 @@ describe('encodeJsonbParam', () => {
     const encoded = encodeJsonbParam({ hello: 'world' });
     expect(typeof encoded).toBe('string');
     expect(JSON.parse(encoded)).toEqual({ hello: 'world' });
+  });
+});
+
+describe('encodePgArray / decodeNumberArray', () => {
+  it('encodes text and bigint arrays as Postgres literals', () => {
+    expect(encodePgArray(['saas', 'mcp'], 'text')).toBe('{saas,mcp}');
+    expect(encodePgArray(['built with'], 'text')).toBe('{"built with"}');
+    expect(encodePgArray([1, 2, 3], 'bigint')).toBe('{1,2,3}');
+    expect(encodePgArray([], 'bigint')).toBe('{}');
+  });
+
+  it('decodes bigint[] string literals', () => {
+    expect(decodeNumberArray('{100,200}')).toEqual([100, 200]);
+    expect(decodeNumberArray([1, 2])).toEqual([1, 2]);
   });
 });

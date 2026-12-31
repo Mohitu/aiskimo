@@ -1,6 +1,10 @@
 /**
  * Reject URLs that resolve to private / loopback / link-local / metadata hosts.
  * Used for listing submissions, MCP endpoints, and outbound check redirects.
+ *
+ * Hostname literals are blocked synchronously. Resolved DNS addresses are
+ * checked when a resolver is available (Node) or when Cloudflare `dns`
+ * binding is injected.
  */
 
 const BLOCKED_HOSTNAMES = new Set([
@@ -10,7 +14,7 @@ const BLOCKED_HOSTNAMES = new Set([
   'metadata',
 ]);
 
-function isPrivateIpv4(hostname: string): boolean {
+export function isPrivateIpv4(hostname: string): boolean {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
   if (!m) return false;
   const parts = m.slice(1).map(Number);
@@ -26,12 +30,23 @@ function isPrivateIpv4(hostname: string): boolean {
   return false;
 }
 
-function isPrivateIpv6(hostname: string): boolean {
+export function isPrivateIpv6(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (h === '::1') return true;
+  if (h === '::') return true;
   if (h.startsWith('fc') || h.startsWith('fd')) return true; // ULA
   if (h.startsWith('fe80')) return true; // link-local
+  if (h.startsWith('::ffff:')) {
+    const mapped = h.slice('::ffff:'.length);
+    if (isPrivateIpv4(mapped)) return true;
+  }
   return false;
+}
+
+export function isPrivateIp(address: string): boolean {
+  const a = address.toLowerCase().replace(/^\[|\]$/g, '');
+  if (a.includes(':')) return isPrivateIpv6(a);
+  return isPrivateIpv4(a);
 }
 
 export function assertPublicHttpsUrl(raw: string, label = 'url'): URL {
@@ -58,4 +73,40 @@ export function isBlockedRedirectUrl(raw: string): boolean {
   } catch {
     return true;
   }
+}
+
+export type DnsLookup = (hostname: string) => Promise<string[]>;
+
+/** Optional Node dns.lookup / Cloudflare DNS when available. */
+export async function resolveHostnameAddresses(
+  hostname: string,
+  lookup?: DnsLookup,
+): Promise<string[]> {
+  if (isPrivateIpv4(hostname) || isPrivateIpv6(hostname)) return [hostname];
+  if (lookup) return lookup(hostname);
+  try {
+    // Node: dynamic import so Workers don't bundle dns
+    const dns = await import('node:dns/promises');
+    const results = await dns.lookup(hostname, { all: true });
+    return results.map((r) => r.address);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Assert hostname is public AND (when resolvable) no address is private.
+ * If DNS fails open with no addresses, hostname literal checks still apply.
+ */
+export async function assertPublicHttpsUrlResolved(
+  raw: string,
+  label = 'url',
+  lookup?: DnsLookup,
+): Promise<URL> {
+  const u = assertPublicHttpsUrl(raw, label);
+  const addrs = await resolveHostnameAddresses(u.hostname, lookup);
+  for (const addr of addrs) {
+    if (isPrivateIp(addr)) throw new Error(`${label}_private_resolved`);
+  }
+  return u;
 }

@@ -13,10 +13,17 @@ import type {
 import { runTrustChecks } from '@/domain/trust/checks';
 import type { DualTrustReport } from '@/domain/trust/types';
 import { randomId, sha256Hex } from './crypto';
-import { encodeJsonbParam } from './decode';
+import { decodeNumberArray, encodeJsonbParam, encodePgArray } from './decode';
 import type { Sql } from './sql';
 import { decodeScanReport, rowToListing, type ListingRow } from './types';
 import { assertPublicHttpsUrl } from '@/domain/ssrf/publicUrl';
+
+export class RateLimitedError extends Error {
+  constructor(message = 'rate_limited') {
+    super(message);
+    this.name = 'RateLimitedError';
+  }
+}
 
 async function clientKey(ip?: string): Promise<string> {
   return (await sha256Hex(`${ip ?? ''}|rate`)).slice(0, 32);
@@ -98,19 +105,24 @@ async function takenSlugs(sql: Sql): Promise<Set<string>> {
 async function assertRateLimit(sql: Sql, key: string, maxPerHour: number): Promise<void> {
   const now = Date.now();
   const hourAgo = now - 60 * 60 * 1000;
-  const { rows } = await sql.query<{ stamps: Array<number | string> }>(
+  const { rows } = await sql.query<{ stamps: unknown }>(
     'SELECT stamps FROM submit_rate_limits WHERE key = $1',
     [key],
   );
-  const recent = (rows[0]?.stamps ?? []).map(Number).filter((t) => t > hourAgo);
-  if (recent.length >= maxPerHour) throw new Error('rate_limited');
+  const recent = decodeNumberArray(rows[0]?.stamps).filter((t) => t > hourAgo);
+  if (recent.length >= maxPerHour) throw new RateLimitedError();
   recent.push(now);
+  // postgres.js fetch_types:false cannot bind JS arrays — send a bigint[] literal.
   await sql.query(
     `INSERT INTO submit_rate_limits (key, stamps, updated_at)
-     VALUES ($1, $2, NOW())
+     VALUES ($1, $2::bigint[], NOW())
      ON CONFLICT (key) DO UPDATE SET stamps = EXCLUDED.stamps, updated_at = NOW()`,
-    [key, recent],
+    [key, encodePgArray(recent, 'bigint')],
   );
+}
+
+function isRateLimited(err: unknown): boolean {
+  return err instanceof RateLimitedError || (err instanceof Error && err.message === 'rate_limited');
 }
 
 export async function storeScan(
@@ -133,7 +145,7 @@ export async function storeScan(
         security_band, trust_band, security_summary, trust_summary,
         limitations, methodology_path, report, coverage, combined_label, stale
       ) VALUES (
-        $1,$2,$3,$4,
+        $1,$2,$3::timestamptz,$4,
         $5,$6,
         $7,$8,$9,$10,
         $11,$12,$13,$14,
@@ -186,10 +198,10 @@ export async function storeScan(
       `UPDATE listings SET
         security_score = $2,
         trust_score = $3,
-        last_checked_at = $4,
-        last_changed_at = COALESCE($7, $4),
+        last_checked_at = $4::timestamptz,
+        last_changed_at = COALESCE($7::timestamptz, $4::timestamptz),
         latest_scan_id = $5,
-        updated_at = $4,
+        updated_at = $4::timestamptz,
         coverage = $6,
         combined_label = $8,
         stale = $9
@@ -217,18 +229,100 @@ export async function storeScan(
 }
 
 export async function runAndStoreChecks(sql: Sql, listing: Listing): Promise<DualTrustReport> {
-  const report = await runTrustChecks(
-    {
-      url: listing.url,
-      kind: listing.kind,
-      githubUrl: listing.githubUrl,
-      mcpEndpoint: listing.mcpEndpoint,
-      name: listing.name,
-    },
-    { fetch },
+  const attemptedAt = new Date().toISOString();
+  try {
+    const report = await runTrustChecks(
+      {
+        url: listing.url,
+        kind: listing.kind,
+        githubUrl: listing.githubUrl,
+        mcpEndpoint: listing.mcpEndpoint,
+        name: listing.name,
+      },
+      { fetch },
+    );
+    report.lastAttemptAt = attemptedAt;
+    report.lastChangedAt = report.lastChangedAt ?? report.checkedAt;
+    await storeScan(sql, listing, report);
+    return report;
+  } catch (err) {
+    // Retain last successful result; record failed attempt on the listing row.
+    await sql.query(
+      `UPDATE listings SET
+         updated_at = NOW(),
+         last_changed_at = COALESCE(last_changed_at, last_checked_at)
+       WHERE id = $1`,
+      [listing.id],
+    ).catch(() => undefined);
+    console.error('trust check failed; retaining last successful scan', listing.slug, err);
+    if (listing.trust) {
+      return {
+        ...listing.trust,
+        lastAttemptAt: attemptedAt,
+        scanFailed: true,
+      };
+    }
+    throw err;
+  }
+}
+
+/** Publish a pending listing after moderator review. */
+export async function publishListing(
+  sql: Sql,
+  slug: string,
+): Promise<{ ok: true; listing: Listing } | { ok: false; status: number; error: unknown }> {
+  const listing = await getBySlug(sql, slug);
+  if (!listing) return { ok: false, status: 404, error: { code: 'not_found' } };
+  await sql.query(
+    `UPDATE listings SET status = 'published', updated_at = NOW() WHERE id = $1`,
+    [listing.id],
   );
-  await storeScan(sql, listing, report);
-  return report;
+  await sql.query(
+    `UPDATE listing_submissions SET status = 'approved'
+     WHERE listing_id = $1 AND status = 'pending_moderation'`,
+    [listing.id],
+  );
+  return { ok: true, listing: { ...listing, status: 'published' } };
+}
+
+/**
+ * Rescan published listings due under methodology cadence (default ≥7 days).
+ * Failed scans keep the previous successful report.
+ */
+export async function rescanDueListings(
+  sql: Sql,
+  opts: { limit?: number; olderThanDays?: number } = {},
+): Promise<{ attempted: number; updated: number; failed: number }> {
+  const limit = opts.limit ?? 25;
+  const days = opts.olderThanDays ?? 7;
+  const { rows } = await sql.query<ListingRow>(
+    `SELECT * FROM listings
+     WHERE status = 'published'
+       AND (
+         last_checked_at IS NULL
+         OR last_checked_at < NOW() - ($1::text || ' days')::interval
+         OR combined_label IS NULL
+         OR stale = true
+       )
+     ORDER BY last_checked_at ASC NULLS FIRST
+     LIMIT $2`,
+    [String(days), limit],
+  );
+  let updated = 0;
+  let failed = 0;
+  for (const row of rows) {
+    const listing = rowToListing(row, await loadReport(sql, row.latest_scan_id));
+    try {
+      const before = listing.trust?.checkedAt;
+      const report = await runAndStoreChecks(sql, listing);
+      if (report.scanFailed) failed += 1;
+      else if (report.checkedAt !== before) updated += 1;
+      else updated += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { attempted: rows.length, updated, failed };
 }
 
 export async function submitListing(
@@ -256,12 +350,15 @@ export async function submitListing(
   const hash = await clientKey(meta.ip);
   try {
     await assertRateLimit(sql, `submit:${hash}`, 10);
-  } catch {
-    return {
-      ok: false,
-      status: 429,
-      error: { code: 'rate_limited', message: 'Too many submissions from this client. Try later.' },
-    };
+  } catch (err) {
+    if (isRateLimited(err)) {
+      return {
+        ok: false,
+        status: 429,
+        error: { code: 'rate_limited', message: 'Too many submissions from this client. Try later.' },
+      };
+    }
+    throw err;
   }
 
   const existing = await sql.query<ListingRow>('SELECT * FROM listings WHERE url = $1 LIMIT 1', [
@@ -295,8 +392,8 @@ export async function submitListing(
       id, slug, name, description, url, kind, categories, github_url, mcp_endpoint,
       logo_url, built_with, submitted_by, status, host, created_at, updated_at
     ) VALUES (
-      $1,$2,$3,$4,$5,$6,$7,$8,$9,
-      $10,$11,$12,$13,$14,$15,$16
+      $1,$2,$3,$4,$5,$6,$7::text[],$8,$9,
+      $10,$11::text[],$12,$13,$14,$15::timestamptz,$16::timestamptz
     )`,
     [
       listing.id,
@@ -305,11 +402,11 @@ export async function submitListing(
       listing.description,
       listing.url,
       listing.kind,
-      listing.categories,
+      encodePgArray(listing.categories, 'text'),
       listing.githubUrl ?? null,
       listing.mcpEndpoint ?? null,
       listing.logoUrl ?? null,
-      listing.builtWith,
+      encodePgArray(listing.builtWith, 'text'),
       listing.submittedBy,
       listing.status,
       listing.host,
@@ -348,12 +445,15 @@ export async function recheckListing(
   const hash = await clientKey(meta?.ip);
   try {
     await assertRateLimit(sql, `recheck:${hash}`, 3);
-  } catch {
-    return {
-      ok: false,
-      status: 429,
-      error: { code: 'rate_limited', message: 'Too many rechecks from this IP.' },
-    };
+  } catch (err) {
+    if (isRateLimited(err)) {
+      return {
+        ok: false,
+        status: 429,
+        error: { code: 'rate_limited', message: 'Too many rechecks from this IP.' },
+      };
+    }
+    throw err;
   }
   try {
     assertPublicHttpsUrl(listing.url, 'url');
@@ -381,12 +481,15 @@ export async function submitReviewLead(
   const hash = await clientKey(meta.ip);
   try {
     await assertRateLimit(sql, `lead:${hash}`, 5);
-  } catch {
-    return {
-      ok: false,
-      status: 429,
-      error: { code: 'rate_limited', message: 'Too many requests. Try later.' },
-    };
+  } catch (err) {
+    if (isRateLimited(err)) {
+      return {
+        ok: false,
+        status: 429,
+        error: { code: 'rate_limited', message: 'Too many requests. Try later.' },
+      };
+    }
+    throw err;
   }
 
   let listingId: string | undefined;
@@ -420,7 +523,7 @@ export async function submitReviewLead(
     `INSERT INTO review_leads (
       id, listing_id, listing_slug, listing_name, name, email, company, message, source, emailed, client_hash, created_at,
       consent_at, consent_version, consent_text, delete_after
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,$11,$12,$13,$14,$15)`,
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,$11::timestamptz,$12::timestamptz,$13,$14,$15::timestamptz)`,
     [
       lead.id,
       lead.listingId ?? null,
@@ -455,8 +558,9 @@ export async function submitDispute(
   const hash = await clientKey(meta.ip);
   try {
     await assertRateLimit(sql, `dispute:${hash}`, 5);
-  } catch {
-    return { ok: false, status: 429, error: { code: 'rate_limited' } };
+  } catch (err) {
+    if (isRateLimited(err)) return { ok: false, status: 429, error: { code: 'rate_limited' } };
+    throw err;
   }
   let listingId: string | null = null;
   if (input.listingSlug) {
@@ -522,8 +626,8 @@ export async function upsertSeedListing(
     };
     await sql.query(
       `UPDATE listings SET
-        name=$2, description=$3, url=$4, kind=$5, categories=$6, github_url=$7,
-        mcp_endpoint=$8, built_with=$9, host=$10, updated_at=$11, submitted_by='seed'
+        name=$2, description=$3, url=$4, kind=$5, categories=$6::text[], github_url=$7,
+        mcp_endpoint=$8, built_with=$9::text[], host=$10, updated_at=$11::timestamptz, submitted_by='seed'
        WHERE id=$1`,
       [
         listing.id,
@@ -531,10 +635,10 @@ export async function upsertSeedListing(
         listing.description,
         listing.url,
         listing.kind,
-        listing.categories,
+        encodePgArray(listing.categories, 'text'),
         listing.githubUrl ?? null,
         listing.mcpEndpoint ?? null,
-        listing.builtWith,
+        encodePgArray(listing.builtWith, 'text'),
         listing.host,
         listing.updatedAt,
       ],
@@ -550,8 +654,8 @@ export async function upsertSeedListing(
         id, slug, name, description, url, kind, categories, github_url, mcp_endpoint,
         logo_url, built_with, submitted_by, status, host, created_at, updated_at
       ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,
-        $10,$11,$12,$13,$14,$15,$16
+        $1,$2,$3,$4,$5,$6,$7::text[],$8,$9,
+        $10,$11::text[],$12,$13,$14,$15::timestamptz,$16::timestamptz
       )`,
       [
         listing.id,
@@ -560,11 +664,11 @@ export async function upsertSeedListing(
         listing.description,
         listing.url,
         listing.kind,
-        listing.categories,
+        encodePgArray(listing.categories, 'text'),
         listing.githubUrl ?? null,
         listing.mcpEndpoint ?? null,
         null,
-        listing.builtWith,
+        encodePgArray(listing.builtWith, 'text'),
         listing.submittedBy,
         listing.status,
         listing.host,

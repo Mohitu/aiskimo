@@ -13,14 +13,14 @@ import type { CheckResult } from '@/domain/trust/types';
 function sampleListing(): Listing {
   const checks: CheckResult[] = [
     {
-      id: 'https_tls',
+      id: 'transport_security',
       pillar: 'security',
       status: 'pass',
       summary: 'ok',
       evidence: { reachable: true },
       ...(() => {
-        const p = pointsForStatus('pass', 20);
-        return { points: p.points, maxPoints: 20, scoringNote: p.scoringNote };
+        const p = pointsForStatus('pass', 10);
+        return { points: p.points, maxPoints: 10, scoringNote: p.scoringNote };
       })(),
     },
     {
@@ -30,8 +30,8 @@ function sampleListing(): Listing {
       summary: 'missing',
       evidence: {},
       ...(() => {
-        const p = pointsForStatus('warn', 20);
-        return { points: p.points, maxPoints: 20, scoringNote: p.scoringNote };
+        const p = pointsForStatus('warn', 15);
+        return { points: p.points, maxPoints: 15, scoringNote: p.scoringNote };
       })(),
     },
   ];
