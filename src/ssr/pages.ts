@@ -37,6 +37,10 @@ import {
   permissionTagsForListing,
 } from '@/domain/listings/scalePages';
 import {
+  gaugeDayPath,
+  type ThreatGaugeSnapshot,
+} from '@/domain/listings/threatGauge';
+import {
   toolTypeForListing,
   toolTypeLabel,
   TOOL_TYPE_COLORS,
@@ -2028,6 +2032,93 @@ export function renderScaffoldPage(
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: title, path },
+    ],
+  });
+}
+
+function gaugeListHtml(
+  title: string,
+  rows: Array<{ href?: string; slug?: string; name: string; label?: string; summary?: string }>,
+): string {
+  if (!rows.length) return `<section class="section"><h2>${escapeHtml(title)}</h2><p class="lead">None in this window.</p></section>`;
+  const items = rows
+    .map((r) => {
+      const href = r.href || (r.slug ? `/l/${encodeURIComponent(r.slug)}` : '#');
+      const extra = r.summary
+        ? ` — ${escapeHtml(r.summary)}`
+        : r.label
+          ? ` — ${escapeHtml(r.label)}`
+          : '';
+      return `<li><a href="${escapeHtml(href)}">${escapeHtml(r.name)}</a>${extra}</li>`;
+    })
+    .join('');
+  return `<section class="section"><h2>${escapeHtml(title)}</h2><ul class="limitations">${items}</ul></section>`;
+}
+
+/** Live or archived threat gauge from a KV snapshot. */
+export function renderThreatGaugePage(
+  origin: string,
+  snapshot: ThreatGaugeSnapshot | null,
+  opts?: { dayKey?: string },
+): string {
+  const dayKey = opts?.dayKey || snapshot?.dayKey;
+  const path = dayKey ? gaugeDayPath(dayKey) : '/threat-gauge';
+  const built = snapshot?.builtAt
+    ? formatHumanDate(snapshot.builtAt)
+    : 'Not built yet';
+  const t = snapshot?.totals;
+  const body = `
+${masthead({
+  kicker: dayKey ? `Gauge archive · ${dayKey}` : 'Threat gauge · hourly',
+  title: dayKey ? `AI threat gauge · ${dayKey}` : 'AI threat gauge',
+  lede: snapshot
+    ? `Snapshot ${escapeHtml(snapshot.hourKey)} UTC. Published ${t?.published ?? 0}: Strong ${t?.strong ?? 0}, Good ${t?.good ?? 0}, Caution ${t?.caution ?? 0}, High concern ${t?.highConcern ?? 0}. Last built ${escapeHtml(built)}.`
+    : 'No gauge snapshot in cache yet. The hourly cron writes new-tools, Caution/High concern moves, and advisory evidence into KV.',
+  actions: `<a class="btn-ghost" href="/checked">Checked listings</a><a class="btn-ghost" href="/methodology">Methodology</a>${dayKey ? `<a class="btn-ghost" href="/threat-gauge">Live gauge</a>` : ''}`,
+})}
+<section class="section">
+  <h2>How to read this</h2>
+  <ul class="limitations">
+    <li><strong>High concern</strong> — do not install until a human review clears it.</li>
+    <li><strong>Caution</strong> — review stored check evidence before granting tools or secrets.</li>
+    <li><strong>Limited evidence / Not checked</strong> — treat as unknown.</li>
+    <li>Public CVE rows are keyword hits from NVD, not a full exploit feed.</li>
+  </ul>
+</section>
+${gaugeListHtml('New tools (24h)', snapshot?.newTools ?? [])}
+${gaugeListHtml('Newly High concern (24h)', snapshot?.newlyHighConcern ?? [])}
+${gaugeListHtml('Newly Caution (24h)', snapshot?.newlyCaution ?? [])}
+${gaugeListHtml(
+  'Advisory evidence from scans',
+  (snapshot?.advisories ?? []).map((a) => ({
+    slug: a.slug,
+    name: a.name,
+    summary: a.severity ? `${a.severity}: ${a.summary}` : a.summary,
+  })),
+)}
+${gaugeListHtml(
+  'Public AI-related CVEs',
+  (snapshot?.publicCves ?? []).map((c) => ({
+    href: c.url,
+    name: c.id,
+    summary: c.summary,
+  })),
+)}
+${dayKey ? '' : `<p class="muted">Daily archive: <a href="${escapeHtml(gaugeDayPath(snapshot?.dayKey || new Date().toISOString().slice(0, 10)))}">${escapeHtml(snapshot?.dayKey || 'today')}</a></p>`}
+`;
+  return layout({
+    title: dayKey ? `AI threat gauge ${dayKey} | AIskimo` : 'AI threat gauge | AIskimo',
+    description: snapshot
+      ? `AIskimo hourly gauge: ${t?.caution ?? 0} Caution, ${t?.highConcern ?? 0} High concern, ${snapshot.newTools.length} new tools in 24h.`
+      : 'AIskimo hourly AI-tool threat gauge.',
+    path,
+    origin,
+    body,
+    active: 'home',
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Threat gauge', path: '/threat-gauge' },
+      ...(dayKey ? [{ name: dayKey, path }] : []),
     ],
   });
 }

@@ -62,9 +62,17 @@ import {
   CRON_PURGE_RESCAN,
   CRON_SEO_CACHE,
   SCHEDULED_RESCAN_LIMIT,
+  isGaugeCron,
   isSeoCacheCron,
   runCronStep,
 } from '../../src/domain/listings/cronSteps';
+import {
+  buildThreatGaugeSnapshot,
+  fetchPublicAiCves,
+  loadThreatGaugeSnapshot,
+  parseGaugeDayPath,
+  storeThreatGaugeSnapshot,
+} from '../../src/domain/listings/threatGauge';
 import { isWorkerStaticAssetPath } from '../../src/domain/listings/workerStaticPaths';
 import { agentsHtmlRedirect } from '../../src/domain/archive/agentsRoutes';
 import { archiveRedirectFor, canonicalRedirect } from '../../src/domain/archive/redirects';
@@ -156,6 +164,7 @@ import {
   renderScaffoldPage,
   renderSubmit,
   renderTerms,
+  renderThreatGaugePage,
   safetyAnswerSentence,
 } from '../../src/ssr/pages';
 import {
@@ -540,6 +549,26 @@ export default {
         return;
       }
 
+      // Hourly threat gauge → AISKIMO_CACHE (current + daily archive).
+      if (isGaugeCron(cron)) {
+        await runCronStep('threat_gauge_rebuild', async () => {
+          const kv = asCacheKv(env.AISKIMO_CACHE);
+          if (!kv) return { skipped: true, reason: 'no_kv' };
+          const listings = await getPublishedCatalogue(sql);
+          const publicCves = await fetchPublicAiCves({ limit: 8 });
+          const snapshot = buildThreatGaugeSnapshot(listings, { publicCves });
+          const stored = await storeThreatGaugeSnapshot(kv, snapshot);
+          return {
+            ...stored,
+            published: snapshot.totals.published,
+            newTools: snapshot.newTools.length,
+            advisories: snapshot.advisories.length,
+            publicCves: snapshot.publicCves.length,
+          };
+        });
+        return;
+      }
+
       // Purge + rescan cron: each step isolated so one failure cannot skip the other.
       await runCronStep('lead_purge', async () => {
         const deleted = await purgeExpiredReviewLeads(sql);
@@ -681,6 +710,7 @@ export default {
         path === '/security-skills' ||
         path === '/checked' ||
         path === '/threat-gauge' ||
+        path.startsWith('/gauge/') ||
         path === '/check' ||
         (path.endsWith('.md') && !path.startsWith('/.well-known/')) ||
         (path.endsWith('.json') && !path.startsWith('/.well-known/'));
@@ -2392,6 +2422,27 @@ export default {
           }
         }
 
+        if (path === '/threat-gauge' || parseGaugeDayPath(path)) {
+          const dayKey = parseGaugeDayPath(path) || undefined;
+          const kv = asCacheKv(env.AISKIMO_CACHE);
+          let snapshot = await loadThreatGaugeSnapshot(kv, dayKey);
+          // Live page: build on the fly when KV is cold (preview / first hour).
+          if (!snapshot && !dayKey) {
+            const listings = await getPublishedCatalogue(sql!);
+            snapshot = buildThreatGaugeSnapshot(listings);
+            if (kv) await storeThreatGaugeSnapshot(kv, snapshot).catch(() => undefined);
+          }
+          if (!snapshot && dayKey) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const body = renderThreatGaugePage(pub, snapshot, { dayKey });
+          const res = page(body, 200, dayKey ? 3600 : 300);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
         if (path === '/checked') {
           const curated = (await getPublishedCatalogue(sql!)).filter(
             (l) =>
@@ -2451,19 +2502,6 @@ export default {
 </ul></section>
 <section class="section"><h2>Automate</h2>
 <p class="lead">Use <a href="/connect">MCP</a> <code>lookup</code> / <code>search</code> for full check evidence, or <code>GET /api/trust/check-before-install?url=</code> for a single pass/caution/block/unknown verdict (not the full S1–S7 / T1–T6 suite). Weights: <a href="/methodology">methodology</a>.</p></section>`,
-          ],
-          '/threat-gauge': [
-            'Threat gauge',
-            `<p class="lead">Use AIskimo labels as a coarse install gauge : not a live threat-intel feed, CVE stream, or malware scanner.</p>
-<section class="section"><h2>How to read labels</h2>
-<ul style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
-<li><strong>High concern</strong> : do not install until a human review clears it.</li>
-<li><strong>Insufficient evidence / Not checked / Stale</strong> : treat as unknown; gather more evidence or recheck.</li>
-<li><strong>Caution</strong> : review stored check evidence before granting tools or secrets.</li>
-<li><strong>Strong or Good</strong> : advisory pass only; still apply your own risk tolerance.</li>
-</ul></section>
-<section class="section"><h2>Coverage and staleness</h2>
-<p class="lead">A high score with low coverage is weaker evidence than a mid score with high coverage. Stale listings kept their last score but should be rechecked after product changes. Pair this page with <a href="/methodology">/methodology</a> and <a href="/checked">/checked</a>.</p></section>`,
           ],
           '/check': [
             'Check before install',

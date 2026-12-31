@@ -48,6 +48,7 @@ run_worker_first = [
   "/security-skills",
   "/checked",
   "/threat-gauge",
+  "/gauge/*",
   "/check",
   "/sitemap.xml",
   "/sitemaps/*",
@@ -81,6 +82,7 @@ run_worker_first = [
 crons = [
   "0 */6 * * *",   # lead purge + due rescans (limit 10)
   "30 */6 * * *",  # SEO sitemap/alts KV rebuild only
+  "5 * * * *",     # hourly threat gauge snapshot → AISKIMO_CACHE
 ]
 
 [[kv_namespaces]]
