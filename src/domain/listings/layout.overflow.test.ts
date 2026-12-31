@@ -70,16 +70,29 @@ const listings = [
   scoredListing('zeta', 'Zeta', 30, 'Research paper summarizer.', ['llm']),
 ];
 
-function chromeAvailable(): boolean {
-  for (const p of ['/usr/local/bin/google-chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
+const CHROME_CANDIDATES = [
+  '/usr/local/bin/google-chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+];
+
+/** First Chrome/Chromium binary that exists on this machine, or null. */
+export function chromeExecutablePath(): string | null {
+  for (const p of CHROME_CANDIDATES) {
     try {
       accessSync(p);
-      return true;
+      return p;
     } catch {
       /* continue */
     }
   }
-  return false;
+  return null;
+}
+
+function chromeAvailable(): boolean {
+  return chromeExecutablePath() != null;
 }
 
 describe('Round 13 mobile overflow CSS contract', () => {
@@ -132,8 +145,10 @@ describe.runIf(chromeAvailable())('Round 13 Playwright 390px overflow', () => {
       },
     ];
 
+    const executablePath = chromeExecutablePath();
+    if (!executablePath) return;
     const browser = await chromium.launch({
-      executablePath: '/usr/local/bin/google-chrome',
+      executablePath,
       args: ['--no-sandbox', '--disable-dev-shm-usage'],
     });
     try {
