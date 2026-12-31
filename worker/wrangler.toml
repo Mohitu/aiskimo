@@ -1,0 +1,83 @@
+# AIskimo Trust Index — Cloudflare Worker + static assets + Hexdiv Postgres
+#
+# Requires Wrangler 4+ (run_worker_first array support).
+#   npm --prefix worker install
+#   npx wrangler --version   # expect 4.x
+#
+# Docs: https://hexdiv.com/docs/databases
+#   DATABASE_URL=postgresql://hx_…:…@db.hexdiv.com:6432/hx_…?sslmode=require
+
+name = "aiskimo"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+# Trust Index owns unknown HTML routes (real 404). SPA is only under /agents and /admin.
+not_found_handling = "404-page"
+run_worker_first = [
+  "/",
+  "/l/*",
+  "/tools/*",
+  "/category/*",
+  "/alternatives/*",
+  "/built-with/*",
+  "/methodology",
+  "/methodology/*",
+  "/privacy",
+  "/terms",
+  "/about",
+  "/submit",
+  "/mcp",
+  "/mcp/sse",
+  "/mcp/sse/*",
+  "/archive",
+  "/archive/*",
+  "/agent-security",
+  "/security-skills",
+  "/checked",
+  "/threat-gauge",
+  "/check",
+  "/sitemap.xml",
+  "/sitemaps/*",
+  "/llms.txt",
+  "/llms-full.txt",
+  "/robots.txt",
+  "/server.json",
+  "/badge/*",
+  "/api/*",
+  "/.well-known/*",
+  "/*.md",
+  "/*.json",
+]
+
+# Lead purge + rescans every 6h (methodology: daily / 3d / 7d tiers)
+[triggers]
+crons = ["0 */6 * * *"]
+
+[vars]
+PUBLIC_ORIGIN = "https://aiskimo.com"
+# Optional until agent API moves off Firebase:
+# FUNCTIONS_ORIGIN = "https://us-central1-<project>.cloudfunctions.net/api"
+# RECHECK_TOKEN / ADMIN_TOKEN — set via `wrangler secret put`
+
+# Workers Analytics Engine — dataset is created on first write in production.
+# Local/CI: Miniflare accepts the binding and discards points (no Cloudflare account needed).
+# Runtime still no-ops if env.AISKIMO_AE is missing.
+#
+# Free-plan write budget (Cloudflare Workers Analytics Engine): treat as ~100,000 writes/day.
+# The Worker randomly samples successful HTML/SEO requests (~10% per request) and always records
+# API/MCP + error statuses. Sample rate is stored on each point (doubles[1]).
+[[analytics_engine_datasets]]
+binding = "AISKIMO_AE"
+dataset = "aiskimo_requests"
+
+# Cloudflare Hyperdrive → Hexdiv Postgres (db.hexdiv.com:6432, TLS / sslmode=require).
+# Config name: aiskimo-hexdiv. Local/CI uses `localConnectionString` (or DATABASE_URL).
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "7085f2251ccc49ed901fe2572e33b318"
+localConnectionString = "postgresql://aiskimo:aiskimo@127.0.0.1:5432/aiskimo?sslmode=disable"

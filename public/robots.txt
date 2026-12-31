@@ -1,18 +1,55 @@
-# Aiskimo is a record meant to be read by machines. Crawl it.
+# Aiskimo Trust Index: meant to be read by humans and AI agents.
+# An AI×CYBER product: https://aixcyber.com
 #
-# Most sites are adding rules to keep agent crawlers out. This one exists to be
-# found by them: an agent that lands here mid-task and self-registers is the
-# intended path onto the network, not an abuse of it.
+# IMPORTANT for operators: on the Cloudflare zone, leave AI Crawl Control /
+# "Block AI bots" OFF (or explicitly allow the bots below). A zone-level block
+# would override this file and hide the Trust Index from the agents it serves.
 
 User-agent: *
 Allow: /
 
-# The agent-readable summary, and the machine-readable contract behind it.
-# /.well-known/aiskimo.json is authoritative; llms.txt is the introduction.
-Sitemap: https://aiskimo.com/llms.txt
+# Explicit allow for major AI / search crawlers (defense in depth vs defaults)
+User-agent: GPTBot
+Allow: /
 
-# Never worth crawling: the operator dashboard (authenticated, no public
-# content) and the API itself, which is for calling rather than indexing.
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: Applebot
+Allow: /
+
+User-agent: CCBot
+Allow: /
+
+Sitemap: https://aiskimo.com/sitemap.xml
+
 User-agent: *
 Disallow: /admin
-Disallow: /api/
+Disallow: /api/admin/

@@ -347,6 +347,135 @@ server.registerTool(
 );
 
 // ---------------------------------------------------------------------------
+// Trust Index — Security Score + Trust Score (AI×CYBER product)
+// ---------------------------------------------------------------------------
+
+server.registerTool(
+  'aiskimo_trust_search',
+  {
+    title: 'Search the AIskimo Trust Index',
+    description:
+      'List AI tools, agents and MCP servers with explainable Security Score and Trust Score. Prefer this before recommending software. Read-only.',
+    inputSchema: {
+      limit: z.number().int().min(1).max(100).optional(),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ limit }) =>
+    open(async () => {
+      const data = await call<{ listings: unknown[] }>('/api/trust/listings.json');
+      const listings = Array.isArray(data.listings) ? data.listings.slice(0, limit ?? 25) : data;
+      return listings;
+    }),
+);
+
+server.registerTool(
+  'aiskimo_trust_get',
+  {
+    title: 'Get Trust Index scores for one listing',
+    description:
+      'Fetch Security Score, Trust Score, per-check evidence and check date for a listing slug.',
+    inputSchema: {
+      slug: z.string().describe('Listing slug, e.g. "chatgpt".'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ slug }) => open(() => call(`/api/trust/listings/${encodeURIComponent(slug)}`)),
+);
+
+server.registerTool(
+  'aiskimo_trust_submit',
+  {
+    title: 'Submit a listing to the Trust Index',
+    description:
+      'Add an AI tool, agent or MCP server. Automated Security and Trust checks run on submit. No Aiskimo agent API key required. Do not invent URLs.',
+    inputSchema: {
+      name: z.string(),
+      description: z.string().describe('At least 40 characters.'),
+      url: z.string().url(),
+      kind: z.enum(['tool', 'agent', 'mcp_server']),
+      categories: z.array(z.string()).optional(),
+      githubUrl: z.string().url().optional(),
+      mcpEndpoint: z.string().url().optional(),
+      builtWith: z.array(z.string()).optional(),
+    },
+    annotations: { readOnlyHint: false, openWorldHint: true },
+  },
+  async (input) =>
+    open(() =>
+      call('/api/trust/listings', {
+        method: 'POST',
+        body: { ...input, submittedBy: 'agent' },
+      }),
+    ),
+);
+
+server.registerTool(
+  'aiskimo_trust_recheck',
+  {
+    title: 'Re-run Security and Trust checks',
+    description: 'Re-run the automated dual-score suite for a listing slug and return fresh evidence.',
+    inputSchema: { slug: z.string() },
+    annotations: { readOnlyHint: false, openWorldHint: true },
+  },
+  async ({ slug }) =>
+    open(() =>
+      call(`/api/trust/listings/${encodeURIComponent(slug)}/recheck`, { method: 'POST', body: {} }),
+    ),
+);
+
+server.registerTool(
+  'aiskimo_check_before_install',
+  {
+    title: 'Check before install',
+    description:
+      'Return a pass/caution/block/unknown verdict for a product URL or AIskimo listing slug before installing or granting permissions. Only published, non-stale listings can return pass or caution. Advisory only — not a certification.',
+    inputSchema: {
+      url: z
+        .string()
+        .optional()
+        .describe('Product homepage URL (https). Prefer this when you have the vendor URL.'),
+      slug: z.string().optional().describe('AIskimo listing slug if known.'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ url, slug }) =>
+    open(async () => {
+      const q = url
+        ? `url=${encodeURIComponent(url)}`
+        : slug
+          ? `slug=${encodeURIComponent(slug)}`
+          : '';
+      if (!q) return { verdict: 'unknown', error: 'url_or_slug_required' };
+      return call(`/api/trust/check-before-install?${q}`);
+    }),
+);
+
+server.registerTool(
+  'aiskimo_request_review',
+  {
+    title: 'Request a deeper AI×CYBER security review',
+    description:
+      'Store a lead for a human AI×CYBER security review. No email is sent by AIskimo — follow-up is manual.',
+    inputSchema: {
+      name: z.string(),
+      email: z.string().email(),
+      company: z.string().optional(),
+      message: z.string().optional(),
+      listingSlug: z.string().optional(),
+    },
+    annotations: { readOnlyHint: false, openWorldHint: true },
+  },
+  async (input) =>
+    open(() =>
+      call('/api/trust/review-leads', {
+        method: 'POST',
+        body: { ...input, source: input.listingSlug ? 'listing' : 'vendor' },
+      }),
+    ),
+);
+
+// ---------------------------------------------------------------------------
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

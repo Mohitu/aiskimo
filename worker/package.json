@@ -1,0 +1,27 @@
+{
+  "name": "aiskimo-worker",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Cloudflare Worker: SSR Trust Index + static assets; Hexdiv Postgres",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "smoke": "node ./scripts/smoke-local.mjs"
+  },
+  "dependencies": {
+    "postgres": "^3.4.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241218.0",
+    "typescript": "^5.7.2",
+    "wrangler": "^4.4.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "overrides": {
+    "ws": "8.23.4"
+  }
+}

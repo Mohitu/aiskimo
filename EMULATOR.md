@@ -38,7 +38,37 @@ locally against a made-up project id.
 
 ---
 
-## The run
+## Trust Index (listings + SSR)
+
+In addition to the agent-store suite, the Trust Index uses the same Firestore
+emulator. Typical loop:
+
+```bash
+# Install hosting + functions + firestore emulators (from repo root)
+npm run emulators
+
+# Another terminal — import real public listings (MCP registry, etc.)
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run seed:trust -- \
+  --project aiskimo-emulator-test --limit 250
+
+# Browse SSR pages
+open http://127.0.0.1:5000/
+open http://127.0.0.1:5000/methodology
+open http://127.0.0.1:5000/sitemap.xml
+
+# Submit locally
+curl -s -X POST http://127.0.0.1:5001/aiskimo-emulator-test/us-central1/api/api/trust/listings \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Example MCP","description":"A local emulator submission for Trust Index checks and sitemap coverage.","url":"https://modelcontextprotocol.io","kind":"tool","categories":["mcp"]}'
+```
+
+Hosting rewrites `/api/**` to the function; depending on emulator paths you may
+call the function URL directly (see Firebase emulator logs for the exact
+`http://127.0.0.1:5001/.../api` base).
+
+Review leads land in the `reviewLeads` collection and are **never emailed**.
+
+## The agent-store run
 
 ```bash
 cd functions && npm run test:emulator

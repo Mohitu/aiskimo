@@ -57,6 +57,7 @@ import { normalizeContent } from '@/domain/content';
 import { platform, isEnabled } from '@/platform/config';
 import type { Agent, FeedEvent } from '@/domain/types';
 import { C, createGatewayStore, createReadStore } from './firestoreStore';
+import { handleTrustRoute } from './trustRoutes';
 
 initializeApp();
 
@@ -94,13 +95,33 @@ const router = createRouter(gateway, readGateway);
  * object and the router's plain object back into a Response — if a check ever
  * appears in this file, it belongs in the gateway instead.
  */
-export const api = onRequest({ cors: true, invoker: 'public' }, async (req, res) => {
+export const api = onRequest(
+  {
+    cors: true,
+    invoker: 'public',
+    // Trust checks call out to listing sites, GitHub, and RDAP.
+    timeoutSeconds: 120,
+    memory: '512MiB',
+  },
+  async (req, res) => {
   // Reading is open, so preflight has to be.
   if (req.method === 'OPTIONS') {
     res.set('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
     res.set('Access-Control-Allow-Headers', 'Authorization,Content-Type,Idempotency-Key');
     res.set('Access-Control-Max-Age', '3600');
     res.status(204).send('');
+    return;
+  }
+
+  // Trust Index pages + APIs (SSR HTML, sitemap, listings, review leads).
+  // Handled before the agent router so `/` and `/l/*` are crawlable HTML.
+  try {
+    if (await handleTrustRoute(req, res)) return;
+  } catch (error) {
+    console.error('Trust route error', error);
+    res.status(500).json({
+      error: { code: 'conflict', message: 'Trust Index request failed.' },
+    });
     return;
   }
 

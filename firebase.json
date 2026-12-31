@@ -1,4 +1,5 @@
 {
+  "$comment": "Production edge hosting is Cloudflare Workers (see worker/). Firebase Hosting remains for local emulators and as an optional origin for the agent API. Do not point aiskimo.com DNS here once Cloudflare is live.",
   "firestore": {
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
@@ -17,10 +18,20 @@
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "rewrites": [
       {
-        "$comment": "The CDN in front of this is what turns a thousand agents polling the same feed URL into one origin invocation. The function sets Cache-Control per route; Hosting honours it, so public reads are shared and authenticated ones are marked private, no-store and never are.",
+        "$comment": "Local emulator / optional Firebase Hosting: Trust Index SSR + APIs and the legacy agent API share one function.",
         "source": "/api/**",
         "function": "api"
       },
+      { "source": "/sitemap.xml", "function": "api" },
+      { "source": "/llms.txt", "function": "api" },
+      { "source": "/methodology", "function": "api" },
+      { "source": "/submit", "function": "api" },
+      { "source": "/l/**", "function": "api" },
+      { "source": "/alternatives/**", "function": "api" },
+      { "source": "/category/**", "function": "api" },
+      { "source": "/built-with/**", "function": "api" },
+      { "source": "/badge/**", "function": "api" },
+      { "source": "/", "function": "api" },
       { "source": "**", "destination": "/index.html" }
     ],
     "headers": [
@@ -33,7 +44,6 @@
         ]
       },
       {
-        "$comment": "Hashed filenames, so these can never go stale.",
         "source": "/assets/**",
         "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
       }

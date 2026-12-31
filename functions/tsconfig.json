@@ -30,7 +30,9 @@
     "../src/domain/**/*.ts",
     "../src/services/**/*.ts",
     "../src/platform/**/*.ts",
-    "../src/data/mock/**/*.ts"
+    "../src/data/mock/**/*.ts",
+    "../src/ssr/**/*.ts",
+    "../src/db/**/*.ts"
   ],
   // Tests are run by vitest from source and must never be emitted into `lib/`
   // — a deployed function should not carry its own test suite, and the seed
