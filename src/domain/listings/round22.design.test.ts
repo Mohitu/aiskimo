@@ -57,7 +57,7 @@ function listingFromFull(
     id: slug,
     slug,
     name,
-    description: `${name} is an AI tool with a public evidence trail for security and trust.`,
+    description: `${name} is an AI product with a public evidence trail for trust scoring.`,
     url: `https://${slug}.example`,
     kind: categories.includes('mcp') ? 'mcp_server' : categories.includes('agent') ? 'agent' : 'tool',
     categories,

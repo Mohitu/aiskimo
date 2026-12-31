@@ -1,11 +1,10 @@
 /**
  * Tool-type palette: iOS system colours (Round 23).
- * Depth on tags (legacy): Main ≥85, Mid 83–84, Pale <83.
- * UI now prefers pale tints for tiles/chips; full saturation is reserved for the #1 hero.
+ * Classification is purpose-first. MCP is only used when the listing is
+ * actually an MCP server and no stronger product purpose wins.
  */
 
 import type { Listing } from './types';
-import { listingUseTags } from './useTags';
 
 export const TOOL_TYPES = [
   'plat',
@@ -43,7 +42,6 @@ export const TOOL_TYPE_COLORS: Record<ToolType, string> = {
   prod: '#00C7BE',
 };
 
-/** Mid tints (~28% feel) for medium tiles / badges. */
 export const TOOL_TYPE_MID: Record<ToolType, string> = {
   plat: '#EEEDFB',
   code: '#E5F1FF',
@@ -55,7 +53,6 @@ export const TOOL_TYPE_MID: Record<ToolType, string> = {
   prod: '#E0F9F7',
 };
 
-/** Pale tints (~10–14% opacity fill) for chips, arch, directory tiles. */
 export const TOOL_TYPE_PALE: Record<ToolType, string> = {
   plat: '#F3F2FC',
   code: '#F0F7FF',
@@ -67,7 +64,6 @@ export const TOOL_TYPE_PALE: Record<ToolType, string> = {
   prod: '#EFFAFA',
 };
 
-/** Text on mid/pale fills. */
 export const TOOL_TYPE_INK: Record<ToolType, string> = {
   plat: '#1D1D1F',
   code: '#1D1D1F',
@@ -79,7 +75,6 @@ export const TOOL_TYPE_INK: Record<ToolType, string> = {
   prod: '#1D1D1F',
 };
 
-/** Text on main fills. */
 export const TOOL_TYPE_ON_MAIN: Record<ToolType, string> = {
   plat: '#FFFFFF',
   code: '#FFFFFF',
@@ -91,135 +86,191 @@ export const TOOL_TYPE_ON_MAIN: Record<ToolType, string> = {
   prod: '#1D1D1F',
 };
 
-/**
- * Category → type. More specific product types outrank generic ones.
- * `agent` is intentionally not used as a catch-all.
- */
+/** Purpose types — everything except mcp. */
+const PURPOSE_TYPES: ToolType[] = ['sec', 'agent', 'code', 'media', 'data', 'plat', 'prod'];
+
 const CATEGORY_WEIGHTS: Record<string, Partial<Record<ToolType, number>>> = {
-  mcp: { mcp: 40 },
-  security: { sec: 50 },
-  coding: { code: 48 },
-  devops: { code: 42 },
-  voice: { media: 46 },
-  image: { media: 46 },
-  design: { media: 40 },
-  search: { data: 44 },
-  data: { data: 44 },
-  llm: { plat: 42 },
-  saas: { plat: 18, prod: 12 },
-  'open-source': { plat: 10, code: 8 },
-  other: { prod: 6 },
-  agent: { agent: 28 },
-  productivity: { prod: 36 },
+  security: { sec: 55 },
+  coding: { code: 50 },
+  devops: { code: 36, plat: 18 },
+  voice: { media: 50 },
+  image: { media: 50 },
+  design: { media: 42 },
+  search: { data: 48 },
+  data: { data: 48 },
+  llm: { plat: 40 },
+  saas: { plat: 12, prod: 10 },
+  'open-source': { code: 6, plat: 6 },
+  other: { prod: 4 },
+  agent: { agent: 52 },
+  productivity: { prod: 48 },
+  // mcp category alone is an MCP-identity hint, not a purpose.
+  mcp: {},
 };
 
-const USE_TAG_WEIGHTS: Partial<Record<string, Partial<Record<ToolType, number>>>> = {
-  programming: { code: 22 },
-  security: { sec: 24 },
-  design: { media: 18 },
-  video: { media: 18 },
-  data: { data: 20 },
-  research: { data: 12, plat: 6 },
-  productivity: { prod: 16 },
-  writing: { prod: 10, plat: 6 },
-  'customer-support': { prod: 10, agent: 8 },
-  marketing: { prod: 8, media: 6 },
-  education: { prod: 8 },
-  gaming: { media: 8, prod: 4 },
-};
+type TextRule = { type: ToolType; weight: number; re: RegExp };
 
-const TEXT_RULES: Array<{ type: ToolType; weight: number; re: RegExp }> = [
-  { type: 'sec', weight: 18, re: /\b(secur|cyber|vault|cve|auth|threat|malware|pentest)\b/i },
-  { type: 'code', weight: 16, re: /\b(code|coding|ide|developer|devtools|lint|github|sdk|typescript|python)\b/i },
-  { type: 'media', weight: 16, re: /\b(image|voice|audio|speech|video|vision|avatar|figma)\b/i },
-  { type: 'data', weight: 14, re: /\b(search|rag|retriev|analytics|dataset|sql|warehouse|etl)\b/i },
-  { type: 'plat', weight: 14, re: /\b(llm|foundation model|model hub|openai|anthropic|gemini|bedrock)\b/i },
-  { type: 'mcp', weight: 20, re: /\b(mcp server|model context protocol|\bmcp\b)\b/i },
-  { type: 'agent', weight: 12, re: /\b(ai agent|autonomous agent|agentic|multi-agent)\b/i },
-  { type: 'prod', weight: 10, re: /\b(productivity|workflow|automation|notes|calendar|notion)\b/i },
+/** Strong purpose cues from name + description. Order within a type does not matter. */
+const PURPOSE_RULES: TextRule[] = [
+  // Security / guardrails / scanners
+  {
+    type: 'sec',
+    weight: 56,
+    re: /\b(guardrail|nemo guardrails|security scanner|cybersecurity|threat detect|malware|pentest|secure.?ai|policy enforc|cve\b|authz|secrets? vault)\b/i,
+  },
+  // Avoid matching AIskimo boilerplate "security and trust" scores copy.
+  { type: 'sec', weight: 40, re: /\bsecurity\b(?!\s+and\s+trust)/i },
+
+  // Agents / agent frameworks / builders
+  {
+    type: 'agent',
+    weight: 58,
+    re: /\b(autonomous agent|ai agent|agent framework|agent builder|multi-?agent|agent team|swarmclaw|swarm|botpress|crewai|autogen|conversational agent|chatbot platform)\b/i,
+  },
+  { type: 'agent', weight: 36, re: /\bagentic\b/i },
+  { type: 'agent', weight: 34, re: /\bagents?\b(?!\s*protocol)/i },
+
+  // Coding assistants / SDKs / devtools
+  {
+    type: 'code',
+    weight: 52,
+    re: /\b(coding assistant|code editor|pair programm|copilot|devtools?|ide\b|sdk\b|linter|typescript|python sdk|developer tool)\b/i,
+  },
+  { type: 'code', weight: 36, re: /\b(coding|codebase|github|gitlab|pull request|refactor)\b/i },
+
+  // Media
+  {
+    type: 'media',
+    weight: 52,
+    re: /\b(image generat|text-to-image|text to image|video generat|text-to-video|speech|tts\b|voice clone|audio model|diffusion|midjourney|stable diffusion)\b/i,
+  },
+  { type: 'media', weight: 36, re: /\b(image|video|audio|voice|avatar|figma|vision model)\b/i },
+
+  // Data / RAG / vector / DB
+  {
+    type: 'data',
+    weight: 52,
+    re: /\b(vector database|vector store|rag\b|retriev(?:al|e)|embedding|pinecone|weaviate|chromadb|knowledge base|etl\b|data warehouse)\b/i,
+  },
+  { type: 'data', weight: 36, re: /\b(search engine|web search|dataset|analytics|sql\b|postgres|mongodb)\b/i },
+
+  // Platforms / hosting / sandboxes / orchestration infra
+  {
+    type: 'plat',
+    weight: 54,
+    re: /\b(sandbox|code sandbox|cloud host|model hub|foundation model|kubernetes|kubestellar|orchestration platform|infrastructure|runtime for ai|llm api|bedrock|vertex ai)\b/i,
+  },
+  {
+    type: 'plat',
+    weight: 40,
+    re: /\b(\be2b\b|huggingface|model hosting|gpu cloud|serverless (?:ai|gpu)|ai platform|ml platform)\b/i,
+  },
+  { type: 'plat', weight: 28, re: /\b(openai|anthropic|gemini|claude|chatgpt)\b/i },
+
+  // Productivity / writing / office
+  {
+    type: 'prod',
+    weight: 48,
+    re: /\b(productivity|note.?taking|docs editor|office suite|writing assistant|grammar|notion|calendar|spreadsheet|workflow automation)\b/i,
+  },
+  { type: 'prod', weight: 30, re: /\b(writing|notes|todo\b|meeting notes|crm\b)\b/i },
 ];
 
+/** True MCP identity — not "tools" / "integrations" alone. */
+const MCP_NAME_DESC_RE = /\b(model context protocol|\bmcp\b)/i;
+
 function emptyScores(): Record<ToolType, number> {
-  return {
-    plat: 0,
-    code: 0,
-    agent: 0,
-    mcp: 0,
-    sec: 0,
-    media: 0,
-    data: 0,
-    prod: 0,
-  };
+  return { plat: 0, code: 0, agent: 0, mcp: 0, sec: 0, media: 0, data: 0, prod: 0 };
 }
 
 function addWeights(
   scores: Record<ToolType, number>,
   weights: Partial<Record<ToolType, number>> | undefined,
-  scale = 1,
 ): void {
   if (!weights) return;
   for (const [k, v] of Object.entries(weights)) {
     if (v == null) continue;
-    scores[k as ToolType] += v * scale;
+    scores[k as ToolType] += v;
   }
 }
 
-/**
- * Map a listing to exactly one tool type.
- * Agent is never the default: empty / weak signals fall through to `prod`.
- */
-export function toolTypeForListing(listing: Listing): ToolType {
-  const scores = emptyScores();
+function haystack(listing: Listing): string {
+  return `${listing.name} ${listing.description}`;
+}
 
-  // Listing kind — mcp is strong; agent is weak so categories can outrank it.
-  if (listing.kind === 'mcp_server') scores.mcp += 35;
-  else if (listing.kind === 'agent') scores.agent += 16;
-  else scores.prod += 2;
+/** Listing is an MCP server by kind, category, or explicit MCP wording. */
+export function listingHasMcpIdentity(listing: Listing): boolean {
+  if (listing.kind === 'mcp_server') return true;
+  if (listing.categories.includes('mcp')) return true;
+  return MCP_NAME_DESC_RE.test(haystack(listing));
+}
 
-  for (const c of listing.categories) {
-    addWeights(scores, CATEGORY_WEIGHTS[c]);
-  }
-
-  for (const tag of listingUseTags(listing)) {
-    addWeights(scores, USE_TAG_WEIGHTS[tag]);
-  }
-
-  const hay = `${listing.name} ${listing.description}`.toLowerCase();
-  for (const rule of TEXT_RULES) {
-    if (rule.re.test(hay)) scores[rule.type] += rule.weight;
-  }
-
-  // Prefer a specific secondary category over a bare mcp+open-source pair when present.
-  // (keeps the MCP filter useful for servers that are only "mcp", while coding/security
-  // MCP servers can show as code/sec for a mixed arch).
-  if (listing.categories.includes('mcp')) {
-    const specific = (['sec', 'code', 'media', 'data', 'plat', 'prod'] as ToolType[]).some(
-      (t) => scores[t] >= 40,
-    );
-    if (!specific) scores.mcp += 25;
-  }
-
-  let best: ToolType = 'prod';
-  let bestScore = -1;
-  for (const t of TOOL_TYPES) {
+function bestType(scores: Record<ToolType, number>, candidates: readonly ToolType[]): ToolType | null {
+  let best: ToolType | null = null;
+  let bestScore = 0;
+  for (const t of candidates) {
     const s = scores[t];
     if (s > bestScore) {
       best = t;
       bestScore = s;
     }
   }
+  return bestScore > 0 ? best : null;
+}
 
-  // Guard: never emit agent from a near-zero score (e.g. kind=agent alone with no signal).
-  if (best === 'agent' && bestScore < 20) return 'prod';
-  if (bestScore <= 0) return 'prod';
-  return best;
+/**
+ * Map a listing to exactly one tool type.
+ * Purpose (agent/code/plat/…) wins over a bare MCP identity when signals are clear.
+ * MCP is reserved for real MCP servers without a stronger product purpose.
+ * Never defaults to agent or mcp — weak/empty signals → prod.
+ */
+export function toolTypeForListing(listing: Listing): ToolType {
+  const scores = emptyScores();
+  const hay = haystack(listing);
+
+  for (const c of listing.categories) {
+    addWeights(scores, CATEGORY_WEIGHTS[c]);
+  }
+
+  for (const rule of PURPOSE_RULES) {
+    if (rule.re.test(hay)) scores[rule.type] += rule.weight;
+  }
+
+  // Coding assistants that also expose agentic workflows stay `code`
+  // (Cursor-style: categories often include both coding and agent).
+  if (listing.categories.includes('coding') && listing.categories.includes('agent')) {
+    scores.code += 28;
+    scores.agent = Math.max(0, scores.agent - 20);
+  }
+
+  // Content/category purpose only — kind is applied after so bare kind=agent cannot win.
+  const purpose = bestType(scores, PURPOSE_TYPES);
+  const purposeScore = purpose ? scores[purpose] : 0;
+
+  // Strong purpose always wins (Botpress/agent frameworks, e2b/plat, NeMo/sec, …).
+  if (purpose && purposeScore >= 36) {
+    return purpose;
+  }
+
+  const isMcp = listingHasMcpIdentity(listing);
+  if (isMcp) {
+    // Medium purpose still beats a generic MCP wrapper listing.
+    if (purpose && purposeScore >= 24) return purpose;
+    return 'mcp';
+  }
+
+  if (purpose && purposeScore >= 20) return purpose;
+
+  // Soft kind prior only when categories/text left us empty.
+  if (listing.kind === 'agent' && listing.categories.includes('agent')) return 'agent';
+
+  return 'prod';
 }
 
 export function toolTypeLabel(type: ToolType): string {
   return TOOL_TYPE_LABELS[type];
 }
 
-/** Tag / brick depth class: hi (≥85), md (83–84), lo (<83). */
 export function toolTypeDepth(trustScore: number | null | undefined): 'hi' | 'md' | 'lo' {
   const score = trustScore ?? -1;
   if (score >= 85) return 'hi';
@@ -257,7 +308,7 @@ export function toolTypeSurface(
 
 /**
  * Stable score-order with type interleaving so the same colour does not cluster
- * when scores are close. Within a score band, types rotate.
+ * when scores are close.
  */
 export function interleaveByToolType<T extends { listing: Listing; score: number }>(
   ranked: T[],
@@ -285,7 +336,6 @@ export function interleaveByToolType<T extends { listing: Listing; score: number
       const idx = pointers[t];
       if (idx >= list.length) continue;
       const candidate = list[idx]!;
-      // Prefer a different type than the previous pick when scores are within 2 pts.
       const diversityBoost = last && t === last ? -2.5 : 0;
       const adj = candidate.score + diversityBoost;
       if (adj > pickScore || (adj === pickScore && t !== last)) {
