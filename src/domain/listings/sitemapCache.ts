@@ -11,6 +11,7 @@ import {
   renderSitemapXml,
   sitemapByType,
   splitSitemapEntries,
+  type ListingSitemapOptions,
   type SitemapUrl,
 } from './sitemap';
 
@@ -81,9 +82,10 @@ export async function buildAndStoreSitemaps(
   listings: Listing[],
   categories: string[],
   gate?: KvWriteGate,
+  opts?: ListingSitemapOptions,
 ): Promise<SitemapBuildResult> {
   const builtAt = new Date().toISOString();
-  const parts = sitemapByType(origin, listings, categories);
+  const parts = sitemapByType(origin, listings, categories, opts);
   const keys: string[] = [];
   const childPaths: string[] = [];
   let puts = 0;

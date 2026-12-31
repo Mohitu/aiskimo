@@ -3,7 +3,8 @@
  * Lookups happen *before* DB work so hits skip Postgres entirely.
  */
 
-export const SSR_CACHE_TTL_SECONDS = 300;
+/** Edge Cache API TTL for SSR HTML (~10 minutes). */
+export const SSR_CACHE_TTL_SECONDS = 600;
 
 export type MosaicCacheStorage = {
   match(request: RequestInfo): Promise<Response | undefined>;

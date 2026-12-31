@@ -269,6 +269,27 @@ export async function listByBuiltWithPage(
   return { listings: rowsToCatalogue(rows), total };
 }
 
+/**
+ * Hydrate a page of listings by precomputed ordered ids (KV list index).
+ * Preserves caller id order; skips missing ids. Single set-based query.
+ */
+export async function listByIdsOrdered(sql: Sql, ids: string[]): Promise<Listing[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await sql.query<ListingRow>(
+    `SELECT ${CATALOGUE_COLUMNS}
+     ${CATALOGUE_FROM}
+     WHERE l.status = 'published' AND l.id = ANY($1::text[])`,
+    [encodePgArray(ids, 'text')],
+  );
+  const byId = new Map(rowsToCatalogue(rows).map((l) => [l.id, l]));
+  const out: Listing[] = [];
+  for (const id of ids) {
+    const row = byId.get(id);
+    if (row) out.push(row);
+  }
+  return out;
+}
+
 async function takenSlugs(sql: Sql): Promise<Set<string>> {
   const { rows } = await sql.query<{ slug: string }>('SELECT slug FROM listings');
   return new Set(rows.map((r) => r.slug));

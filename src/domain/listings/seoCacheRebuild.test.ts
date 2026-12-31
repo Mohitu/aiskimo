@@ -4,6 +4,7 @@ import type { DualTrustReport } from '@/domain/trust/types';
 import { LISTING_CATEGORIES, type Listing } from './types';
 import { createCountingCacheKv } from './cacheKv';
 import { clearAltsCandidateMemo } from './altsCandidateIndex';
+import { clearOrderedListIdsMemo } from './listOrderedIds';
 import {
   KV_FREE_WRITES_PER_DAY,
   SEO_CACHE_MAX_WRITES_PER_REBUILD,
@@ -49,6 +50,7 @@ function listing(i: number): Listing {
 describe('SEO cache rebuild write budget (Round 10b)', () => {
   beforeEach(() => {
     clearAltsCandidateMemo();
+    clearOrderedListIdsMemo();
   });
 
   it('documents KV Free daily write cap and soft warn threshold', () => {

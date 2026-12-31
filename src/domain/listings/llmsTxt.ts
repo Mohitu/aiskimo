@@ -60,7 +60,15 @@ export function renderLlmsTxt(origin: string, listings: Listing[]): string {
     '',
   );
 
-  for (const l of published.slice(0, 50)) {
+  // Lead the sample with Strong / Good listings so agents see credible rows first.
+  const sample = [...published].sort((a, b) => {
+    const rank = (label: string | undefined) =>
+      label === 'strong' ? 0 : label === 'good' ? 1 : 2;
+    const d = rank(a.trust?.label) - rank(b.trust?.label);
+    if (d !== 0) return d;
+    return (b.trust?.trust.score ?? -1) - (a.trust?.trust.score ?? -1);
+  }).slice(0, 50);
+  for (const l of sample) {
     const sec = l.trust?.security.score;
     const tru = l.trust?.trust.score;
     const label = l.trust?.labelText ?? 'Not checked';

@@ -107,8 +107,8 @@ describe('useTags', () => {
     expect(useTagTitle('gaming')).toBe('AI tools for gaming');
   });
 
-  it('indexes /use/<tag> only with ≥6 matching listings', () => {
-    const six = [1, 2, 3, 4, 5, 6].map((i) =>
+  it('indexes /use/<tag> only with ≥3 scanned listings (sufficient evidence) on the page', () => {
+    const three = [1, 2, 3].map((i) =>
       listing({
         slug: `game-${i}`,
         name: `Game ${i}`,
@@ -117,10 +117,10 @@ describe('useTags', () => {
         trust: scanned,
       }),
     );
-    const thin = six.slice(0, 5);
-    expect(isUseTagIndexable(six, 'gaming')).toBe(true);
+    const thin = three.slice(0, 2);
+    expect(isUseTagIndexable(three, 'gaming')).toBe(true);
     expect(isUseTagIndexable(thin, 'gaming')).toBe(false);
-    expect(indexableUseTags(six)).toContain('gaming');
+    expect(indexableUseTags(three)).toContain('gaming');
     expect(indexableUseTags(thin)).not.toContain('gaming');
   });
 

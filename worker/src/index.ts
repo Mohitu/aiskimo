@@ -22,7 +22,7 @@ import { sortByTrustScore } from '../../src/domain/listings/mosaic';
 import {
   filterByUseTag,
   isUseTag,
-  isUseTagIndexable,
+  isUseTagPageIndexable,
   listingMatchesSearch,
   resolveUseTagQuery,
 } from '../../src/domain/listings/useTags';
@@ -32,9 +32,14 @@ import {
   getCachedSsrPage,
   mosaicCacheBucket,
   mosaicCacheRequest,
+  SSR_CACHE_TTL_SECONDS,
   ssrCacheHeaders,
 } from '../../src/domain/listings/mosaicCache';
 import { loadPeerPoolForListing } from '../../src/domain/listings/altsCandidateIndex';
+import {
+  loadOrderedListIdsIndex,
+  sliceOrderedIds,
+} from '../../src/domain/listings/listOrderedIds';
 import {
   rebuildSeoCaches,
   SEO_CACHE_WRITE_WARN,
@@ -71,6 +76,7 @@ import {
   listByCategory,
   listByCategoryPage,
   listByBuiltWithPage,
+  listByIdsOrdered,
   listPublished,
   listPublishedPage,
   publishListing,
@@ -420,9 +426,14 @@ async function rebuildSeoCacheJob(
     return { skipped: true, reason: 'AISKIMO_CACHE unbound' };
   }
   const origin = (env.PUBLIC_ORIGIN || 'https://aiskimo.com').replace(/\/$/, '');
-  const listings = await getPublishedCatalogue(sql);
+  const [listings, agents, feed] = await Promise.all([
+    getPublishedCatalogue(sql),
+    archiveCountAgents(sql),
+    archiveCountFeed(sql),
+  ]);
   const result = await rebuildSeoCaches(kv, origin, listings, [...LISTING_CATEGORIES], {
     debounce: opts?.debounce ?? true,
+    archiveCounts: { agents, feed },
   });
   if (result.warned || result.writesToday >= SEO_CACHE_WRITE_WARN) {
     console.warn(
@@ -444,8 +455,15 @@ async function rebuildSeoCacheJob(
     sitemapKeys: result.sitemap.keys.length,
     childPaths: result.sitemap.childPaths.length,
     altsKeys: result.alts.keys.length,
+    listKeys: result.lists.keys.length,
     categories: result.alts.categories,
+    archiveAgents: agents,
+    archiveFeed: feed,
   };
+}
+
+function edgeCache(): Cache | undefined {
+  return typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
 }
 
 /** Peer pool for listing / safety / alternatives: prefer KV index, else catalogue. */
@@ -1215,8 +1233,7 @@ export default {
             // Prefer dedicated /search so GET forms and crawlers share one URL.
             return secure(Response.redirect(`${pub}/search?q=${encodeURIComponent(q)}`, 302));
           }
-          const cache =
-            typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
+          const cache = edgeCache();
           // Cache lookup BEFORE connecting to Postgres so HIT skips the DB entirely.
           const cached = await getCachedSsrPage(
             cache,
@@ -1227,6 +1244,7 @@ export default {
               const listings = await listPublished(db, 100);
               return renderHome(pub, listings, { totalPublished });
             },
+            SSR_CACHE_TTL_SECONDS,
           );
           const res = new Response(injectAnalytics(cached.body, env), {
             status: 200,
@@ -1269,22 +1287,89 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await getPublishedCatalogue(sql!);
-          const matched = sortByTrustScore(filterByUseTag(pool, rawTag));
-          const total = matched.length;
-          if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || (total > 0 && pageNum > 1 && paginateSlice(matched, pageNum).length === 0)) {
-            const res = page(renderNotFound(pub, path), 404);
-            await logRequest(env, req, path, 404, 'ssr');
-            return secure(res);
+          const cache = edgeCache();
+          const cacheKey = `page:use:${rawTag}:${pageNum}:${mosaicCacheBucket()}`;
+          if (cache) {
+            try {
+              const hit = await cache.match(mosaicCacheRequest(cacheKey));
+              if (hit) {
+                const body = await hit.text();
+                if (body) {
+                  const noindex = /name="robots" content="noindex/i.test(body);
+                  const res = new Response(injectAnalytics(body, env), {
+                    status: 200,
+                    headers: {
+                      ...ssrCacheHeaders('HIT', noindex ? 60 : 120),
+                      ...(noindex ? { 'X-Robots-Tag': 'noindex, follow' } : {}),
+                    },
+                  });
+                  await logRequest(env, req, path, 200, 'ssr');
+                  return secure(res);
+                }
+              }
+            } catch {
+              /* fall through */
+            }
           }
-          const listings = paginateSlice(matched, pageNum, DIRECTORY_PAGE_SIZE);
-          const noindex = !isUseTagIndexable(pool, rawTag);
+          const db = requireSql();
+          const kvIds = await loadOrderedListIdsIndex(asCacheKv(env.AISKIMO_CACHE));
+          const ordered = kvIds?.use[rawTag];
+          let listings: Awaited<ReturnType<typeof listByIdsOrdered>>;
+          let total: number;
+          if (ordered) {
+            const sliced = sliceOrderedIds(ordered, pageNum, DIRECTORY_PAGE_SIZE);
+            total = sliced.total;
+            if (
+              !isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) ||
+              (total > 0 && pageNum > 1 && sliced.pageIds.length === 0)
+            ) {
+              const res = page(renderNotFound(pub, path), 404);
+              await logRequest(env, req, path, 404, 'ssr');
+              return secure(res);
+            }
+            listings = await listByIdsOrdered(db, sliced.pageIds);
+          } else {
+            const pool = await getPublishedCatalogue(db);
+            const matched = sortByTrustScore(filterByUseTag(pool, rawTag));
+            total = matched.length;
+            if (
+              !isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) ||
+              (total > 0 && pageNum > 1 && paginateSlice(matched, pageNum).length === 0)
+            ) {
+              const res = page(renderNotFound(pub, path), 404);
+              await logRequest(env, req, path, 404, 'ssr');
+              return secure(res);
+            }
+            listings = paginateSlice(matched, pageNum, DIRECTORY_PAGE_SIZE);
+          }
+          const noindex = !isUseTagPageIndexable(listings);
           const body = renderUseTag(pub, rawTag, listings, {
             page: pageNum,
             total,
             noindex,
           });
-          const res = page(body, 200, noindex ? 60 : 120);
+          if (cache) {
+            try {
+              await cache.put(
+                mosaicCacheRequest(cacheKey),
+                new Response(body, {
+                  headers: {
+                    'content-type': 'text/html; charset=utf-8',
+                    'cache-control': `public, max-age=${SSR_CACHE_TTL_SECONDS}`,
+                  },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+          }
+          const res = new Response(injectAnalytics(body, env), {
+            status: 200,
+            headers: {
+              ...ssrCacheHeaders('MISS', noindex ? 60 : 120),
+              ...(noindex ? { 'X-Robots-Tag': 'noindex, follow' } : {}),
+            },
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -1297,8 +1382,7 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const cache =
-            typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
+          const cache = edgeCache();
           const cacheKey = `page:dir:${pageNum}:${mosaicCacheBucket()}`;
           // Cache lookup BEFORE connecting to Postgres so HIT skips the DB entirely.
           if (cache) {
@@ -1320,11 +1404,33 @@ export default {
             }
           }
           const db = requireSql();
-          const { listings, total } = await listPublishedPage(db, pageNum, DIRECTORY_PAGE_SIZE);
-          if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || (total > 0 && listings.length === 0)) {
-            const res = page(renderNotFound(pub, path), 404);
-            await logRequest(env, req, path, 404, 'ssr');
-            return secure(res);
+          const kvIds = await loadOrderedListIdsIndex(asCacheKv(env.AISKIMO_CACHE));
+          let listings: Awaited<ReturnType<typeof listByIdsOrdered>>;
+          let total: number;
+          if (kvIds?.directory?.length) {
+            const sliced = sliceOrderedIds(kvIds.directory, pageNum, DIRECTORY_PAGE_SIZE);
+            total = sliced.total;
+            if (
+              !isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) ||
+              (total > 0 && sliced.pageIds.length === 0)
+            ) {
+              const res = page(renderNotFound(pub, path), 404);
+              await logRequest(env, req, path, 404, 'ssr');
+              return secure(res);
+            }
+            listings = await listByIdsOrdered(db, sliced.pageIds);
+          } else {
+            const pageResult = await listPublishedPage(db, pageNum, DIRECTORY_PAGE_SIZE);
+            listings = pageResult.listings;
+            total = pageResult.total;
+            if (
+              !isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) ||
+              (total > 0 && listings.length === 0)
+            ) {
+              const res = page(renderNotFound(pub, path), 404);
+              await logRequest(env, req, path, 404, 'ssr');
+              return secure(res);
+            }
           }
           const body = renderDirectory(pub, listings, { page: pageNum, total });
           if (cache) {
@@ -1334,7 +1440,7 @@ export default {
                 new Response(body, {
                   headers: {
                     'content-type': 'text/html; charset=utf-8',
-                    'cache-control': 'public, max-age=300',
+                    'cache-control': `public, max-age=${SSR_CACHE_TTL_SECONDS}`,
                   },
                 }),
               );
@@ -1493,48 +1599,170 @@ export default {
 
         const listingMatch = !isSeoTwinPath ? path.match(/^\/l\/([^/]+)$/) : null;
         if (listingMatch) {
-          const listing = await getBySlug(sql!, decodeURIComponent(listingMatch[1]));
+          const slug = decodeURIComponent(listingMatch[1]);
+          const cache = edgeCache();
+          const cacheKey = `page:l:${slug}:${mosaicCacheBucket()}`;
+          if (cache) {
+            try {
+              const hit = await cache.match(mosaicCacheRequest(cacheKey));
+              if (hit) {
+                const body = await hit.text();
+                if (body) {
+                  const res = new Response(injectAnalytics(body, env), {
+                    status: 200,
+                    headers: ssrCacheHeaders('HIT', 60),
+                  });
+                  await logRequest(env, req, path, 200, 'ssr');
+                  return secure(res);
+                }
+              }
+            } catch {
+              /* fall through */
+            }
+          }
+          const listing = await getBySlug(sql!, slug);
           if (!listing || listing.status !== 'published') {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
           const pool = await peerPoolForListing(env, sql!, listing);
-          const res = page(renderListing(pub, listing, pool));
+          const body = renderListing(pub, listing, pool);
+          if (cache) {
+            try {
+              await cache.put(
+                mosaicCacheRequest(cacheKey),
+                new Response(body, {
+                  headers: {
+                    'content-type': 'text/html; charset=utf-8',
+                    'cache-control': `public, max-age=${SSR_CACHE_TTL_SECONDS}`,
+                  },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+          }
+          const res = new Response(injectAnalytics(body, env), {
+            status: 200,
+            headers: ssrCacheHeaders('MISS', 60),
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
 
         const safetyMatch = !isSeoTwinPath ? path.match(/^\/tools\/([^/]+)\/safety$/) : null;
         if (safetyMatch) {
-          const listing = await getBySlug(sql!, decodeURIComponent(safetyMatch[1]));
+          const slug = decodeURIComponent(safetyMatch[1]);
+          const cache = edgeCache();
+          const cacheKey = `page:safety:${slug}:${mosaicCacheBucket()}`;
+          if (cache) {
+            try {
+              const hit = await cache.match(mosaicCacheRequest(cacheKey));
+              if (hit) {
+                const body = await hit.text();
+                if (body) {
+                  const res = new Response(injectAnalytics(body, env), {
+                    status: 200,
+                    headers: ssrCacheHeaders('HIT', 120),
+                  });
+                  await logRequest(env, req, path, 200, 'ssr');
+                  return secure(res);
+                }
+              }
+            } catch {
+              /* fall through */
+            }
+          }
+          const listing = await getBySlug(sql!, slug);
           if (!listing || listing.status !== 'published') {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
           const pool = await peerPoolForListing(env, sql!, listing);
-          const res = page(renderSafetyPage(pub, listing, pool), 200, 120);
+          const body = renderSafetyPage(pub, listing, pool);
+          if (cache) {
+            try {
+              await cache.put(
+                mosaicCacheRequest(cacheKey),
+                new Response(body, {
+                  headers: {
+                    'content-type': 'text/html; charset=utf-8',
+                    'cache-control': `public, max-age=${SSR_CACHE_TTL_SECONDS}`,
+                  },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+          }
+          const res = new Response(injectAnalytics(body, env), {
+            status: 200,
+            headers: ssrCacheHeaders('MISS', 120),
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
 
         const altMatch = !isSeoTwinPath ? path.match(/^\/alternatives\/([^/]+)$/) : null;
         if (altMatch) {
-          const listing = await getBySlug(sql!, decodeURIComponent(altMatch[1]));
+          const slug = decodeURIComponent(altMatch[1]);
+          const cache = edgeCache();
+          const cacheKey = `page:alts:${slug}:${mosaicCacheBucket()}`;
+          if (cache) {
+            try {
+              const hit = await cache.match(mosaicCacheRequest(cacheKey));
+              if (hit) {
+                const body = await hit.text();
+                if (body) {
+                  const noindex = /name="robots" content="noindex/i.test(body);
+                  const res = new Response(injectAnalytics(body, env), {
+                    status: 200,
+                    headers: {
+                      ...ssrCacheHeaders('HIT', 120),
+                      ...(noindex ? { 'X-Robots-Tag': 'noindex, follow' } : {}),
+                    },
+                  });
+                  await logRequest(env, req, path, 200, 'ssr');
+                  return secure(res);
+                }
+              }
+            } catch {
+              /* fall through */
+            }
+          }
+          const listing = await getBySlug(sql!, slug);
           if (!listing || listing.status !== 'published') {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
           const pool = await peerPoolForListing(env, sql!, listing);
-          const res = page(
-            renderAlternatives(pub, listing, pool, {
-              noindex: !isAlternativesIndexable(listing, pool),
-            }),
-            200,
-            120,
-          );
+          const noindex = !isAlternativesIndexable(listing, pool);
+          const body = renderAlternatives(pub, listing, pool, { noindex });
+          if (cache) {
+            try {
+              await cache.put(
+                mosaicCacheRequest(cacheKey),
+                new Response(body, {
+                  headers: {
+                    'content-type': 'text/html; charset=utf-8',
+                    'cache-control': `public, max-age=${SSR_CACHE_TTL_SECONDS}`,
+                  },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+          }
+          const res = new Response(injectAnalytics(body, env), {
+            status: 200,
+            headers: {
+              ...ssrCacheHeaders('MISS', 120),
+              ...(noindex ? { 'X-Robots-Tag': 'noindex, follow' } : {}),
+            },
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -1555,12 +1783,45 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const { listings, total } = await listByCategoryPage(
-            sql!,
-            category,
-            pageNum,
-            DIRECTORY_PAGE_SIZE,
-          );
+          const cache = edgeCache();
+          const cacheKey = `page:cat:${category}:${pageNum}:${mosaicCacheBucket()}`;
+          if (cache) {
+            try {
+              const hit = await cache.match(mosaicCacheRequest(cacheKey));
+              if (hit) {
+                const body = await hit.text();
+                if (body) {
+                  const res = new Response(injectAnalytics(body, env), {
+                    status: 200,
+                    headers: ssrCacheHeaders('HIT', 120),
+                  });
+                  await logRequest(env, req, path, 200, 'ssr');
+                  return secure(res);
+                }
+              }
+            } catch {
+              /* fall through */
+            }
+          }
+          const db = requireSql();
+          const kvIds = await loadOrderedListIdsIndex(asCacheKv(env.AISKIMO_CACHE));
+          const ordered = kvIds?.category[category];
+          let listings: Awaited<ReturnType<typeof listByIdsOrdered>>;
+          let total: number;
+          if (ordered) {
+            const sliced = sliceOrderedIds(ordered, pageNum, DIRECTORY_PAGE_SIZE);
+            total = sliced.total;
+            listings = await listByIdsOrdered(db, sliced.pageIds);
+          } else {
+            const pageResult = await listByCategoryPage(
+              db,
+              category,
+              pageNum,
+              DIRECTORY_PAGE_SIZE,
+            );
+            listings = pageResult.listings;
+            total = pageResult.total;
+          }
           if (total === 0) {
             const res = page(
               renderCategory(pub, category, listings, { noindex: true, page: 1, total: 0 }),
@@ -1574,11 +1835,26 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const res = page(
-            renderCategory(pub, category, listings, { page: pageNum, total }),
-            200,
-            120,
-          );
+          const body = renderCategory(pub, category, listings, { page: pageNum, total });
+          if (cache) {
+            try {
+              await cache.put(
+                mosaicCacheRequest(cacheKey),
+                new Response(body, {
+                  headers: {
+                    'content-type': 'text/html; charset=utf-8',
+                    'cache-control': `public, max-age=${SSR_CACHE_TTL_SECONDS}`,
+                  },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+          }
+          const res = new Response(injectAnalytics(body, env), {
+            status: 200,
+            headers: ssrCacheHeaders('MISS', 120),
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -1594,12 +1870,46 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const { listings, total } = await listByBuiltWithPage(
-            sql!,
-            tool,
-            pageNum,
-            BUILT_WITH_PAGE_SIZE,
-          );
+          const toolKey = tool.trim().toLowerCase();
+          const cache = edgeCache();
+          const cacheKey = `page:bw:${toolKey}:${pageNum}:${mosaicCacheBucket()}`;
+          if (cache) {
+            try {
+              const hit = await cache.match(mosaicCacheRequest(cacheKey));
+              if (hit) {
+                const body = await hit.text();
+                if (body) {
+                  const res = new Response(injectAnalytics(body, env), {
+                    status: 200,
+                    headers: ssrCacheHeaders('HIT', 120),
+                  });
+                  await logRequest(env, req, path, 200, 'ssr');
+                  return secure(res);
+                }
+              }
+            } catch {
+              /* fall through */
+            }
+          }
+          const db = requireSql();
+          const kvIds = await loadOrderedListIdsIndex(asCacheKv(env.AISKIMO_CACHE));
+          const ordered = kvIds?.builtWith[toolKey];
+          let listings: Awaited<ReturnType<typeof listByIdsOrdered>>;
+          let total: number;
+          if (ordered) {
+            const sliced = sliceOrderedIds(ordered, pageNum, BUILT_WITH_PAGE_SIZE);
+            total = sliced.total;
+            listings = await listByIdsOrdered(db, sliced.pageIds);
+          } else {
+            const pageResult = await listByBuiltWithPage(
+              db,
+              tool,
+              pageNum,
+              BUILT_WITH_PAGE_SIZE,
+            );
+            listings = pageResult.listings;
+            total = pageResult.total;
+          }
           if (total === 0) {
             const res = page(
               renderBuiltWith(pub, tool, listings, { page: 1, total: 0 }),
@@ -1613,11 +1923,26 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const res = page(
-            renderBuiltWith(pub, tool, listings, { page: pageNum, total }),
-            200,
-            120,
-          );
+          const body = renderBuiltWith(pub, tool, listings, { page: pageNum, total });
+          if (cache) {
+            try {
+              await cache.put(
+                mosaicCacheRequest(cacheKey),
+                new Response(body, {
+                  headers: {
+                    'content-type': 'text/html; charset=utf-8',
+                    'cache-control': `public, max-age=${SSR_CACHE_TTL_SECONDS}`,
+                  },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+          }
+          const res = new Response(injectAnalytics(body, env), {
+            status: 200,
+            headers: ssrCacheHeaders('MISS', 120),
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -2465,6 +2790,16 @@ export default {
       return secure(new Response('Not found', { status: 404 }));
     } catch (err) {
       console.error(err);
+      const msg = err instanceof Error ? err.message : String(err);
+      // Resource-limit / overload paths still need preview X-Robots-Tag via secure().
+      if (/resource limits|exceeded.*cpu|Error 1102/i.test(msg)) {
+        const res = new Response('Worker exceeded resource limits', {
+          status: 503,
+          headers: { 'content-type': 'text/plain; charset=utf-8' },
+        });
+        await logRequest(env, req, path, 503, 'error');
+        return secure(res);
+      }
       const res = Response.json(
         { error: { code: 'conflict', message: 'Trust Index request failed.' } },
         { status: 500 },

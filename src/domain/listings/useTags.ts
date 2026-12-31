@@ -4,6 +4,8 @@
  */
 
 import type { Listing } from './types';
+import { hasIndexableScan } from './seoIndexability';
+import { DIRECTORY_PAGE_SIZE } from './pagination';
 
 export const USE_TAGS = [
   'gaming',
@@ -138,18 +140,53 @@ export function filterByUseTag(listings: Listing[], tag: UseTag): Listing[] {
   return listings.filter((l) => l.status === 'published' && listingUseTags(l).includes(tag));
 }
 
-/** Thin /use pages (fewer than this many listings) stay noindex. */
-export const USE_TAG_INDEX_MIN = 6;
+/**
+ * Index a /use page (including paginated pages) only when that page shows at
+ * least this many scanned listings with sufficient evidence.
+ */
+export const USE_TAG_PAGE_INDEX_MIN_SCANNED = 3;
+
+/** @deprecated Prefer {@link USE_TAG_PAGE_INDEX_MIN_SCANNED} (per-page rule). */
+export const USE_TAG_INDEX_MIN = USE_TAG_PAGE_INDEX_MIN_SCANNED;
 
 /**
- * Index /use/<tag> only when the tag has at least `min` matching listings.
+ * True when the listings shown on this /use page include enough indexable scans.
+ * Insufficient-evidence / not_checked rows do not count.
  */
-export function isUseTagIndexable(listings: Listing[], tag: UseTag, min = USE_TAG_INDEX_MIN): boolean {
-  return filterByUseTag(listings, tag).length >= min;
+export function isUseTagPageIndexable(
+  pageListings: Listing[],
+  min = USE_TAG_PAGE_INDEX_MIN_SCANNED,
+): boolean {
+  let n = 0;
+  for (const l of pageListings) {
+    if (hasIndexableScan(l)) {
+      n += 1;
+      if (n >= min) return true;
+    }
+  }
+  return false;
 }
 
-/** All use tags that should appear in the sitemap for this catalogue. */
-export function indexableUseTags(listings: Listing[], min = USE_TAG_INDEX_MIN): UseTag[] {
+/**
+ * Index /use/<tag> only when page 1 would be indexable (enough scanned listings).
+ * Prefer {@link isUseTagPageIndexable} for paginated pages.
+ */
+export function isUseTagIndexable(
+  listings: Listing[],
+  tag: UseTag,
+  min = USE_TAG_PAGE_INDEX_MIN_SCANNED,
+): boolean {
+  // Page-1 slice is what crawlers see at /use/<tag>; require enough scanned rows there.
+  const matched = filterByUseTag(listings, tag);
+  const page1 = matched.slice(0, DIRECTORY_PAGE_SIZE);
+  return isUseTagPageIndexable(page1, min);
+}
+
+/** All use tags whose page 1 should appear in the sitemap for this catalogue. */
+export function indexableUseTags(
+  listings: Listing[],
+  min = USE_TAG_PAGE_INDEX_MIN_SCANNED,
+): UseTag[] {
   return USE_TAGS.filter((tag) => isUseTagIndexable(listings, tag, min));
 }
 

@@ -230,7 +230,7 @@ describe('Round 17 mosaic cache + SEO', () => {
     expect(isLlmsFullPageInRange(100, 2)).toBe(false);
     expect(isLlmsFullPageInRange(2500, 2)).toBe(true);
     expect(isLlmsFullPageInRange(2500, 3)).toBe(false);
-    expect(USE_TAG_INDEX_MIN).toBe(6);
+    expect(USE_TAG_INDEX_MIN).toBe(3);
 
     const thin: Listing[] = Array.from({ length: 5 }, (_, i) => ({
       id: `t${i}`,
@@ -254,7 +254,28 @@ describe('Round 17 mosaic cache + SEO', () => {
       slug: 'tool-5',
       name: 'Tool 5',
       host: 't5.example',
+      trust: buildDualReport([...fullSecurityPass, ...fullTrustPass], '2026-06-01T00:00:00.000Z'),
     });
+    // Still thin: need ≥3 scanned with sufficient evidence on page 1.
+    expect(isUseTagIndexable(thin, 'programming')).toBe(false);
+    thin.push(
+      {
+        ...thin[0]!,
+        id: 't6',
+        slug: 'tool-6',
+        name: 'Tool 6',
+        host: 't6.example',
+        trust: buildDualReport([...fullSecurityPass, ...fullTrustPass], '2026-06-01T00:00:00.000Z'),
+      },
+      {
+        ...thin[0]!,
+        id: 't7',
+        slug: 'tool-7',
+        name: 'Tool 7',
+        host: 't7.example',
+        trust: buildDualReport([...fullSecurityPass, ...fullTrustPass], '2026-06-01T00:00:00.000Z'),
+      },
+    );
     expect(isUseTagIndexable(thin, 'programming')).toBe(true);
   });
 
@@ -275,11 +296,15 @@ describe('Round 17 mosaic cache + SEO', () => {
       host: `b${i}.example`,
       trust: buildDualReport([...fullSecurityPass, ...fullTrustPass], '2026-06-01T00:00:00.000Z'),
     }));
-    const locs = listingSitemapEntries('https://aiskimo.com', listings, ['saas']).map((e) => e.loc);
+    const locs = listingSitemapEntries('https://aiskimo.com', listings, ['saas'], {
+      archiveCounts: { agents: 80, feed: 50 },
+    }).map((e) => e.loc);
     expect(locs).toContain('https://aiskimo.com/built-with/openai');
     expect(locs).toContain('https://aiskimo.com/built-with/openai/page/2');
     expect(locs).toContain('https://aiskimo.com/archive/agents');
     expect(locs).toContain('https://aiskimo.com/archive/agents/page/2');
     expect(locs).toContain('https://aiskimo.com/archive/feed/page/2');
+    // Do not emit archive pages beyond real totals (80 agents → 2 pages at size 40).
+    expect(locs).not.toContain('https://aiskimo.com/archive/agents/page/3');
   });
 });
