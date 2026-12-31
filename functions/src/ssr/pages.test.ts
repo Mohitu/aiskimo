@@ -57,7 +57,7 @@ describe('SSR pages', () => {
     expect(html).toContain('Trust');
     expect(html).toContain('Demo Tool');
     expect(html).toContain('<h1');
-    expect(html).toContain('#2F6BE8');
+    expect(html).toContain('#007AFF');
     expect(html).toContain('class="pg"');
   });
 

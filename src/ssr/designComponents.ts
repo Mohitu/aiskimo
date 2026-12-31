@@ -5,6 +5,7 @@
 import type { Listing } from '@/domain/listings/types';
 import {
   TOOL_TYPES,
+  interleaveByToolType,
   toolTypeDepth,
   toolTypeForListing,
   toolTypeLabel,
@@ -243,7 +244,7 @@ export function designTagBrick(
   const delay =
     opts?.delayMs != null ? ` style="animation-delay:${opts.delayMs}ms"` : '';
   const extra = opts?.className ? ` ${opts.className}` : '';
-  return `<a class="b ${type} ${depth}${extra}" href="${href}" data-report-modal data-slug="${escapeHtml(listing.slug)}" data-tool-type="${type}"${delay}><i></i><span>${escapeHtml(listing.name)}</span><b>${score == null ? 'n/a' : Math.round(score)}</b></a>`;
+  return `<a class="b ${type} ${depth}${extra}" href="${href}" data-report-modal data-slug="${escapeHtml(listing.slug)}" data-tool-type="${type}"${delay}><i aria-hidden="true"></i><span>${escapeHtml(listing.name)}</span><b>${score == null ? 'n/a' : Math.round(score)}</b></a>`;
 }
 
 export function typeFilterHtml(): string {
@@ -323,8 +324,18 @@ export const HERO_WALL_COUNT = WALL_ROWS.reduce(
   0,
 );
 
+/** Score-ordered listings, interleaved by tool type so arch colours do not cluster. */
+export function orderForTagArch(listings: Listing[]): Listing[] {
+  const ranked = listings.map((listing) => ({
+    listing,
+    score: listing.trust?.trust.score ?? -1,
+  }));
+  ranked.sort((a, b) => b.score - a.score);
+  return interleaveByToolType(ranked).map((r) => r.listing);
+}
+
 export function heroTagWallHtml(listings: Listing[], origin: string): string {
-  const bricks = listings.slice(0, HERO_WALL_COUNT);
+  const bricks = orderForTagArch(listings).slice(0, HERO_WALL_COUNT);
   let i = 0;
   let delay = 0;
   const take = (n: number) => {

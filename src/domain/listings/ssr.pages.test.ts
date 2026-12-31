@@ -57,12 +57,12 @@ function sampleListing(): Listing {
 }
 
 describe('SSR pages (existing Aiskimo look)', () => {
-  it('reuses SPA chrome: Instrument stack, AppHeader, left rail, tokens', () => {
+  it('reuses SPA chrome: iOS stack, AppHeader, left rail, tokens', () => {
     const html = renderHome('https://aiskimo.com', [sampleListing()]);
-    expect(html).toContain('Instrument Sans');
-    expect(html).toContain('JetBrains Mono');
-    expect(html).toContain('#F4F7FA');
-    expect(html).toContain('#2F6BE8');
+    expect(html).toContain('SF Pro Text');
+    expect(html).toContain('Inter');
+    expect(html).toContain('#F5F5F7');
+    expect(html).toContain('#007AFF');
     expect(html).toMatch(/AIskimo|Aiskimo/);
     expect(html).toContain('AI×CYBER');
     expect(html).toContain('Connect an agent');

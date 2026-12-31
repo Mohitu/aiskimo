@@ -95,6 +95,18 @@ describe('Round 22 tool types and depth', () => {
     expect(toolTypeForListing(listings[7]!)).toBe('prod');
   });
 
+  it('does not default to agent; coding+agent prefers code; bare kind=agent falls to prod', () => {
+    const codingAgent = listingFromFull('cursorish', 'Cursorish', ['coding', 'saas', 'agent']);
+    expect(toolTypeForListing(codingAgent)).toBe('code');
+    const bareAgent: Listing = {
+      ...listingFromFull('orphan-agent', 'Orphan', []),
+      kind: 'agent',
+      categories: [],
+      description: 'A published listing without category signals.',
+    };
+    expect(toolTypeForListing(bareAgent)).toBe('prod');
+  });
+
   it('uses Main/Mid/Pale depth thresholds 85 / 83–84 / below', () => {
     expect(toolTypeDepth(90)).toBe('hi');
     expect(toolTypeDepth(85)).toBe('hi');
@@ -114,7 +126,9 @@ describe('Round 22 homepage structure', () => {
     expect(html).toContain('class="lb"');
     expect(html).toContain('Security and Trust scores<br />for AI tools');
     expect(html).toContain('btn bl');
-    expect(html).toContain('#2F6BE8');
+    expect(html).toContain('#007AFF');
+    expect(html).toContain('SF Pro Text');
+    expect(html).toContain('/fonts/inter-400.woff2');
     expect(html).toContain('Featured tools');
     expect(html).toContain('1,167 published listings, ranked by Trust Score');
     expect(html).toContain('class="mos"');
@@ -132,8 +146,8 @@ describe('Round 22 homepage structure', () => {
     expect(html).toContain('id="report-modal"');
     expect(html).toContain('class="ov"');
     expect(html).toContain('/aiskimo-ui.js');
-    expect(html).toContain('Instrument+Sans');
-    expect(html).toContain('JetBrains+Mono');
+    expect(html).toContain('/fonts/inter-700.woff2');
+    expect(html).toContain('font-display:swap');
     expect(html).not.toContain('marquee');
     expect(html).not.toContain('—');
     expect(html).not.toContain('dir-pill');

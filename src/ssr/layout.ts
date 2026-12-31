@@ -213,8 +213,6 @@ export function layout(opts: {
     : opts.rightRail
       ? 'shell shell-3'
       : 'shell shell-2';
-  const fontsHref =
-    'https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap';
   const overflowCss = `
 .tile h3,.b span{overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .tile .ds{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
@@ -222,12 +220,18 @@ export function layout(opts: {
 .map .c{min-width:0;overflow:hidden}.map .c em{white-space:normal;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.15;font-size:11px}
 .lg.xl .map{min-height:220px}.lg .map{min-height:160px}
 .w2{justify-content:flex-start;text-align:left}
-.pg .sb .btn.bl,.pg .btn.bl{background:#2F6BE8;border-color:#2F6BE8;color:#fff}
+.pg .sb .btn.bl,.pg .btn.bl{background:#007AFF;border-color:#007AFF;color:#fff}
+.tile,.tile:hover,.tile:focus-visible,.b,.b:hover{text-decoration:none}
+.tile .ds,.slab b,.nums dd,.rk{text-decoration:none!important}
 @media (max-width:760px){.hdr .act .btn{display:inline-flex!important}.top-connect-compact{display:none!important}.sb{flex-wrap:nowrap}.sb .btn{flex:none}}
-.foot .fl4 a{color:#22303D}
+.foot .fl4 a{color:#1D1D1F}
 .safety-page .mf .btn.bl{display:none}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 `;
+  const fontPreload = `
+  <link rel="preload" href="/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/inter-600.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin />`;
 
   const designModal = `<div id="report-modal" class="ov" hidden aria-hidden="true">
     <div class="md0" id="report-modal-body" role="dialog" aria-modal="true" aria-labelledby="report-modal-title" tabindex="-1"></div>
@@ -277,11 +281,7 @@ export function layout(opts: {
   <meta name="twitter:description" content="${escapeHtml(metaDescription)}" />
   <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
   <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="${fontsHref}" />
-  <link href="${fontsHref}" rel="stylesheet" media="print" onload="this.media='all'" />
-  <noscript><link href="${fontsHref}" rel="stylesheet" /></noscript>
+  ${fontPreload}
   <style>${DESIGN_CSS}${overflowCss}</style>
   ${jsonLd}
 </head>
@@ -326,11 +326,7 @@ ${designModal}
   <meta name="twitter:description" content="${escapeHtml(metaDescription)}" />
   <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
   <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="${fontsHref}" />
-  <link href="${fontsHref}" rel="stylesheet" media="print" onload="this.media='all'" />
-  <noscript><link href="${fontsHref}" rel="stylesheet" /></noscript>
+  ${fontPreload}
   <style>${CSS}\n${DESIGN_CSS}${overflowCss}</style>
   ${jsonLd}
 </head>

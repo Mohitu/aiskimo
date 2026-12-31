@@ -50,6 +50,7 @@ import {
   HERO_WALL_COUNT,
   heroTagWallHtml,
   ICON_SEARCH,
+  orderForTagArch,
   typeFilterHtml,
 } from '@/ssr/designComponents';
 import { CHECK_TITLES, qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
@@ -392,7 +393,9 @@ function typeFilterPills(): string {
 
 /** Dense compact bricks for the "More from the directory" strip. */
 export function directoryPillsHtml(listings: Listing[], origin: string): string {
-  const items = listings.map((l) => designTagBrick(l, origin)).join('');
+  const items = orderForTagArch(listings)
+    .map((l) => designTagBrick(l, origin))
+    .join('');
   return `<div class="w2" data-type-grid>${items}</div>`;
 }
 
@@ -651,7 +654,7 @@ export function renderHome(
     </section>
     <section class="band wrap" id="wall">
       <div class="sh">
-        <div><h2>More from the directory</h2><p>Colour shows the type of tool. Deeper colour means a higher Trust Score.</p></div>
+        <div><h2>More from the directory</h2><p>Colour shows the type of tool. Dot colour matches the type; scores are tabular.</p></div>
       </div>
       ${typeFilterPills()}
       ${directoryPillsHtml(more, origin)}
