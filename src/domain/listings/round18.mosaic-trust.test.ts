@@ -329,7 +329,13 @@ describe.runIf(chromeExecutablePath() != null)('Round 18 mosaic overlap Playwrig
       for (const entry of pages) {
         const context = await browser.newContext({ viewport: { width: entry.w, height: entry.h } });
         const page = await context.newPage();
-        await page.setContent(entry.html, { waitUntil: 'load' });
+        // Layout comes from inlined SSR CSS. Skip remote fonts so CI does not wait on Google Fonts.
+        await page.route('**/*', (route) => {
+          const url = route.request().url();
+          if (url.startsWith('data:') || url.startsWith('about:')) return route.continue();
+          return route.abort();
+        });
+        await page.setContent(entry.html, { waitUntil: 'domcontentloaded' });
         const result = (await page.evaluate(`(() => {
           const tiles = Array.from(document.querySelectorAll('.mosaic-tile'));
           const rects = tiles.map((t) => {
@@ -373,5 +379,5 @@ describe.runIf(chromeExecutablePath() != null)('Round 18 mosaic overlap Playwrig
     } finally {
       await browser.close();
     }
-  });
+  }, 30_000);
 });
