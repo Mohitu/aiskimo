@@ -16,6 +16,7 @@ import {
   SEO_REBUILD_DEBOUNCE_MS,
   openKvWriteGate,
 } from './kvWriteGate';
+import { listIndexableGaugeDayKeys } from './threatGauge';
 
 export type SeoCacheRebuildResult = {
   sitemap: SitemapBuildResult;
@@ -27,6 +28,7 @@ export type SeoCacheRebuildResult = {
   writesToday: number;
   warned: boolean;
   debounced: boolean;
+  gaugeDays: number;
 };
 
 export {
@@ -49,6 +51,7 @@ export async function rebuildSeoCaches(
     debounce?: boolean;
     now?: Date;
     archiveCounts?: SitemapArchiveCounts;
+    gaugeDays?: string[];
   },
 ): Promise<SeoCacheRebuildResult> {
   const opened = await openKvWriteGate(kv, opts?.now ?? new Date());
@@ -69,8 +72,12 @@ export async function rebuildSeoCaches(
       writesToday: opened.meta.writesToday,
       warned: opened.meta.writesToday >= SEO_CACHE_WRITE_WARN,
       debounced: true,
+      gaugeDays: opts?.gaugeDays?.length ?? 0,
     };
   }
+
+  const gaugeDays =
+    opts?.gaugeDays ?? (await listIndexableGaugeDayKeys(kv, { limit: 366 }));
 
   const sitemap = await buildAndStoreSitemaps(
     kv,
@@ -78,7 +85,7 @@ export async function rebuildSeoCaches(
     listings,
     categories,
     opened.gate,
-    { archiveCounts: opts?.archiveCounts },
+    { archiveCounts: opts?.archiveCounts, gaugeDays },
   );
   const alts = await buildAndStoreAltsCandidateIndex(kv, listings, opened.gate);
   const lists = await buildAndStoreOrderedListIds(kv, listings, opened.gate);
@@ -98,5 +105,6 @@ export async function rebuildSeoCaches(
     writesToday: fin.writesToday,
     warned: fin.warned,
     debounced: false,
+    gaugeDays: gaugeDays.length,
   };
 }

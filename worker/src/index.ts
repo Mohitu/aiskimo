@@ -55,6 +55,7 @@ import {
 import {
   displayedAlternatives,
   isAlternativesIndexable,
+  isListingIndexable,
   isSafetyIndexable,
 } from '../../src/domain/listings/seoIndexability';
 import { adminBearerAuthorized } from '../../src/domain/listings/adminAuth';
@@ -80,7 +81,13 @@ import { isWorkerStaticAssetPath } from '../../src/domain/listings/workerStaticP
 import { agentsHtmlRedirect } from '../../src/domain/archive/agentsRoutes';
 import { archiveRedirectFor, canonicalRedirect } from '../../src/domain/archive/redirects';
 import { apexHttpsRedirectUrl, hstsHeaderForHost } from '../../src/domain/listings/hostRedirects';
-import { indexNowKey, isIndexNowKeyPath } from '../../src/domain/listings/indexNow';
+import {
+  indexNowKey,
+  isIndexNowKeyPath,
+  syncIndexNowQueue,
+} from '../../src/domain/listings/indexNow';
+import { listingSitemapEntries } from '../../src/domain/listings/sitemap';
+import type { SitemapChildKind } from '../../src/domain/listings/sitemapCache';
 import { robotsNoindexForHost } from '../../src/ssr/requestHost';
 import { METHODOLOGY } from '../../src/domain/trust/methodology';
 import {
@@ -202,6 +209,8 @@ export interface Env {
   CF_BEACON_TOKEN?: string;
   /** Optional IndexNow key override (32 hex). Defaults to the committed constant. */
   INDEXNOW_KEY?: string;
+  /** Set to 1 to allow IndexNow outside production; 0 forces it off. */
+  INDEXNOW_ENABLED?: string;
   /** Analytics Engine dataset binding : optional at runtime; missing/broken is a no-op. */
   AISKIMO_AE?: {
     writeDataPoint: (data: { blobs?: string[]; doubles?: number[]; indexes?: string[] }) => void;
@@ -475,14 +484,16 @@ async function rebuildSeoCacheJob(
     return { skipped: true, reason: 'AISKIMO_CACHE unbound' };
   }
   const origin = (env.PUBLIC_ORIGIN || 'https://aiskimo.com').replace(/\/$/, '');
-  const [listings, agents, feed] = await Promise.all([
+  const [listings, agents, feed, gaugeDays] = await Promise.all([
     getPublishedCatalogue(sql),
     archiveCountAgents(sql),
     archiveCountFeed(sql),
+    listIndexableGaugeDayKeys(kv, { limit: 366 }),
   ]);
   const result = await rebuildSeoCaches(kv, origin, listings, [...LISTING_CATEGORIES], {
     debounce: opts?.debounce ?? true,
     archiveCounts: { agents, feed },
+    gaugeDays,
   });
   if (result.warned || result.writesToday >= SEO_CACHE_WRITE_WARN) {
     console.warn(
@@ -495,6 +506,18 @@ async function rebuildSeoCacheJob(
       }),
     );
   }
+  const sitemapUrls = listingSitemapEntries(origin, listings, [...LISTING_CATEGORIES], {
+    archiveCounts: { agents, feed },
+    gaugeDays,
+  });
+  const indexNow = await syncIndexNowQueue({
+    kv,
+    desired: sitemapUrls.map((row) => ({ loc: row.loc, hash: row.lastmod || row.loc })),
+    origin,
+    host: new URL(origin).hostname,
+    key: indexNowKey(env.INDEXNOW_KEY),
+    envFlag: env.INDEXNOW_ENABLED,
+  });
   return {
     debounced: result.debounced,
     debounceMs: SEO_REBUILD_DEBOUNCE_MS,
@@ -505,6 +528,8 @@ async function rebuildSeoCacheJob(
     childPaths: result.sitemap.childPaths.length,
     altsKeys: result.alts.keys.length,
     listKeys: result.lists.keys.length,
+    gaugeDays: result.gaugeDays,
+    indexNow,
     categories: result.alts.categories,
     archiveAgents: agents,
     archiveFeed: feed,
@@ -564,12 +589,24 @@ export default {
           });
           const snapshot = buildThreatGaugeSnapshot(listings, { publicCves, publicCvesFailed });
           const stored = await storeThreatGaugeSnapshot(kv, snapshot);
+          const origin = (env.PUBLIC_ORIGIN || 'https://aiskimo.com').replace(/\/$/, '');
+          const desired = [{ loc: `${origin}/threat-gauge`, hash: snapshot.hourKey }];
+          const indexNow = await syncIndexNowQueue({
+            kv,
+            desired,
+            origin,
+            host: new URL(origin).hostname,
+            key: indexNowKey(env.INDEXNOW_KEY),
+            envFlag: env.INDEXNOW_ENABLED,
+            removeMissing: false,
+          });
           return {
             ...stored,
             published: snapshot.totals.published,
             newTools: snapshot.newTools.length,
             advisories: snapshot.advisories.length,
             publicCves: snapshot.publicCves.length,
+            indexNow,
           };
         });
         return;
@@ -1285,10 +1322,10 @@ export default {
       }
 
       const sitemapChild = path.match(
-        /^\/sitemaps\/(listings|categories|resources)(?:-(\d+))?\.xml$/,
+        /^\/sitemaps\/(listings|categories|resources|compare|permissions|is-safe|gauge)(?:-(\d+))?\.xml$/,
       );
       if (sitemapChild && method === 'GET') {
-        const kind = sitemapChild[1] as 'listings' | 'categories' | 'resources';
+        const kind = sitemapChild[1] as SitemapChildKind;
         const partNum = sitemapChild[2] ? Number(sitemapChild[2]) : 1;
         const res = await serveSitemapChildFromKv(
           asCacheKv(env.AISKIMO_CACHE),
@@ -1320,7 +1357,7 @@ export default {
           await logRequest(env, req, path, 404, 'seo');
           return secure(res);
         }
-        const publishedCount = listings.filter((l) => l.status === 'published').length;
+        const publishedCount = listings.filter((l) => isListingIndexable(l)).length;
         if (!isLlmsFullPageInRange(publishedCount, page)) {
           const res = new Response('Not found\n', {
             status: 404,

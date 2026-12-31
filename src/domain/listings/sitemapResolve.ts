@@ -20,12 +20,25 @@ import {
 import { indexableAlternativesSlugs, isSafetyIndexable } from './seoIndexability';
 import { LISTING_CATEGORIES, type Listing } from './types';
 import type { SitemapArchiveCounts, SitemapUrl } from './sitemap';
+import {
+  isCategoryPermissionsIndexable,
+  isCompareIndexable,
+  isIsSafeIndexable,
+  isPermissionTagIndexable,
+  parseCategoryPermissionsPath,
+  parseComparePath,
+  parseIsSafePath,
+  parsePermissionTagPath,
+} from './scalePages';
+import { parseGaugeDayPath } from './threatGauge';
 
 export type SitemapResolveContext = {
   listings: Listing[];
   categories?: readonly string[];
   archiveCounts?: SitemapArchiveCounts;
   archivePageSize?: number;
+  /** Known gauge archive days; when set, /gauge/YYYY-MM-DD must be listed. */
+  gaugeDays?: string[];
 };
 
 export type SitemapResolveResult =
@@ -75,6 +88,7 @@ export function resolveSitemapUrl(
     '/security-skills',
     '/check',
     '/threat-gauge',
+    '/gauge',
   ]);
   if (staticOk.has(path)) return { ok: true, kind: 'static' };
 
@@ -167,6 +181,59 @@ export function resolveSitemapUrl(
       return { ok: false, reason: 'archive page does not exist' };
     }
     return { ok: true, kind: 'archive' };
+  }
+
+  const isSafeSlug = parseIsSafePath(path);
+  if (isSafeSlug) {
+    const listing = bySlug.get(isSafeSlug);
+    if (!listing || !isIsSafeIndexable(listing)) {
+      return { ok: false, reason: 'is-safe page not indexable' };
+    }
+    return { ok: true, kind: 'is-safe' };
+  }
+
+  const compare = parseComparePath(path);
+  if (compare) {
+    const a = bySlug.get(compare.a);
+    const b = bySlug.get(compare.b);
+    if (!a || !b || !isCompareIndexable(a, b)) {
+      return { ok: false, reason: 'compare page not indexable' };
+    }
+    return { ok: true, kind: 'compare' };
+  }
+
+  const catPerm = parseCategoryPermissionsPath(path);
+  if (catPerm) {
+    if (!(categories as readonly string[]).includes(catPerm.category)) {
+      return { ok: false, reason: 'unknown category permissions hub' };
+    }
+    if (!isCategoryPermissionsIndexable(catPerm.category, published)) {
+      return { ok: false, reason: 'category permissions hub thin' };
+    }
+    // Only page 1 is indexable / in sitemap.
+    if (catPerm.page > 1) {
+      return { ok: false, reason: 'category permissions hub pagination' };
+    }
+    return { ok: true, kind: 'category-permissions' };
+  }
+
+  const permTag = parsePermissionTagPath(path);
+  if (permTag) {
+    if (!isPermissionTagIndexable(permTag.tag, published)) {
+      return { ok: false, reason: 'permission tag hub thin' };
+    }
+    if (permTag.page > 1) {
+      return { ok: false, reason: 'permission tag hub pagination' };
+    }
+    return { ok: true, kind: 'permission-tag' };
+  }
+
+  const gaugeDay = parseGaugeDayPath(path);
+  if (gaugeDay) {
+    if (ctx.gaugeDays && !ctx.gaugeDays.includes(gaugeDay)) {
+      return { ok: false, reason: 'gauge day not archived' };
+    }
+    return { ok: true, kind: 'gauge-day' };
   }
 
   return { ok: false, reason: `unrecognized path ${path}` };

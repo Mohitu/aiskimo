@@ -9,7 +9,13 @@ import {
   renderNotRatedBadgeSvg,
 } from '@/ssr/pages';
 import { isCanonicalAiskimoHost } from './hostRedirects';
-import { INDEXNOW_KEY, indexNowPayload, isIndexNowKeyPath } from './indexNow';
+import {
+  INDEXNOW_KEY,
+  indexNowPayload,
+  isIndexNowKeyPath,
+  scaleUrlsForIndexNow,
+  submitIndexNowUrls,
+} from './indexNow';
 import { isWorkerStaticAssetPath } from './workerStaticPaths';
 import type { Listing } from './types';
 
@@ -129,5 +135,26 @@ describe('IndexNow and host allowlist', () => {
     expect(isCanonicalAiskimoHost('www.aiskimo.com')).toBe(true);
     expect(isCanonicalAiskimoHost('127.0.0.1')).toBe(false);
     expect(isCanonicalAiskimoHost('localhost')).toBe(false);
+  });
+
+  it('builds scale IndexNow URL lists without truncating to 200', async () => {
+    const urls = scaleUrlsForIndexNow('https://aiskimo.com', [], ['saas'], {
+      gaugeDays: ['2026-12-31'],
+    });
+    expect(urls).toContain('https://aiskimo.com/threat-gauge');
+    expect(urls).toContain('https://aiskimo.com/gauge');
+    expect(urls).toContain('https://aiskimo.com/gauge/2026-12-31');
+    const calls: Array<{ url: string; body: string }> = [];
+    const result = await submitIndexNowUrls({
+      urls: ['https://aiskimo.com/compare/a-vs-b'],
+      fetchImpl: async (input, init) => {
+        calls.push({ url: String(input), body: String(init?.body || '') });
+        return new Response('', { status: 202 });
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe(202);
+    expect(calls[0]?.url).toContain('api.indexnow.org');
+    expect(calls[0]?.body).toContain('compare/a-vs-b');
   });
 });
