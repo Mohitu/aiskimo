@@ -79,7 +79,7 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toContain('mosaic-subscores');
     expect(html).toContain('View safety report');
     expect(html).toContain('href="https://aiskimo.com/tools/alpha/safety"');
-    expect(html).toContain('Security &amp; Trust scores with evidence.');
+    expect(html).toContain('Evidence-backed Security &amp; Trust scores.');
   });
 
   it('compact empty-description tiles still show category + one use tag', () => {

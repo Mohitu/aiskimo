@@ -121,7 +121,7 @@ describe('Round 13 mobile overflow CSS contract', () => {
 
   it('desktop shell fills the viewport width (no 1400px cap)', () => {
     expect(html).toContain('max-width: none');
-    expect(html).toContain('grid-template-columns: 196px minmax(0,1fr)');
+    expect(html).toContain('grid-template-columns: 220px minmax(0,1fr)');
   });
 });
 

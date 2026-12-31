@@ -119,7 +119,7 @@ function leftRail(active: NavActive | undefined): string {
     ${navItem({ href: '/methodology', label: 'Docs', active: docs, icon: iconDocs(docs ? activeStroke : ghost) })}
     <div class="rail-card">
       <div class="rail-card-kicker">TRUST INDEX</div>
-      <p class="rail-card-body">Security &amp; Trust scores with evidence.</p>
+      <p class="rail-card-body">Evidence-backed Security &amp; Trust scores.</p>
       <a class="btn-ink hov-dark" href="/submit" style="margin-top:14px;width:100%">Submit a listing</a>
       <a class="rail-card-link" href="/directory" style="margin-top:12px;text-align:center">Browse the directory</a>
       <a class="rail-card-link" href="/archive" style="margin-top:8px;text-align:center">Agent archive</a>
@@ -347,7 +347,7 @@ button, input, textarea, select { font-family: inherit; }
   display: flex; align-items: center; gap: 20px; box-sizing: border-box;
 }
 .brand {
-  display: flex; align-items: center; gap: 11px; width: 196px; flex: none;
+  display: flex; align-items: center; gap: 11px; width: 220px; flex: none;
   color: inherit; text-decoration: none;
 }
 .brand img {
@@ -386,8 +386,8 @@ button, input, textarea, select { font-family: inherit; }
   display: grid; gap: 32px; align-items: start;
   box-sizing: border-box;
 }
-.shell-2 { grid-template-columns: 196px minmax(0,1fr); }
-.shell-3 { grid-template-columns: 196px minmax(0,1fr) 280px; }
+.shell-2 { grid-template-columns: 220px minmax(0,1fr); }
+.shell-3 { grid-template-columns: 220px minmax(0,1fr) 280px; }
 
 .rail {
   position: sticky; top: 100px;
@@ -407,7 +407,8 @@ button, input, textarea, select { font-family: inherit; }
   font-family: ${font.mono}; font-size: 10px; letter-spacing: .07em; color: ${color.textDim};
 }
 .rail-card-body {
-  margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: ${color.textSecondary};
+  margin: 10px 0 0; font-size: 12.5px; line-height: 1.4; color: ${color.textSecondary};
+  text-wrap: pretty;
 }
 .rail-card-link {
   display: block; margin-top: 10px; font-size: 13px; font-weight: 600; color: ${color.inkDeep};
@@ -702,6 +703,17 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   min-width: 0; overflow-wrap: anywhere; word-break: break-word;
 }
 .mosaic-tile:not(.is-rich) .mosaic-body { flex: 1; }
+.mosaic-tile.is-rich .mosaic-rich-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px 18px;
+  align-items: start;
+  min-width: 0;
+}
+.mosaic-tile.is-rich .mosaic-rich-main { min-width: 0; display: grid; gap: 8px; }
+.mosaic-tile.is-rich .mosaic-rich-side {
+  min-width: 0; display: grid; gap: 10px; align-content: start;
+}
 .mosaic-findings {
   list-style: none; margin: 2px 0 0; padding: 0;
   display: grid; gap: 6px;
@@ -877,11 +889,11 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .site-listed-on a:hover { color: ${color.blueDark}; }
 
 @media (max-width: 1140px) {
-  .shell-3 { grid-template-columns: 180px minmax(0,1fr); }
+  .shell-3 { grid-template-columns: 200px minmax(0,1fr); }
   .rrail { display: none; }
   .top-inner { padding: 0 20px; height: 68px; gap: 16px; }
   .shell { padding: 24px 20px 100px; gap: 28px; }
-  .shell-2 { grid-template-columns: 180px minmax(0,1fr); }
+  .shell-2 { grid-template-columns: 200px minmax(0,1fr); }
 }
 .evidence-list {
   list-style: none; margin: .65rem 0 0; padding: 0;
@@ -977,11 +989,12 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .mosaic-tile {
     min-width: 0; max-width: 100%;
   }
+  .mosaic-tile.is-rich .mosaic-rich-grid { grid-template-columns: 1fr; }
   .mosaic-tile.cols-12,
   .mosaic-tile.cols-6,
   .mosaic-tile.cols-4,
   .mosaic-tile.size-hero,
-  .mosaic-tile.size-wide { grid-column: span 2; grid-row: span 1; min-height: 140px; }
+  .mosaic-tile.size-wide { grid-column: span 2; grid-row: span 1; min-height: 0; }
   .mosaic-tile.cols-3,
   .mosaic-tile.cols-2,
   .mosaic-tile.size-mid,

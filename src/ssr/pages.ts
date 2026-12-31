@@ -195,7 +195,9 @@ function mosaicTile(l: RankedListing, origin: string): string {
     </a>`;
   }
 
-  const richHero = l.mosaicRows === 2 || l.mosaicSize === 'hero' || l.mosaicCols >= 6;
+  // Large tiles only (half-row+): fill empty area with findings / scores.
+  // Narrow top-tier cols-2 tiles stay content-sized without the rich panel.
+  const richHero = l.mosaicCols >= 4 && (l.mosaicSize === 'hero' || l.mosaicSize === 'wide' || l.mosaicRows === 2);
   const descBudget = l.mosaicSize === 'hero' ? 140 : l.mosaicSize === 'wide' ? 110 : 80;
   const desc =
     l.description.trim().length > descBudget
@@ -220,12 +222,18 @@ function mosaicTile(l: RankedListing, origin: string): string {
       ${scoreBadgeHtml(l)}
     </div>
     <a class="mosaic-title-link" href="${href}"><span class="mosaic-title">${escapeHtml(l.name)}</span></a>
-    ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
-    ${mosaicFindingsHtml(l)}
-    ${mosaicCoverageHtml(l)}
-    ${mosaicSubscoresHtml(l)}
-    ${pills}
-    <a class="mosaic-safety" href="${safetyHref}">View safety report</a>
+    <div class="mosaic-rich-grid">
+      <div class="mosaic-rich-main">
+        ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
+        ${mosaicFindingsHtml(l)}
+      </div>
+      <div class="mosaic-rich-side">
+        ${mosaicCoverageHtml(l)}
+        ${mosaicSubscoresHtml(l)}
+        ${pills}
+        <a class="mosaic-safety" href="${safetyHref}">View safety report</a>
+      </div>
+    </div>
   </article>`;
   }
 
