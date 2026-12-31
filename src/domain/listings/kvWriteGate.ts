@@ -15,7 +15,7 @@ export const KV_FREE_WRITES_PER_DAY = 1_000;
 export const SEO_CACHE_WRITE_WARN = 800;
 
 /** Hard ceiling for puts in one full rebuild at current catalogue size. */
-export const SEO_CACHE_MAX_WRITES_PER_REBUILD = 22;
+export const SEO_CACHE_MAX_WRITES_PER_REBUILD = 24;
 
 /** Post-rescan debounce window. */
 export const SEO_REBUILD_DEBOUNCE_MS = 15 * 60 * 1000;

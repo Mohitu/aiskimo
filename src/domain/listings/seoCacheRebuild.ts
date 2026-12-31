@@ -19,6 +19,10 @@ import {
   buildAndStoreTextPages,
   llmsFullKvKey,
 } from './textPageCache';
+import {
+  SCALE_HUB_KV_HTML,
+  buildAndStoreScaleHubs,
+} from './scaleHubCache';
 import type { SitemapArchiveCounts } from './sitemap';
 import {
   KV_FREE_WRITES_PER_DAY,
@@ -34,16 +38,18 @@ import { listIndexableGaugeDayKeys } from './threatGauge';
  * Does not touch sitemap:v1:*, alts:v1:*, lists:v1:*, or seo:v1:* that production reads.
  *
  * Keys written:
- * - compare:v1:index
+ * - compare:v1:index  (includes slim listings for is-safe / compare peers)
  * - text:v1:home:html
  * - text:v1:llms.txt
  * - text:v1:llms-full:<page>  (one key per llms-full page)
+ * - text:v1:scale-hubs:html  (category permissions + permission tag page 1)
  */
 export const REQUEST_SPEED_CACHE_KEYS = {
   compareIndex: COMPARE_KV_INDEX,
   homeHtml: HOME_KV_HTML,
   llmsTxt: LLMS_KV_TXT,
   llmsFullPrefix: LLMS_FULL_KV_PREFIX,
+  scaleHubsHtml: SCALE_HUB_KV_HTML,
 } as const;
 
 export type SeoCacheRebuildResult = {
@@ -52,6 +58,7 @@ export type SeoCacheRebuildResult = {
   lists: { keys: string[]; puts: number; skipped: number; lists: number };
   compare: { keys: string[]; pairs: number; puts: number; skipped: number };
   text: { keys: string[]; puts: number; skipped: number; llmsFullPages: number };
+  scaleHubs: { keys: string[]; puts: number; skipped: number; paths: number };
   /** Total KV puts this run (content + manifest + meta when changed; 0 on no-op). */
   totalPuts: number;
   skipped: number;
@@ -99,6 +106,7 @@ export async function rebuildSeoCaches(
       lists: { keys: [], puts: 0, skipped: 0, lists: 0 },
       compare: { keys: [], pairs: 0, puts: 0, skipped: 0 },
       text: { keys: [], puts: 0, skipped: 0, llmsFullPages: 0 },
+      scaleHubs: { keys: [], puts: 0, skipped: 0, paths: 0 },
       totalPuts: 0,
       skipped: 0,
       writesToday: opened.meta.writesToday,
@@ -123,6 +131,7 @@ export async function rebuildSeoCaches(
   const lists = await buildAndStoreOrderedListIds(kv, listings, opened.gate);
   const compare = await buildAndStoreComparePairsIndex(kv, listings, opened.gate);
   const text = await buildAndStoreTextPages(kv, origin, listings, opened.gate);
+  const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings, opened.gate);
   const fin = await opened.finalize({
     builtAt: sitemap.builtAt,
     childPaths: sitemap.childPaths,
@@ -136,6 +145,7 @@ export async function rebuildSeoCaches(
     lists,
     compare,
     text,
+    scaleHubs,
     totalPuts: fin.puts,
     skipped: fin.skipped,
     writesToday: fin.writesToday,
@@ -149,11 +159,12 @@ export type RequestSpeedCacheWriteResult = {
   keys: string[];
   comparePairs: number;
   llmsFullPages: number;
+  scaleHubPaths: number;
   puts: number;
 };
 
 /**
- * Preview / timing helper: write only compare + home/llms caches.
+ * Preview / timing helper: write only compare + home/llms + scale-hub caches.
  * Never opens the SEO write gate and never puts sitemap/alts/lists/seo meta.
  */
 export async function writeRequestSpeedCachesOnly(
@@ -163,12 +174,14 @@ export async function writeRequestSpeedCachesOnly(
 ): Promise<RequestSpeedCacheWriteResult> {
   const compare = await buildAndStoreComparePairsIndex(kv, listings);
   const text = await buildAndStoreTextPages(kv, origin, listings);
-  const keys = [...compare.keys, ...text.keys];
+  const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings);
+  const keys = [...compare.keys, ...text.keys, ...scaleHubs.keys];
   return {
     keys,
     comparePairs: compare.pairs,
     llmsFullPages: text.llmsFullPages,
-    puts: compare.puts + text.puts,
+    scaleHubPaths: scaleHubs.paths,
+    puts: compare.puts + text.puts + scaleHubs.puts,
   };
 }
 

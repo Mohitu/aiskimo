@@ -2233,20 +2233,36 @@ export function renderScaffoldPage(
 function gaugeListHtml(
   title: string,
   rows: Array<{ href?: string; slug?: string; name: string; label?: string; summary?: string }>,
+  opts?: { lead?: string },
 ): string {
-  if (!rows.length) return `<section class="section"><h2>${escapeHtml(title)}</h2><p class="lead">None in this window.</p></section>`;
+  const lead = opts?.lead
+    ? `<p class="sub">${escapeHtml(opts.lead)}</p>`
+    : rows.length
+      ? ''
+      : `<p class="sub">None in this window.</p>`;
+  if (!rows.length) {
+    return `<section class="lim"><h2>${escapeHtml(title)}</h2>${lead}</section>`;
+  }
   const items = rows
     .map((r) => {
       const href = r.href || (r.slug ? toolSafetyPath(r.slug) : '#');
       const extra = r.summary
-        ? ` - ${escapeHtml(r.summary)}`
+        ? `: ${escapeHtml(r.summary)}`
         : r.label
-          ? ` - ${escapeHtml(r.label)}`
+          ? `: ${escapeHtml(r.label)}`
           : '';
       return `<li><a href="${escapeHtml(href)}">${escapeHtml(r.name)}</a>${extra}</li>`;
     })
     .join('');
-  return `<section class="section"><h2>${escapeHtml(title)}</h2><ul class="limitations">${items}</ul></section>`;
+  return `<section class="lim"><h2>${escapeHtml(title)}</h2>${lead}<ul>${items}</ul></section>`;
+}
+
+function gaugeSectionLead(total: number, shown: number, empty: string, noun: string): string {
+  if (total <= 0) return empty;
+  if (total > shown) {
+    return `${total.toLocaleString('en-US')} ${noun}. Showing the first ${shown}.`;
+  }
+  return `${total.toLocaleString('en-US')} ${noun}.`;
 }
 
 /** Live or archived threat gauge from a KV snapshot. */
@@ -2273,15 +2289,15 @@ export function renderThreatGaugePage(
   const prev = opts?.prevDay;
   const next = opts?.nextDay;
   const navBits = [
-    `<a class="btn-ghost" href="/threat-gauge">Live gauge</a>`,
-    `<a class="btn-ghost" href="${gaugeArchiveIndexPath()}">Archive index</a>`,
-    prev ? `<a class="btn-ghost" href="${escapeHtml(gaugeDayPath(prev))}">Previous day</a>` : '',
-    next ? `<a class="btn-ghost" href="${escapeHtml(gaugeDayPath(next))}">Next day</a>` : '',
+    `<a class="btn" href="/threat-gauge">Live gauge</a>`,
+    `<a class="btn" href="${gaugeArchiveIndexPath()}">Archive index</a>`,
+    prev ? `<a class="btn" href="${escapeHtml(gaugeDayPath(prev))}">Previous day</a>` : '',
+    next ? `<a class="btn" href="${escapeHtml(gaugeDayPath(next))}">Next day</a>` : '',
   ]
     .filter(Boolean)
     .join('');
   const cveSection = snapshot?.publicCvesFailed
-    ? `<section class="section"><h2>Public AI-related CVEs</h2><p class="lead">NVD feed unavailable for this snapshot (not an empty result).</p><p class="muted">NVD data is a public keyword glance, not an AIskimo endorsement.</p></section>`
+    ? `<section class="lim"><h2>Public AI-related CVEs</h2><p class="sub">NVD feed unavailable for this snapshot (not an empty result). NVD data is a public keyword glance, not an AIskimo endorsement.</p></section>`
     : `${gaugeListHtml(
         'Public AI-related CVEs',
         (snapshot?.publicCves ?? []).map((c) => ({
@@ -2289,44 +2305,66 @@ export function renderThreatGaugePage(
           name: c.id,
           summary: c.summary,
         })),
-      )}<p class="muted">NVD rows are keyword hits, not an AIskimo endorsement.</p>`;
+        {
+          lead: (snapshot?.publicCves?.length ?? 0)
+            ? 'NVD rows are keyword hits, not an AIskimo endorsement.'
+            : 'None in this snapshot. NVD rows are keyword hits, not an AIskimo endorsement.',
+        },
+      )}`;
+  const sub = snapshot
+    ? `Snapshot ${escapeHtml(snapshot.hourKey)} UTC. Published ${t?.published ?? 0}: Strong ${t?.strong ?? 0}, Good ${t?.good ?? 0}, Caution ${t?.caution ?? 0}, High concern ${t?.highConcern ?? 0}. Last built ${escapeHtml(built)}.`
+    : 'No gauge snapshot in cache yet. The hourly cron writes first-published listings, Caution and High concern moves, and advisory evidence into KV.';
   const body = `
-${masthead({
-  kicker: dayKey ? `Gauge archive · ${dayKey}` : 'Threat gauge · hourly',
-  title: dayKey ? `AI threat gauge · ${dayKey}` : 'AI threat gauge',
-  lede: snapshot
-    ? `Snapshot ${escapeHtml(snapshot.hourKey)} UTC. Published ${t?.published ?? 0}: Strong ${t?.strong ?? 0}, Good ${t?.good ?? 0}, Caution ${t?.caution ?? 0}, High concern ${t?.highConcern ?? 0}. Last built ${escapeHtml(built)}. Changes: ${newTotal} new, ${highTotal} newly High concern, ${cautionTotal} newly Caution, ${advisoryTotal} advisories.`
-    : 'No gauge snapshot in cache yet. The hourly cron writes new-tools, Caution/High concern moves, and advisory evidence into KV.',
-  actions: `<a class="btn-ghost" href="/checked">Checked listings</a><a class="btn-ghost" href="/methodology">Methodology</a>${navBits}`,
-})}
-<section class="section">
+<header class="tp"><div><p class="eye">${dayKey ? `GAUGE ARCHIVE · ${escapeHtml(dayKey)}` : 'THREAT GAUGE · HOURLY'}</p><h1>${dayKey ? `AI threat gauge ${escapeHtml(dayKey)}` : 'AI threat gauge'}</h1><p class="sub">${sub}</p>
+<div class="tb2"><a class="btn bl" href="/checked">Checked listings</a><a class="btn" href="/methodology">Methodology</a>${navBits}</div></div></header>
+<section class="lim">
   <h2>How to read this</h2>
-  <ul class="limitations">
-    <li><strong>High concern</strong> - do not install until a human review clears it.</li>
-    <li><strong>Caution</strong> - review stored check evidence before granting tools or secrets.</li>
-    <li><strong>Limited evidence / Not checked</strong> - treat as unknown.</li>
+  <ul>
+    <li><strong>High concern</strong>: do not install until a human review clears it.</li>
+    <li><strong>Caution</strong>: review stored check evidence before granting tools or secrets.</li>
+    <li><strong>Limited evidence / Not checked</strong>: treat as unknown.</li>
     <li>Public CVE rows are keyword hits from NVD, not a full exploit feed.</li>
   </ul>
 </section>
+${gaugeListHtml('Listings first published in the last 24 hours', snapshot?.newTools ?? [], {
+  lead: gaugeSectionLead(
+    newTotal,
+    snapshot?.newTools.length ?? 0,
+    'No listings were first published in the last 24 hours.',
+    newTotal === 1 ? 'listing was first published in the last 24 hours' : 'listings were first published in the last 24 hours',
+  ),
+})}
+${gaugeListHtml('Newly High concern in the last 24 hours', snapshot?.newlyHighConcern ?? [], {
+  lead: gaugeSectionLead(
+    highTotal,
+    snapshot?.newlyHighConcern.length ?? 0,
+    'No listings moved to High concern in the last 24 hours.',
+    highTotal === 1 ? 'listing moved to High concern' : 'listings moved to High concern',
+  ),
+})}
+${gaugeListHtml('Newly Caution in the last 24 hours', snapshot?.newlyCaution ?? [], {
+  lead: gaugeSectionLead(
+    cautionTotal,
+    snapshot?.newlyCaution.length ?? 0,
+    'No listings moved to Caution in the last 24 hours.',
+    cautionTotal === 1 ? 'listing moved to Caution' : 'listings moved to Caution',
+  ),
+})}
 ${gaugeListHtml(
-  `New tools (24h)${newTotal > (snapshot?.newTools.length ?? 0) ? ` · ${newTotal} total` : ''}`,
-  snapshot?.newTools ?? [],
-)}
-${gaugeListHtml(
-  `Newly High concern (24h)${highTotal > (snapshot?.newlyHighConcern.length ?? 0) ? ` · ${highTotal} total` : ''}`,
-  snapshot?.newlyHighConcern ?? [],
-)}
-${gaugeListHtml(
-  `Newly Caution (24h)${cautionTotal > (snapshot?.newlyCaution.length ?? 0) ? ` · ${cautionTotal} total` : ''}`,
-  snapshot?.newlyCaution ?? [],
-)}
-${gaugeListHtml(
-  `Advisory evidence from scans${advisoryTotal > (snapshot?.advisories.length ?? 0) ? ` · ${advisoryTotal} total` : ''}`,
+  'Advisory evidence from scans',
   (snapshot?.advisories ?? []).map((a) => ({
     slug: a.slug,
     name: a.name,
     summary: a.severity ? `${a.severity}: ${a.summary}` : a.summary,
   })),
+  {
+    lead: gaugeSectionLead(
+      advisoryTotal,
+      snapshot?.advisories.length ?? 0,
+      'No advisory evidence in this snapshot.',
+      advisoryTotal === 1 ? 'advisory' : 'advisories',
+    ),
+  },
 )}
 ${cveSection}
 `;
@@ -2334,13 +2372,18 @@ ${cveSection}
     title: dayKey ? `AI threat gauge ${dayKey} | AIskimo` : 'AI threat gauge | AIskimo',
     description: snapshot
       ? dayKey
-        ? `AIskimo gauge archive for ${dayKey}: ${cautionTotal} newly Caution, ${highTotal} newly High concern, ${newTotal} new tools.`
-        : `AIskimo live threat gauge: ${t?.caution ?? 0} Caution, ${t?.highConcern ?? 0} High concern, ${newTotal} new tools in 24h.`
+        ? `AIskimo gauge archive for ${dayKey}: ${cautionTotal} newly Caution, ${highTotal} newly High concern, ${newTotal} first published in 24h.`
+        : `AIskimo live threat gauge: ${t?.caution ?? 0} Caution, ${t?.highConcern ?? 0} High concern, ${newTotal} first published in 24h.`
       : 'AIskimo hourly AI-tool threat gauge.',
     path,
     origin,
     body,
     active: 'home',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     noindex,
     breadcrumbs: [
       { name: 'Home', path: '/' },
@@ -2370,20 +2413,16 @@ export function renderGaugeArchiveIndex(
         next ? `<a href="${escapeHtml(gaugeDayPath(next))}">Next</a>` : '',
       ]
         .filter(Boolean)
-        .join(' · ');
-      return `<li><a href="${escapeHtml(gaugeDayPath(d.dayKey))}">${escapeHtml(d.dayKey)}</a> - ${d.changeCount} meaningful changes${nav ? ` · ${nav}` : ''}</li>`;
+        .join(', ');
+      return `<li><a href="${escapeHtml(gaugeDayPath(d.dayKey))}">${escapeHtml(d.dayKey)}</a>: ${d.changeCount} meaningful changes${nav ? ` (${nav})` : ''}</li>`;
     })
     .join('');
   const body = `
-${masthead({
-  kicker: 'Threat gauge · archives',
-  title: 'AI threat gauge archives',
-  lede: 'Completed UTC days with meaningful catalogue changes. Incomplete or empty days stay out of the index.',
-  actions: `<a class="btn-ghost" href="/threat-gauge">Live gauge</a><a class="btn-ghost" href="/checked">Checked listings</a>`,
-})}
-<section class="section">
+<header class="tp"><div><p class="eye">THREAT GAUGE · ARCHIVES</p><h1>AI threat gauge archives</h1><p class="sub">Completed UTC days with meaningful catalogue changes. Incomplete or empty days stay out of the index.</p>
+<div class="tb2"><a class="btn bl" href="/threat-gauge">Live gauge</a><a class="btn" href="/checked">Checked listings</a></div></div></header>
+<section class="lim">
   <h2>Archive days</h2>
-  <ul class="limitations">${items || '<li>No indexable archive days yet.</li>'}</ul>
+  <ul>${items || '<li>No indexable archive days yet.</li>'}</ul>
 </section>
 `;
   return layout({
@@ -2393,6 +2432,11 @@ ${masthead({
     origin,
     body,
     active: 'home',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     noindex: days.length === 0,
     breadcrumbs: [
       { name: 'Home', path: '/' },

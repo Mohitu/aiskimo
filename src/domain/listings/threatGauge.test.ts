@@ -73,12 +73,41 @@ describe('threat gauge', () => {
 
     const html = renderThreatGaugePage('https://aiskimo.com', snap);
     expect(html).toContain('AI threat gauge');
-    expect(html).toContain('Newly Caution');
+    expect(html).toContain('Listings first published in the last 24 hours');
+    expect(html).toContain('Newly Caution in the last 24 hours');
     expect(html).toContain('CVE-2026-1');
+    expect(html).toContain('class="pg np"');
+    expect(html).not.toContain('aria-label="Primary"');
+    expect(html).not.toContain('>Explore<');
+    expect(html).not.toContain('>Marketplace<');
+    expect(html).not.toContain('New tools (24h)');
     expect(html).toContain('rel="canonical" href="https://aiskimo.com/threat-gauge"');
     expect(html).not.toContain('rel="canonical" href="https://aiskimo.com/gauge/');
 
     const archive = renderThreatGaugePage('https://aiskimo.com', snap, { dayKey: snap.dayKey });
     expect(archive).toContain('noindex');
+    expect(archive).toContain('class="pg np"');
+    expect(archive).not.toContain('aria-label="Primary"');
+  });
+
+  it('excludes bulk-import createdAt cohorts from first-published counts', () => {
+    const now = new Date('2026-12-31T15:05:00.000Z');
+    const bulkAt = '2026-12-31T12:00:00.000Z';
+    const bulk = Array.from({ length: 60 }, (_, i) =>
+      listing({ slug: `bulk-${i}`, name: `Bulk ${i}`, createdAt: bulkAt }),
+    );
+    const organic = listing({
+      slug: 'organic',
+      name: 'Organic',
+      createdAt: '2026-12-31T14:30:00.000Z',
+    });
+    const future = listing({
+      slug: 'future',
+      name: 'Future',
+      createdAt: '2026-12-31T16:00:00.000Z',
+    });
+    const snap = buildThreatGaugeSnapshot([...bulk, organic, future], { now });
+    expect(snap.newTools.map((r) => r.slug)).toEqual(['organic']);
+    expect(snap.newToolsTotal).toBe(1);
   });
 });

@@ -1,11 +1,12 @@
 /**
  * Precomputed allowed compare pairs for Workers KV (AISKIMO_CACHE).
- * Built on sitemap/SEO cron so compare 404s never scan the full catalogue.
+ * Built on sitemap/SEO cron so compare / is-safe never scan the full catalogue.
  */
 
 import type { Listing } from './types';
 import type { CacheKv } from './cacheKv';
 import type { KvWriteGate } from './kvWriteGate';
+import { slimListingForAlts } from './altsCandidateIndex';
 import {
   buildComparePairs,
   buildComparePeersByListing,
@@ -21,6 +22,11 @@ export type ComparePairsIndex = {
   pairs: string[];
   /** Listing slug → peer slugs (most related first, already capped). */
   byListing: Record<string, string[]>;
+  /**
+   * Slim listing bodies for every slug in byListing (and its peers).
+   * Enough for is-safe / compare peer tiles without Postgres.
+   */
+  listings: Record<string, Listing>;
 };
 
 const ISOLATE_TTL_MS = 5 * 60 * 1000;
@@ -35,9 +41,27 @@ export function clearComparePairsMemo(): void {
 
 export function buildComparePairsIndex(listings: Listing[]): ComparePairsIndex {
   const pairs = buildComparePairs(listings);
+  const byListing = buildComparePeersByListing(listings);
+  const bySlug = new Map(listings.map((l) => [l.slug, l]));
+  const needed = new Set<string>();
+  for (const [slug, peers] of Object.entries(byListing)) {
+    needed.add(slug);
+    for (const p of peers) needed.add(p);
+  }
+  for (const key of pairs.map((p) => comparePairKey(p.a, p.b))) {
+    const [a, b] = key.split('|');
+    if (a) needed.add(a);
+    if (b) needed.add(b);
+  }
+  const slim: Record<string, Listing> = {};
+  for (const slug of needed) {
+    const row = bySlug.get(slug);
+    if (row) slim[slug] = slimListingForAlts(row);
+  }
   return {
     pairs: pairs.map((p) => comparePairKey(p.a, p.b)),
-    byListing: buildComparePeersByListing(listings),
+    byListing,
+    listings: slim,
   };
 }
 
@@ -82,6 +106,7 @@ async function readIndex(kv: CacheKv): Promise<Memo | null> {
     const index: ComparePairsIndex = {
       pairs: parsed.pairs,
       byListing: parsed.byListing ?? {},
+      listings: parsed.listings && typeof parsed.listings === 'object' ? parsed.listings : {},
     };
     memo = { at: now, index, set: new Set(index.pairs) };
     return memo;
@@ -111,6 +136,28 @@ export async function loadComparePeerSlugs(
   const hit = await readIndex(kv);
   if (!hit) return null;
   return hit.index.byListing[slug] ?? [];
+}
+
+/**
+ * Hydrate slim listings for the given slugs from the compare KV index.
+ * Returns null when the index is missing; missing slugs are omitted.
+ */
+export async function loadCompareListingsBySlug(
+  kv: CacheKv | undefined,
+  slugs: string[],
+): Promise<Listing[] | null> {
+  if (!kv) return null;
+  const hit = await readIndex(kv);
+  if (!hit) return null;
+  const out: Listing[] = [];
+  const seen = new Set<string>();
+  for (const slug of slugs) {
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    const row = hit.index.listings[slug];
+    if (row) out.push(row);
+  }
+  return out;
 }
 
 export async function loadComparePairsIndex(

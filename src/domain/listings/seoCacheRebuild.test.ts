@@ -63,7 +63,7 @@ describe('SEO cache rebuild write budget (Round 10b)', () => {
     // https://developers.cloudflare.com/kv/platform/pricing/
     expect(KV_FREE_WRITES_PER_DAY).toBe(1_000);
     expect(SEO_CACHE_WRITE_WARN).toBe(800);
-    expect(SEO_CACHE_MAX_WRITES_PER_REBUILD).toBe(22);
+    expect(SEO_CACHE_MAX_WRITES_PER_REBUILD).toBe(24);
     expect(SEO_REBUILD_DEBOUNCE_MS).toBe(15 * 60 * 1000);
   });
 
@@ -162,19 +162,21 @@ describe('SEO cache rebuild write budget (Round 10b)', () => {
     expect(kv.putCount).toBe(0);
   });
 
-  it('writeRequestSpeedCachesOnly puts compare/home/llms keys and never sitemap/alts/lists/seo', async () => {
+  it('writeRequestSpeedCachesOnly puts compare/home/llms/scale-hub keys and never sitemap/alts/lists/seo', async () => {
     const kv = createMemoryCacheKv();
     const listings = Array.from({ length: 12 }, (_, i) => listing(i + 1));
     const result = await writeRequestSpeedCachesOnly(kv, 'https://aiskimo.com', listings);
     expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.compareIndex);
     expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.homeHtml);
     expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.llmsTxt);
+    expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.scaleHubsHtml);
     expect(result.keys.every((k) => k.startsWith('compare:v1:') || k.startsWith('text:v1:'))).toBe(
       true,
     );
     expect(await kv.get(REQUEST_SPEED_CACHE_KEYS.compareIndex)).toBeTruthy();
     expect(await kv.get(REQUEST_SPEED_CACHE_KEYS.homeHtml)).toBeTruthy();
     expect(await kv.get(REQUEST_SPEED_CACHE_KEYS.llmsTxt)).toBeTruthy();
+    expect(await kv.get(REQUEST_SPEED_CACHE_KEYS.scaleHubsHtml)).toBeTruthy();
     expect(await kv.get(SITEMAP_KV_INDEX)).toBeNull();
     expect(await kv.get(ALTS_KV_INDEX)).toBeNull();
     expect(await kv.get(LIST_ORDERED_IDS_KV_KEY)).toBeNull();

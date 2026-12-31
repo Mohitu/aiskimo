@@ -249,7 +249,8 @@ export async function listPublishedBySlugs(sql: Sql, slugs: string[]): Promise<L
      FROM listings l
      ${LATEST_SCAN_JOIN}
      WHERE l.status = 'published' AND l.slug = ANY($1::text[])`,
-    [unique],
+    // Workers use fetch_types:false — JS arrays are not encoded as Postgres arrays.
+    [encodePgArray(unique, 'text')],
   );
   return rows.map((r) => rowToListing(r, decodeScanReport(r.report)));
 }

@@ -50,6 +50,7 @@ import {
 } from '../../src/domain/listings/seoCacheRebuild';
 import {
   isAllowedComparePairFromKv,
+  loadCompareListingsBySlug,
   loadComparePeerSlugs,
 } from '../../src/domain/listings/comparePairsCache';
 import {
@@ -57,6 +58,7 @@ import {
   loadLlmsFullTxt,
   loadLlmsTxt,
 } from '../../src/domain/listings/textPageCache';
+import { loadScaleHubHtml } from '../../src/domain/listings/scaleHubCache';
 import {
   serveSitemapChildFromKv,
   serveSitemapIndexFromKv,
@@ -1961,15 +1963,21 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          // Full catalogue so compare links match the allowed-pair 404 gate.
+          // Prefer precomputed compare-index listings so peers skip Postgres.
           const kv = asCacheKv(env.AISKIMO_CACHE);
           const peerSlugs = await loadComparePeerSlugs(kv, listing.slug);
-          const pool =
-            peerSlugs && peerSlugs.length
-              ? await listPublishedBySlugs(sql!, [listing.slug, ...peerSlugs])
-              : peerSlugs
-                ? [listing]
-                : await getPublishedCatalogue(sql!);
+          let pool: Awaited<ReturnType<typeof getPublishedCatalogue>>;
+          if (peerSlugs && peerSlugs.length) {
+            const fromKv = await loadCompareListingsBySlug(kv, peerSlugs);
+            pool =
+              fromKv && fromKv.length
+                ? [listing, ...fromKv.filter((l) => l.slug !== listing.slug)]
+                : await listPublishedBySlugs(sql!, [listing.slug, ...peerSlugs]);
+          } else if (peerSlugs) {
+            pool = [listing];
+          } else {
+            pool = await getPublishedCatalogue(sql!);
+          }
           const body = renderIsSafePage(pub, listing, pool);
           const res = page(body, 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
@@ -2014,13 +2022,23 @@ export default {
           }
           let pool: Awaited<ReturnType<typeof getPublishedCatalogue>>;
           if (allowedKv === true) {
-            const peerSlugs = new Set<string>([
-              left.slug,
-              right.slug,
-              ...((await loadComparePeerSlugs(kv, left.slug)) ?? []),
-              ...((await loadComparePeerSlugs(kv, right.slug)) ?? []),
-            ]);
-            pool = await listPublishedBySlugs(sql!, [...peerSlugs]);
+            const peerSlugs = [
+              ...new Set<string>([
+                left.slug,
+                right.slug,
+                ...((await loadComparePeerSlugs(kv, left.slug)) ?? []),
+                ...((await loadComparePeerSlugs(kv, right.slug)) ?? []),
+              ]),
+            ];
+            const fromKv = await loadCompareListingsBySlug(kv, peerSlugs);
+            if (fromKv && fromKv.length >= 2) {
+              const bySlug = new Map(fromKv.map((l) => [l.slug, l]));
+              bySlug.set(left.slug, left);
+              bySlug.set(right.slug, right);
+              pool = [...bySlug.values()];
+            } else {
+              pool = await listPublishedBySlugs(sql!, peerSlugs);
+            }
           } else {
             pool = await getPublishedCatalogue(sql!);
             if (!isAllowedComparePair(left, right, pool)) {
@@ -2037,6 +2055,15 @@ export default {
 
         const permTag = !isSeoTwinPath ? parsePermissionTagPath(path) : null;
         if (permTag) {
+          const kv = asCacheKv(env.AISKIMO_CACHE);
+          if (permTag.page === 1) {
+            const cached = await loadScaleHubHtml(kv, path);
+            if (cached) {
+              const res = page(cached, 200, 300);
+              await logRequest(env, req, path, 200, 'ssr');
+              return secure(res);
+            }
+          }
           const pool = await getPublishedCatalogue(sql!);
           const matched = listingsForPermissionTag(pool, permTag.tag).length;
           if (matched > 0 && !isPageInRange(permTag.page, matched, DIRECTORY_PAGE_SIZE)) {
@@ -2059,6 +2086,15 @@ export default {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
+          }
+          const kv = asCacheKv(env.AISKIMO_CACHE);
+          if (catPerm.page === 1) {
+            const cached = await loadScaleHubHtml(kv, path);
+            if (cached) {
+              const res = page(cached, 200, 300);
+              await logRequest(env, req, path, 200, 'ssr');
+              return secure(res);
+            }
           }
           const wide = await getPublishedCatalogue(sql!);
           const matched = listingsWithPermissionEvidence(wide).filter((l) =>

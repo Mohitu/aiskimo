@@ -8,6 +8,7 @@ import {
   buildComparePairsIndex,
   clearComparePairsMemo,
   isAllowedComparePairFromKv,
+  loadCompareListingsBySlug,
   loadComparePeerSlugs,
 } from './comparePairsCache';
 import { buildComparePairs, comparePairKey, isAllowedComparePair } from './scalePages';
@@ -103,6 +104,10 @@ describe('comparePairsCache', () => {
     expect(await isAllowedComparePairFromKv(kv, 'alpha', 'missing-tool')).toBe(false);
     const peers = await loadComparePeerSlugs(kv, 'alpha');
     expect(peers).toContain('beta');
+    expect(index.listings.alpha?.slug).toBe('alpha');
+    expect(index.listings.beta?.slug).toBe('beta');
+    const hydrated = await loadCompareListingsBySlug(kv, ['alpha', 'beta', 'missing']);
+    expect(hydrated?.map((l) => l.slug).sort()).toEqual(['alpha', 'beta']);
   });
 
   it('answers disallowed pairs without needing listing bodies', async () => {
