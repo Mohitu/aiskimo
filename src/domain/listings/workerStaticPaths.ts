@@ -10,6 +10,9 @@ export function isWorkerStaticAssetPath(pathname: string): boolean {
   ) {
     return false;
   }
+  // Dynamic SVG badges and the IndexNow key file are Worker routes, not ASSETS.
+  if (pathname.startsWith('/badge/')) return false;
+  if (/^\/[0-9a-f]{32}\.txt$/i.test(pathname)) return false;
   return (
     /\.(js|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|txt|webmanifest)$/i.test(pathname) ||
     pathname.startsWith('/assets/')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apexHttpsRedirectUrl, isWorkersDevHost } from './hostRedirects';
+import { apexHttpsRedirectUrl, hstsHeaderForHost, isWorkersDevHost } from './hostRedirects';
 
 function req(url: string, headers: Record<string, string> = {}): Request {
   return new Request(url, { headers });
@@ -40,8 +40,35 @@ describe('hostRedirects', () => {
     ).toBe('https://aiskimo.com/search?q=mcp');
   });
 
-  it('leaves apex https and workers.dev alone', () => {
+  it('leaves apex https alone', () => {
     expect(apexHttpsRedirectUrl(req('https://aiskimo.com/'))).toBeNull();
+  });
+
+  it('applies redirects only for aiskimo.com and www.aiskimo.com', () => {
+    expect(apexHttpsRedirectUrl(req('http://aiskimo.com/'))).toBe('https://aiskimo.com/');
+    expect(apexHttpsRedirectUrl(req('https://www.aiskimo.com/'))).toBe('https://aiskimo.com/');
+    expect(apexHttpsRedirectUrl(req('https://aiskimo.com/'))).toBeNull();
+  });
+
+  it('sends HSTS only on aiskimo.com and www.aiskimo.com', () => {
+    expect(hstsHeaderForHost('aiskimo.com')).toBe('max-age=31536000');
+    expect(hstsHeaderForHost('www.aiskimo.com')).toBe('max-age=31536000');
+    expect(hstsHeaderForHost('127.0.0.1')).toBeNull();
+    expect(hstsHeaderForHost('localhost')).toBeNull();
+    expect(hstsHeaderForHost('aiskimo.example.workers.dev')).toBeNull();
+  });
+
+  it('leaves 127.0.0.1 alone even over http', () => {
+    expect(apexHttpsRedirectUrl(req('http://127.0.0.1:44951/api/v1/archive'))).toBeNull();
+    expect(
+      apexHttpsRedirectUrl(
+        req('http://127.0.0.1:8787/', { 'x-forwarded-proto': 'http' }),
+      ),
+    ).toBeNull();
+  });
+
+  it('leaves localhost, workers.dev, and version preview hosts alone', () => {
+    expect(apexHttpsRedirectUrl(req('http://localhost:8787/'))).toBeNull();
     expect(
       apexHttpsRedirectUrl(req('https://media-hub-api.example.workers.dev/use/programming')),
     ).toBeNull();
@@ -50,6 +77,13 @@ describe('hostRedirects', () => {
         req('http://media-hub-api.example.workers.dev/', { 'x-forwarded-proto': 'http' }),
       ),
     ).toBeNull();
-    expect(apexHttpsRedirectUrl(req('http://127.0.0.1:8787/'))).toBeNull();
+    expect(
+      apexHttpsRedirectUrl(
+        req('http://abcdef.aiskimo-preview.workers.dev/l/botpress', {
+          'x-forwarded-proto': 'http',
+        }),
+      ),
+    ).toBeNull();
+    expect(apexHttpsRedirectUrl(req('http://preview.example/use/programming'))).toBeNull();
   });
 });

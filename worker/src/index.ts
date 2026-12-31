@@ -68,9 +68,9 @@ import {
 import { isWorkerStaticAssetPath } from '../../src/domain/listings/workerStaticPaths';
 import { agentsHtmlRedirect } from '../../src/domain/archive/agentsRoutes';
 import { archiveRedirectFor, canonicalRedirect } from '../../src/domain/archive/redirects';
-import { apexHttpsRedirectUrl } from '../../src/domain/listings/hostRedirects';
+import { apexHttpsRedirectUrl, hstsHeaderForHost } from '../../src/domain/listings/hostRedirects';
+import { indexNowKey, isIndexNowKeyPath } from '../../src/domain/listings/indexNow';
 import { robotsNoindexForHost } from '../../src/ssr/requestHost';
-import { qualifiesForSecurityCheckedBadge } from '../../src/domain/trust/types';
 import { METHODOLOGY } from '../../src/domain/trust/methodology';
 import {
   assertIpRateLimit,
@@ -132,12 +132,12 @@ import { toolsPayloadFromListings } from '../../src/ssr/toolsPayload';
 import {
   listingsMarkdown,
   renderAlternatives,
-  renderBadgeSvg,
   renderBuiltWith,
   renderCategory,
   renderDirectory,
   renderHome,
   renderListing,
+  renderListingBadgeSvg,
   renderSearch,
   renderUseTag,
   renderMethodology,
@@ -151,7 +151,6 @@ import {
   renderSafetyPage,
   renderScaffoldPage,
   renderSubmit,
-  renderSuspendedBadgeSvg,
   renderTerms,
   safetyAnswerSentence,
 } from '../../src/ssr/pages';
@@ -172,6 +171,10 @@ export interface Env {
   LOG_IP_SALT?: string;
   /** Cloudflare Web Analytics token : injected once per SSR HTML page. */
   CF_WEB_ANALYTICS_TOKEN?: string;
+  /** Optional Cloudflare beacon token. When set, injects the Web Analytics script. */
+  CF_BEACON_TOKEN?: string;
+  /** Optional IndexNow key override (32 hex). Defaults to the committed constant. */
+  INDEXNOW_KEY?: string;
   /** Analytics Engine dataset binding : optional at runtime; missing/broken is a no-op. */
   AISKIMO_AE?: {
     writeDataPoint: (data: { blobs?: string[]; doubles?: number[]; indexes?: string[] }) => void;
@@ -196,6 +199,8 @@ const SECURITY_HEADERS: Record<string, string> = {
 function withSecurity(res: Response, requestHost: string): Response {
   const headers = new Headers(res.headers);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+  const hsts = hstsHeaderForHost(requestHost);
+  if (hsts) headers.set('Strict-Transport-Security', hsts);
   if (robotsNoindexForHost(requestHost)) headers.set('X-Robots-Tag', 'noindex');
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
@@ -264,10 +269,13 @@ function publicOrigin(req: Request, env: Env): string {
 }
 
 function injectAnalytics(body: string, env: Env): string {
-  const token = env.CF_WEB_ANALYTICS_TOKEN?.trim();
+  const token = env.CF_BEACON_TOKEN?.trim() || env.CF_WEB_ANALYTICS_TOKEN?.trim();
   if (!token) return body.replace('<!--cf-web-analytics-->', '');
-  const tag = `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${token}"}'></script>`;
-  return body.replace('<!--cf-web-analytics-->', tag);
+  const beacon = JSON.stringify({ token }).replace(/'/g, '\\u0027');
+  const tag = `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='${beacon}'></script>`;
+  return body.includes('<!--cf-web-analytics-->')
+    ? body.replace('<!--cf-web-analytics-->', tag)
+    : body.replace('</body>', `${tag}</body>`);
 }
 
 function html(body: string, env: Env, status = 200, cacheSeconds = 60): Response {
@@ -597,8 +605,22 @@ export default {
       return secure(res);
     }
 
+    // IndexNow key file: /<32-hex>.txt (before static .txt handling)
+    if ((method === 'GET' || method === 'HEAD') && isIndexNowKeyPath(path, indexNowKey(env.INDEXNOW_KEY))) {
+      const key = indexNowKey(env.INDEXNOW_KEY);
+      await logRequest(env, req, path, 200, 'indexnow');
+      return secure(
+        new Response(method === 'HEAD' ? null : `${key}\n`, {
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'public, max-age=86400',
+          },
+        }),
+      );
+    }
+
     // Static assets via Worker so workers.dev noindex applies (run_worker_first).
-    // llms*.txt are excluded in isStaticAssetPath and handled after DB connect below.
+    // llms*.txt, /badge/*, and the IndexNow key file are excluded in isStaticAssetPath.
     if (method === 'GET' || method === 'HEAD') {
       if (isStaticAssetPath(path)) {
         const asset = await env.ASSETS.fetch(req);
@@ -1323,18 +1345,13 @@ export default {
       }
 
       const badge = path.match(/^\/badge\/([^/]+)\.svg$/);
-      if (badge && method === 'GET') {
+      if (badge && (method === 'GET' || method === 'HEAD')) {
         const listing = await getBySlug(sql!, decodeURIComponent(badge[1]));
-        if (!listing || listing.status !== 'published') {
-          return secure(new Response('Not found', { status: 404 }));
-        }
-        const svg = qualifiesForSecurityCheckedBadge(listing.trust)
-          ? renderBadgeSvg(listing)
-          : renderSuspendedBadgeSvg(listing);
-        const res = new Response(`${svg}\n<!-- ${pub}/l/${listing.slug} -->`, {
+        const svg = renderListingBadgeSvg(listing, pub);
+        const res = new Response(method === 'HEAD' ? null : `${svg}\n`, {
           headers: {
             'content-type': 'image/svg+xml; charset=utf-8',
-            'cache-control': 'public, max-age=300',
+            'cache-control': 'public, max-age=3600',
             'access-control-allow-origin': '*',
           },
         });

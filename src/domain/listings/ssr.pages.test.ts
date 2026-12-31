@@ -99,8 +99,9 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(renderMethodology('https://aiskimo.com')).toContain('How scoring works');
     expect(renderHome('https://aiskimo.com', [sampleListing()])).toContain('hello@aixcyber.com');
     const svg = renderBadgeSvg(sampleListing());
-    expect(svg).toContain('Security checked by');
-    expect(svg).toContain('AI×CYBER');
+    expect(svg).toContain('AIskimo');
+    expect(svg).toContain('Trust');
+    expect(svg).toContain('/l/demo-tool');
   });
 
   it('SSR paints scores fully visible without fade-in animation', () => {

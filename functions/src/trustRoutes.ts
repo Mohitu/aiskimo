@@ -7,6 +7,7 @@ import { LISTING_CATEGORIES, type ListingSubmission, type ReviewLeadSubmission }
 import { sortByTrustScore } from '@/domain/listings/mosaic';
 import { listingSitemapEntries, renderSitemapXml } from '@/domain/listings/sitemap';
 import { renderLlmsTxt } from '@/domain/listings/llmsTxt';
+import { indexNowKey, isIndexNowKeyPath } from '@/domain/listings/indexNow';
 import { createPgSql } from '@/db/pgClient';
 import * as pgListings from '@/db/listingsRepo';
 import {
@@ -31,10 +32,8 @@ import {
   renderPrivacy,
   renderSubmit,
   renderMcp,
-  renderBadgeSvg,
-  renderSuspendedBadgeSvg,
+  renderListingBadgeSvg,
 } from './ssr/pages';
-import { qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
 
 /**
  * Prefer Hexdiv/local Postgres when DATABASE_URL is set; else legacy Firestore.
@@ -187,6 +186,14 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   const method = (req.method || 'GET').toUpperCase();
 
   // ----- Machine endpoints -----
+  if (method === 'GET' && isIndexNowKeyPath(path, indexNowKey(process.env.INDEXNOW_KEY))) {
+    const key = indexNowKey(process.env.INDEXNOW_KEY);
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.status(200).send(`${key}\n`);
+    return true;
+  }
+
   if (path === '/sitemap.xml' && method === 'GET') {
     const listings = await publishedListings(5000);
     const xml = renderSitemapXml(
@@ -316,19 +323,10 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   const badgeMatch = path.match(/^\/badge\/([^/]+)\.svg$/);
   if (badgeMatch && method === 'GET') {
     const listing = await listingBySlug(decodeURIComponent(badgeMatch[1]));
-    if (!listing) {
-      res.status(404).send('Not found');
-      return true;
-    }
     res.set('Content-Type', 'image/svg+xml; charset=utf-8');
-    res.set('Cache-Control', 'public, max-age=300');
-    // Soft link-back comment for humans reading source
-    const svg = qualifiesForSecurityCheckedBadge(listing.trust)
-      ? renderBadgeSvg(listing)
-      : renderSuspendedBadgeSvg(listing);
-    res.status(200).send(
-      svg + `\n<!-- https://aiskimo.com/l/${listing.slug} · Security checked by AIskimo · AI×CYBER -->`,
-    );
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.set('Access-Control-Allow-Origin', '*');
+    res.status(200).send(`${renderListingBadgeSvg(listing, origin)}\n`);
     return true;
   }
 

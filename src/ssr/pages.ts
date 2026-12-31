@@ -34,7 +34,7 @@ import {
   useTagTitle,
 } from '@/domain/listings/useTags';
 import { METHODOLOGY } from '@/domain/trust/methodology';
-import type { CheckResult, DualTrustReport } from '@/domain/trust/types';
+import { qualifiesForScoreBadge, type CheckResult, type DualTrustReport } from '@/domain/trust/types';
 import {
   CONNECT_BODY,
   METHODOLOGY_BODY,
@@ -1023,6 +1023,7 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
 <div class="l2"><section class="wd2 ws" aria-label="Scores"><div class="rgs"><div class="rb"><div class="slab ${type}" style="--v:${trustV}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div>${statusPillHtml(listing)}</div><div class="rb"><div class="slab sc${sec == null ? ' none' : ''}" style="--v:${secV}"><span>Security</span><b>${escapeHtml(secDisp)}</b></div>${statusPillHtml(listing)}</div></div><div class="cov "><div class="covh"><span>Evidence</span><b>${covPct}% coverage</b></div><div class="bar" role="img" aria-label="Evidence coverage ${covPct} percent. Below 60 percent is limited evidence."><i style="width:${covPct}%"></i><u></u></div></div></section>
 <section class="wd2 wf"><div class="wh"><h2>What we found</h2><p>${(report?.checks ?? []).length || 13} checks</p></div><ul class="ls f3">${findings || '<li class="unknown"><i></i><div><strong>Not checked yet</strong><span>Scores appear after the first scan.</span></div></li>'}</ul><a class="btn bl big" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a></section></div>
 <section class="alts"><div class="sh"><div><h2>Similar tools</h2><p>Ranked by Security Score, then Trust Score</p></div><a class="lk" href="/alternatives/${encodeURIComponent(listing.slug)}">See alternatives <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a></div><div class="g3t">${similar || '<p class="nt2">No similar tools yet.</p>'}</div></section>
+<p class="nt2" style="margin-top:18px">Embed this score: <code>${escapeHtml(badgeEmbedSnippet(origin, listing.slug, listing.name))}</code></p>
 `;
 
   return layout({
@@ -1553,33 +1554,71 @@ export function renderNotFound(origin: string, path: string): string {
   });
 }
 
-export function renderBadgeSvg(listing: Listing): string {
-  const sec = listing.trust?.security.score;
+const BADGE_LABEL_FILL: Record<string, string> = {
+  strong: '#1E4FC0',
+  good: '#2F6BE8',
+  caution: '#B86A0A',
+};
+
+/** Embeddable HTML that shows the badge and links back to the listing. */
+export function badgeEmbedSnippet(origin: string, slug: string, name?: string): string {
+  const base = origin.replace(/\/$/, '');
+  const alt = name ? `${name} on AIskimo` : 'AIskimo Trust score';
+  return `<a href="${base}/l/${encodeURIComponent(slug)}"><img src="${base}/badge/${encodeURIComponent(slug)}.svg" alt="${alt}" width="220" height="48"></a>`;
+}
+
+export function renderBadgeSvg(listing: Listing, origin = 'https://aiskimo.com'): string {
   const tru = listing.trust?.trust.score;
-  const name = listing.name.slice(0, 28);
+  const trustDisp = tru == null ? 'n/a' : String(Math.round(tru));
+  const name = listing.name.slice(0, 22);
   const label = listing.trust?.labelText ?? 'Checked';
-  const checked = formatHumanDate(listing.trust?.checkedAt);
+  const fill = BADGE_LABEL_FILL[listing.trust?.label ?? ''] ?? '#1E4FC0';
+  const href = `${origin.replace(/\/$/, '')}/l/${encodeURIComponent(listing.slug)}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="340" height="64" viewBox="0 0 340 64" role="img">
-  <title>Security checked by AIskimo · AI×CYBER</title>
-  <rect width="340" height="64" rx="12" fill="#0E1B3D"/>
-  <text x="16" y="24" fill="#FFFFFF" font-family="Instrument Sans, Arial, sans-serif" font-size="13" font-weight="600">${escapeHtml(name)}</text>
-  <text x="16" y="44" fill="#E9F0FE" font-family="JetBrains Mono, monospace" font-size="11">${escapeHtml(label)} · SEC ${sec ?? ':'} · TRU ${tru ?? ':'} · ${escapeHtml(checked)}</text>
-  <text x="210" y="28" fill="#A3ADB8" font-family="Instrument Sans, Arial, sans-serif" font-size="10">Security checked by</text>
-  <text x="210" y="46" fill="#FFFFFF" font-family="Instrument Sans, Arial, sans-serif" font-size="12" font-weight="600">AIskimo · AI×CYBER</text>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="220" height="48" viewBox="0 0 220 48" role="img">
+  <title>${escapeHtml(label)} · Trust ${escapeHtml(trustDisp)} · AIskimo</title>
+  <a href="${escapeHtml(href)}" xlink:href="${escapeHtml(href)}">
+    <rect width="220" height="48" rx="12" fill="#0E1B3D"/>
+    <text x="12" y="20" fill="#FFFFFF" font-family="Geist, Arial, sans-serif" font-size="12" font-weight="600">${escapeHtml(name)}</text>
+    <text x="12" y="36" fill="#E9F0FE" font-family="Geist, Arial, sans-serif" font-size="11">${escapeHtml(label)} · Trust ${escapeHtml(trustDisp)}</text>
+    <rect x="148" y="12" width="60" height="24" rx="8" fill="${fill}"/>
+    <text x="178" y="28" text-anchor="middle" fill="#FFFFFF" font-family="Geist, Arial, sans-serif" font-size="11" font-weight="600">AIskimo</text>
+  </a>
 </svg>`;
 }
 
-export function renderSuspendedBadgeSvg(listing: Listing): string {
-  const label = listing.trust?.labelText ?? 'Not checked';
-  const name = listing.name.slice(0, 28);
+export function renderNotRatedBadgeSvg(
+  listing?: Pick<Listing, 'name' | 'slug'> | null,
+  origin = 'https://aiskimo.com',
+): string {
+  const name = (listing?.name || 'Not rated').slice(0, 22);
+  const href = listing?.slug
+    ? `${origin.replace(/\/$/, '')}/l/${encodeURIComponent(listing.slug)}`
+    : `${origin.replace(/\/$/, '')}/`;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="320" height="64" viewBox="0 0 320 64" role="img">
-  <title>${escapeHtml(label)} · AIskimo</title>
-  <rect width="320" height="64" rx="12" fill="#4A5764"/>
-  <text x="16" y="28" fill="#FFFFFF" font-family="Instrument Sans, Arial, sans-serif" font-size="13" font-weight="600">${escapeHtml(name)}</text>
-  <text x="16" y="48" fill="#E4EAF2" font-family="Instrument Sans, Arial, sans-serif" font-size="12">${escapeHtml(label)} · AIskimo</text>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="220" height="48" viewBox="0 0 220 48" role="img">
+  <title>Not rated · AIskimo</title>
+  <a href="${escapeHtml(href)}" xlink:href="${escapeHtml(href)}">
+    <rect width="220" height="48" rx="12" fill="#4A5764"/>
+    <text x="12" y="20" fill="#FFFFFF" font-family="Geist, Arial, sans-serif" font-size="12" font-weight="600">${escapeHtml(name)}</text>
+    <text x="12" y="36" fill="#E4EAF2" font-family="Geist, Arial, sans-serif" font-size="11">Not rated · AIskimo</text>
+  </a>
 </svg>`;
+}
+
+/** Rated SVG when eligible; otherwise the neutral Not rated badge. */
+export function renderListingBadgeSvg(
+  listing: Listing | null | undefined,
+  origin = 'https://aiskimo.com',
+): string {
+  if (listing && listing.status === 'published' && qualifiesForScoreBadge(listing.trust)) {
+    return renderBadgeSvg(listing, origin);
+  }
+  return renderNotRatedBadgeSvg(listing, origin);
+}
+
+export function renderSuspendedBadgeSvg(listing: Listing): string {
+  return renderNotRatedBadgeSvg(listing);
 }
 
 export function listingsMarkdown(origin: string, listings: Listing[]): string {

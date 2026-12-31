@@ -171,3 +171,17 @@ export function qualifiesForSecurityCheckedBadge(report: DualTrustReport | undef
   if (report.stale) return false;
   return report.label === 'strong' || report.label === 'good';
 }
+
+/**
+ * Public score badge: Strong, Good, or Caution from `combineLabel` once both
+ * pillars have coverage ≥ 60 and there is no serious FAIL, plus a numeric Trust
+ * score. Limited evidence, High concern, not checked, and stale reports are not rated.
+ */
+export function qualifiesForScoreBadge(report: DualTrustReport | undefined): boolean {
+  if (!report || report.stale) return false;
+  if (report.label !== 'strong' && report.label !== 'good' && report.label !== 'caution') {
+    return false;
+  }
+  const score = report.trust.score;
+  return score != null && Number.isFinite(score);
+}

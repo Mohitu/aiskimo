@@ -98,6 +98,8 @@ describe('SEO round 12 launch fixes', () => {
     expect(isWorkerStaticAssetPath('/llms-full-2.txt')).toBe(false);
     expect(isWorkerStaticAssetPath('/robots.txt')).toBe(true);
     expect(isWorkerStaticAssetPath('/assets/app.js')).toBe(true);
+    expect(isWorkerStaticAssetPath('/badge/botpress.svg')).toBe(false);
+    expect(isWorkerStaticAssetPath('/d383958e13dbd51fab752a91598785c7.txt')).toBe(false);
   });
 
   it('3: /search?q= is noindex,follow and omitted from the sitemap', () => {

@@ -97,6 +97,18 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      const { indexNowKey, isIndexNowKeyPath } = await loadTs('src/domain/listings/indexNow.ts');
+      if (isIndexNowKeyPath(p, indexNowKey(process.env.INDEXNOW_KEY))) {
+        const key = indexNowKey(process.env.INDEXNOW_KEY);
+        send(
+          res,
+          200,
+          { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' },
+          `${key}\n`,
+        );
+        return;
+      }
+
       if (p === '/llms.txt' || p === '/llms-full.txt') {
         const { renderLlmsTxt, renderLlmsFullTxt } = await loadTs('src/domain/listings/llmsTxt.ts');
         const listings = await repo.listPublished(sql, 2000);
@@ -108,16 +120,17 @@ const server = http.createServer(async (req, res) => {
 
       const badgeMatch = p.match(/^\/badge\/([^/]+)\.svg$/);
       if (badgeMatch) {
-        const { qualifiesForSecurityCheckedBadge } = await loadTs('src/domain/trust/types.ts');
         const listing = await repo.getBySlug(sql, decodeURIComponent(badgeMatch[1]));
-        if (!listing || listing.status !== 'published') {
-          send(res, 404, { 'Content-Type': 'text/plain' }, 'Not found');
-          return;
-        }
-        const svg = qualifiesForSecurityCheckedBadge(listing.trust)
-          ? pages.renderBadgeSvg(listing)
-          : pages.renderSuspendedBadgeSvg(listing);
-        send(res, 200, { 'Content-Type': 'image/svg+xml; charset=utf-8' }, svg);
+        const svg = pages.renderListingBadgeSvg(listing, origin);
+        send(
+          res,
+          200,
+          {
+            'Content-Type': 'image/svg+xml; charset=utf-8',
+            'Cache-Control': 'public, max-age=3600',
+          },
+          svg,
+        );
         return;
       }
 

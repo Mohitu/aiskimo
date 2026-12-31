@@ -83,10 +83,8 @@ describe('SSR pages', () => {
 
   it('badge carries required wording', () => {
     const svg = renderBadgeSvg(sampleListing());
-    expect(svg).toContain('Security checked by');
     expect(svg).toContain('AIskimo');
-    expect(svg).toContain('AI×CYBER');
-    expect(svg).toContain('SEC');
-    expect(svg).toContain('TRU');
+    expect(svg).toContain('Trust');
+    expect(svg).toContain('/l/demo-tool');
   });
 });

@@ -1,6 +1,7 @@
 /**
  * Apex + HTTPS canonicalization for the Worker edge.
- * Preview hosts (*.workers.dev) and local loopback are left alone.
+ * Only aiskimo.com and www.aiskimo.com are eligible; every other host
+ * (loopback, workers.dev, version preview hosts) is left alone.
  */
 
 export const CANONICAL_APEX_HOST = 'aiskimo.com';
@@ -25,14 +26,31 @@ export function isWorkersDevHost(hostname: string): boolean {
   return hostname === 'workers.dev' || hostname.endsWith('.workers.dev');
 }
 
+/** Production apex hosts that receive www/https redirects and HSTS. */
+export function isCanonicalAiskimoHost(
+  hostname: string,
+  apexHost: string = CANONICAL_APEX_HOST,
+): boolean {
+  const host = hostname.toLowerCase();
+  return host === apexHost || host === `www.${apexHost}`;
+}
+
+/** HSTS value for production apex hosts; null for every other host. */
+export function hstsHeaderForHost(
+  hostname: string,
+  apexHost: string = CANONICAL_APEX_HOST,
+): string | null {
+  return isCanonicalAiskimoHost(hostname, apexHost) ? 'max-age=31536000' : null;
+}
+
 /**
  * When the request should move to https://aiskimo.com/<path><?query>, return that
  * absolute URL. Otherwise null (no redirect).
  *
- * Rules:
+ * Rules (allowlist — only production apex hosts):
  * - www.aiskimo.com → https://aiskimo.com (same path + query)
- * - http → https (same host unless also www, then apex)
- * - *.workers.dev and localhost left alone
+ * - http://aiskimo.com → https://aiskimo.com
+ * - every other host is untouched (127.0.0.1, localhost, *.workers.dev, previews)
  */
 export function apexHttpsRedirectUrl(
   req: Request,
@@ -40,15 +58,12 @@ export function apexHttpsRedirectUrl(
 ): string | null {
   const url = new URL(req.url);
   const host = url.hostname.toLowerCase();
-  if (!host || host === 'localhost' || host === '127.0.0.1') return null;
-  if (isWorkersDevHost(host)) return null;
+  if (!isCanonicalAiskimoHost(host, apexHost)) return null;
 
   const scheme = requestScheme(req, url);
-  const wwwHost = `www.${apexHost}`;
-  const needsApex = host === wwwHost;
+  const needsApex = host === `www.${apexHost}`;
   const needsHttps = scheme === 'http';
   if (!needsApex && !needsHttps) return null;
 
-  const targetHost = needsApex ? apexHost : host;
-  return `https://${targetHost}${url.pathname}${url.search}`;
+  return `https://${apexHost}${url.pathname}${url.search}`;
 }
