@@ -663,19 +663,19 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   box-sizing: border-box;
 }
 .mosaic-tile {
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 16px 18px; color: inherit; text-decoration: none;
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 14px 16px; color: inherit; text-decoration: none;
   transition: border-color .16s ease, box-shadow .16s ease;
   min-height: 0; min-width: 0; max-width: 100%; height: 100%;
   box-sizing: border-box;
   overflow: hidden;
-  justify-content: flex-start;
+  justify-content: space-between;
 }
 .mosaic-tile.size-large { grid-column: span 2; grid-row: span 2; }
 .mosaic-tile.size-wide { grid-column: span 2; grid-row: span 1; }
 .mosaic-tile.size-tall { grid-column: span 1; grid-row: span 2; }
 .mosaic-tile.size-small { grid-column: span 1; grid-row: span 1; }
-.mosaic-tile:not(.is-rich):not(.is-compact) { gap: 7px; }
+.mosaic-tile:not(.is-rich):not(.is-compact) { gap: 6px; }
 .mosaic-tile:hover, .mosaic-tile:focus-visible {
   color: inherit; border-color: #cfdcec;
   box-shadow: 0 12px 28px -16px rgba(16,38,72,.24);
@@ -688,16 +688,19 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .mosaic-tile.is-rich .mosaic-rich-grid { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .mosaic-tile.is-compact {
   padding: 12px 14px; gap: 6px; min-height: 0;
+  justify-content: space-between;
 }
 .mosaic-tile.is-compact .mosaic-title { font-size: 15px; }
 .mosaic-tile.is-compact .mosaic-body { display: none; }
-.mosaic-tile.is-compact .mosaic-pills { margin-top: 2px; }
+.mosaic-tile.is-compact .mosaic-pills { margin-top: 0; }
 .mosaic-tile.size-small .mosaic-findings,
 .mosaic-tile.size-small .mosaic-coverage,
 .mosaic-tile.size-small .mosaic-subscores,
 .mosaic-tile.size-small .mosaic-safety { display: none; }
-.mosaic-tile.size-wide .mosaic-findings { display: none; }
 .mosaic-tile.size-tall .mosaic-rich-grid { grid-template-columns: 1fr; }
+.mosaic-tile.size-wide .mosaic-findings { gap: 4px; margin-top: 0; }
+.mosaic-tile.size-wide .mosaic-finding { font-size: 11.5px; }
+.mosaic-tile.size-wide .mosaic-finding-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .mosaic-kicker {
   margin: 0; font-family: ${font.mono}; font-size: 9.5px; letter-spacing: .08em;
   text-transform: uppercase; color: ${color.blueDark};
@@ -731,27 +734,30 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .mosaic-tile.size-large .mosaic-title, .mosaic-tile.size-wide .mosaic-title { font-size: 20px; }
 .mosaic-body {
   margin: 0; color: ${color.textSecondary}; font-size: 14px; line-height: 1.45;
-  min-width: 0;
+  min-width: 0; flex: 1 1 auto;
   overflow-wrap: break-word; word-break: normal; hyphens: none;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   overflow: hidden;
   text-wrap: pretty;
 }
-.mosaic-tile.size-large .mosaic-body { -webkit-line-clamp: 4; }
-.mosaic-tile.size-tall .mosaic-body { -webkit-line-clamp: 5; }
-.mosaic-tile.is-rich .mosaic-body { -webkit-line-clamp: 4; }
+.mosaic-tile.size-large .mosaic-body { -webkit-line-clamp: 5; }
+.mosaic-tile.size-wide .mosaic-body { -webkit-line-clamp: 2; }
+.mosaic-tile.size-tall .mosaic-body { -webkit-line-clamp: 6; }
+.mosaic-tile.is-rich .mosaic-body { -webkit-line-clamp: 5; flex: 1 1 auto; }
 .mosaic-tile.is-rich .mosaic-rich-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: 10px 16px;
-  align-items: start;
+  gap: 8px 14px;
+  align-items: stretch;
   min-width: 0;
+  flex: 1 1 auto;
 }
 .mosaic-tile.is-rich .mosaic-rich-main {
-  min-width: 0; display: grid; gap: 8px; align-content: start;
+  min-width: 0; display: flex; flex-direction: column; gap: 6px;
+  justify-content: space-between; min-height: 0;
 }
 .mosaic-tile.is-rich .mosaic-rich-side {
-  min-width: 0; display: grid; gap: 8px;
+  min-width: 0; display: grid; gap: 6px; align-content: space-between;
   align-content: start;
 }
 .mosaic-findings {

@@ -5,6 +5,7 @@ import type { Listing } from './types';
 import {
   MOSAIC_SIZE_PATTERN,
   assignMosaicRanks,
+  isRankQualified,
   mosaicLayoutForRank,
   mosaicPatternsAreMixed,
   mosaicPatternsFillRows,
@@ -60,7 +61,7 @@ function withScore(slug: string, score: number | null, description = 'desc'): Li
 }
 
 describe('mosaic', () => {
-  it('orders by trust, then security, then coverage, then slug', () => {
+  it('orders by qualification, then trust, security, coverage, then slug', () => {
     const items = [withScore('b-low', 40), withScore('a-high', 90), withScore('c-mid', 70), withScore('d-mid', 70)];
     expect(sortByTrustScore(items).map((l) => l.slug)).toEqual(['a-high', 'c-mid', 'd-mid', 'b-low']);
 
@@ -71,6 +72,17 @@ describe('mosaic', () => {
     expect(sortByTrustScore([sameTrust, sameTrustHighSec]).map((l) => l.slug)).toEqual([
       'sec-high',
       'sec-low',
+    ]);
+
+    const thin = withScore('thin-high', 99);
+    thin.trust!.security.score = null;
+    thin.trust!.coverage = 45;
+    thin.trust!.trust.coverage = 45;
+    thin.trust!.security.coverage = 45;
+    expect(isRankQualified(thin)).toBe(false);
+    expect(sortByTrustScore([thin, withScore('qualified-mid', 70)]).map((l) => l.slug)).toEqual([
+      'qualified-mid',
+      'thin-high',
     ]);
   });
 

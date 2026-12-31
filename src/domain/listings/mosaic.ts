@@ -76,6 +76,9 @@ export function mosaicLayoutForRank(
   return { cols, rows, size, compact };
 }
 
+/** Minimum dual coverage for featured / top-rank positions. */
+export const RANK_MIN_COVERAGE = 60;
+
 /** Trust score preferred; falls back to security score. */
 export function listingRankScore(listing: Listing): number {
   const tru = listing.trust?.trust.score;
@@ -90,12 +93,29 @@ function listingSecurityScore(listing: Listing): number {
 }
 
 function listingCoverage(listing: Listing): number {
-  return listing.trust?.coverage ?? -1;
+  return listing.trust?.coverage ?? listing.trust?.trust.coverage ?? listing.trust?.security.coverage ?? -1;
 }
 
-/** Descending Trust, then Security, then coverage; stable slug last. */
+/**
+ * Featured / top-rank eligibility: numeric Security score and enough coverage.
+ * Unqualified listings still appear, but after every qualified one.
+ */
+export function isRankQualified(listing: Listing): boolean {
+  const sec = listing.trust?.security.score;
+  if (sec == null || !Number.isFinite(sec)) return false;
+  const coverage = listingCoverage(listing);
+  return coverage >= RANK_MIN_COVERAGE;
+}
+
+/**
+ * Effective rank order: qualified first, then Trust, Security, coverage; slug last.
+ * Used by home featured mosaic, /directory, and /use/<tag>.
+ */
 export function sortByTrustScore(listings: Listing[]): Listing[] {
   return [...listings].sort((a, b) => {
+    const aq = isRankQualified(a) ? 1 : 0;
+    const bq = isRankQualified(b) ? 1 : 0;
+    if (aq !== bq) return bq - aq;
     const td = listingRankScore(b) - listingRankScore(a);
     if (td !== 0) return td;
     const sd = listingSecurityScore(b) - listingSecurityScore(a);

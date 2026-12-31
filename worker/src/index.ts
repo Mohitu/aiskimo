@@ -18,6 +18,7 @@ import {
   parsePageParam,
   totalPages,
 } from '../../src/domain/listings/pagination';
+import { sortByTrustScore } from '../../src/domain/listings/mosaic';
 import {
   filterByUseTag,
   isUseTag,
@@ -1269,7 +1270,7 @@ export default {
             return secure(res);
           }
           const pool = await getPublishedCatalogue(sql!);
-          const matched = filterByUseTag(pool, rawTag);
+          const matched = sortByTrustScore(filterByUseTag(pool, rawTag));
           const total = matched.length;
           if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || (total > 0 && pageNum > 1 && paginateSlice(matched, pageNum).length === 0)) {
             const res = page(renderNotFound(pub, path), 404);

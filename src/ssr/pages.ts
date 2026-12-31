@@ -288,8 +288,8 @@ export function topFindings(listing: Listing, limit = 2): MosaicFinding[] {
   return signals.slice(0, limit);
 }
 
-function mosaicFindingsHtml(listing: Listing): string {
-  const findings = topFindings(listing, 2);
+function mosaicFindingsHtml(listing: Listing, limit = 2): string {
+  const findings = topFindings(listing, limit);
   if (!findings.length) {
     if (listingHasScan(listing)) {
       return `<p class="mosaic-findings-empty muted">Scan on file; open the safety report for full checks.</p>`;
@@ -332,21 +332,39 @@ function mosaicSubscoresHtml(listing: Listing): string {
   </div>`;
 }
 
+/** Category + use tags without duplicate labels (e.g. Productivity twice). */
+export function mosaicTagLabels(listing: Listing, maxUse = 2): { category: string; useLabels: string[] } {
+  const category = listing.categories[0]
+    ? categoryDisplayName(listing.categories[0])
+    : listing.kind;
+  const catKey = category.trim().toLowerCase();
+  const seen = new Set<string>(catKey ? [catKey] : []);
+  const useLabels: string[] = [];
+  for (const tag of listingUseTags(listing)) {
+    const label = USE_TAG_LABELS[tag];
+    const key = label.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    useLabels.push(label);
+    if (useLabels.length >= maxUse) break;
+  }
+  return { category, useLabels };
+}
+
 function mosaicTile(l: RankedListing, origin: string): string {
   const href = `${origin}/l/${encodeURIComponent(l.slug)}`;
   const safetyHref = `${origin}/tools/${encodeURIComponent(l.slug)}/safety`;
-  const tags = listingUseTags(l);
   const topKicker =
     l.rank <= 3
       ? `<p class="mosaic-kicker">Top by trust</p>`
       : '';
   const sizeClass = `size-${l.mosaicSize}${l.compact ? ' is-compact' : ''}`;
-  const cat = l.categories[0] ? categoryDisplayName(l.categories[0]) : l.kind;
+  const { category: cat, useLabels } = mosaicTagLabels(l, l.mosaicSize === 'tall' ? 1 : 2);
 
   if (l.compact || l.mosaicSize === 'small') {
     const pills: string[] = [`<span class="pill">${escapeHtml(cat)}</span>`];
-    if (tags[0]) {
-      pills.push(`<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[tags[0]])}</span>`);
+    if (useLabels[0]) {
+      pills.push(`<span class="pill use-pill">${escapeHtml(useLabels[0])}</span>`);
     }
     return `<a class="mosaic-tile ${sizeClass} hov-card" href="${href}">
       <div class="mosaic-top">
@@ -358,17 +376,18 @@ function mosaicTile(l: RankedListing, origin: string): string {
     </a>`;
   }
 
+  const showFindings = l.mosaicSize === 'large' || l.mosaicSize === 'wide';
   const richHero = l.mosaicSize === 'large';
+  // Clip budgets leave CSS line-clamp as the visual limit (fill the tile).
   const descBudget =
-    l.mosaicSize === 'large' ? 140 : l.mosaicSize === 'wide' ? 96 : l.mosaicSize === 'tall' ? 110 : 64;
+    l.mosaicSize === 'large' ? 280 : l.mosaicSize === 'wide' ? 180 : l.mosaicSize === 'tall' ? 220 : 96;
   const desc = clipAtWord(l.description, descBudget);
   const status = scanStatusLabel(l);
+  const findingsLimit = l.mosaicSize === 'wide' ? 1 : 2;
+  const findingsHtml = showFindings ? mosaicFindingsHtml(l, findingsLimit) : '';
   const pills = `<div class="mosaic-pills" aria-label="Tags">
       <span class="pill">${escapeHtml(cat)}</span>
-      ${tags
-        .slice(0, l.mosaicSize === 'tall' ? 1 : 2)
-        .map((t) => `<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[t])}</span>`)
-        .join('')}
+      ${useLabels.map((label) => `<span class="pill use-pill">${escapeHtml(label)}</span>`).join('')}
       <span class="pill scan-pill">${escapeHtml(status)}</span>
     </div>`;
 
@@ -383,7 +402,7 @@ function mosaicTile(l: RankedListing, origin: string): string {
     <div class="mosaic-rich-grid">
       <div class="mosaic-rich-main">
         ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
-        ${mosaicFindingsHtml(l)}
+        ${findingsHtml}
       </div>
       <div class="mosaic-rich-side">
         ${mosaicCoverageHtml(l)}
@@ -403,6 +422,7 @@ function mosaicTile(l: RankedListing, origin: string): string {
     </div>
     <p class="mosaic-title">${escapeHtml(l.name)}</p>
     ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
+    ${findingsHtml}
     ${pills}
   </a>`;
 }
