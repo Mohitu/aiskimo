@@ -66,10 +66,10 @@ run_worker_first = [
   "/index.html",
 ]
 
-# Sitemap + alternatives index rebuild every 30 minutes (also after rescans in the same tick).
-# Lead purge + due rescans run on this schedule too (batch stays small for Free-plan CPU).
+# SEO cache rebuild every 6 hours (KV Free = 1,000 writes/day). Post-rescan rebuild is
+# debounced to at most once per 15 minutes. Hash-gated puts skip unchanged keys.
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["0 */6 * * *"]
 
 # Create the namespace at deploy (`wrangler kv namespace create AISKIMO_CACHE`) and replace ids.
 [[kv_namespaces]]

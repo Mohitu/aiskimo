@@ -15,7 +15,11 @@ import {
 import { getPublishedCatalogue } from '../../src/db/catalogueCache';
 import { asCacheKv } from '../../src/domain/listings/cacheKv';
 import { loadPeerPoolForListing } from '../../src/domain/listings/altsCandidateIndex';
-import { rebuildSeoCaches } from '../../src/domain/listings/seoCacheRebuild';
+import {
+  rebuildSeoCaches,
+  SEO_CACHE_WRITE_WARN,
+  SEO_REBUILD_DEBOUNCE_MS,
+} from '../../src/domain/listings/seoCacheRebuild';
 import {
   serveSitemapChildFromKv,
   serveSitemapIndexFromKv,
@@ -368,7 +372,11 @@ async function serveSpa(env: Env, req: Request, opts?: { noindex?: boolean }): P
   return new Response(body, { status: 200, headers });
 }
 
-async function rebuildCachesAfterScan(env: Env, sql: Sql): Promise<void> {
+async function rebuildCachesAfterScan(
+  env: Env,
+  sql: Sql,
+  opts?: { debounce?: boolean },
+): Promise<void> {
   const kv = asCacheKv(env.AISKIMO_CACHE);
   if (!kv) {
     console.log(
@@ -382,11 +390,38 @@ async function rebuildCachesAfterScan(env: Env, sql: Sql): Promise<void> {
   }
   const origin = (env.PUBLIC_ORIGIN || 'https://aiskimo.com').replace(/\/$/, '');
   const listings = await getPublishedCatalogue(sql);
-  const result = await rebuildSeoCaches(kv, origin, listings, [...LISTING_CATEGORIES]);
+  const result = await rebuildSeoCaches(kv, origin, listings, [...LISTING_CATEGORIES], {
+    debounce: opts?.debounce ?? true,
+  });
+  if (result.debounced) {
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        kind: 'seo_cache_debounced',
+        debounceMs: SEO_REBUILD_DEBOUNCE_MS,
+        writesToday: result.writesToday,
+      }),
+    );
+    return;
+  }
+  if (result.warned || result.writesToday >= SEO_CACHE_WRITE_WARN) {
+    console.warn(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        kind: 'seo_cache_write_warn',
+        writesToday: result.writesToday,
+        warnAt: SEO_CACHE_WRITE_WARN,
+        message: 'KV Free plan allows 1000 writes/day; soft budget exceeded',
+      }),
+    );
+  }
   console.log(
     JSON.stringify({
       ts: new Date().toISOString(),
       kind: 'seo_cache_rebuild',
+      totalPuts: result.totalPuts,
+      skipped: result.skipped,
+      writesToday: result.writesToday,
       sitemapKeys: result.sitemap.keys.length,
       childPaths: result.sitemap.childPaths.length,
       altsKeys: result.alts.keys.length,
@@ -418,8 +453,8 @@ export default {
           ...rescans,
         }),
       );
-      // Always refresh sitemap + alts index after purge/rescan (post-scan hook).
-      await rebuildCachesAfterScan(env, sql);
+      // Post-rescan SEO cache rebuild (hash-gated; debounced ≤1 / 15 min).
+      await rebuildCachesAfterScan(env, sql, { debounce: true });
     } finally {
       if (sql.end) await sql.end().catch(() => undefined);
     }

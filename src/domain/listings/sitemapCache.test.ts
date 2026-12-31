@@ -6,7 +6,6 @@ import { createMemoryCacheKv } from './cacheKv';
 import {
   SITEMAP_KV_CHUNK_URLS,
   SITEMAP_KV_INDEX,
-  SITEMAP_KV_META,
   SITEMAP_KV_PREFIX,
   buildAndStoreSitemaps,
   emptyUrlsetXml,
@@ -15,6 +14,8 @@ import {
   serveSitemapIndexFromKv,
 } from './sitemapCache';
 import * as sitemapMod from './sitemap';
+import { rebuildSeoCaches } from './seoCacheRebuild';
+import { SEO_META_KEY } from './kvWriteGate';
 
 const trust = {
   ...emptyReport('2026-06-01T00:00:00.000Z'),
@@ -65,7 +66,6 @@ describe('sitemap KV cache (Round 10)', () => {
     splitSpy.mockRestore();
 
     expect(result.keys).toContain(SITEMAP_KV_INDEX);
-    expect(result.keys).toContain(SITEMAP_KV_META);
     expect(result.childPaths.length).toBeGreaterThan(0);
     expect(result.childPaths.some((p) => p.includes('/sitemaps/listings'))).toBe(true);
 
@@ -77,6 +77,11 @@ describe('sitemap KV cache (Round 10)', () => {
       expect(body).toContain('<urlset');
     }
     expect(SITEMAP_KV_CHUNK_URLS).toBe(1_000);
+
+    // Full rebuild records childPaths on the shared SEO meta key.
+    await rebuildSeoCaches(kv, 'https://aiskimo.com', listings, ['saas']);
+    const meta = JSON.parse((await kv.get(SEO_META_KEY))!);
+    expect(meta.childPaths?.length).toBeGreaterThan(0);
   });
 
   it('request handlers never call the sitemap builder', async () => {

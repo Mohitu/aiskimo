@@ -44,6 +44,31 @@ export function createMemoryCacheKv(): CacheKv & {
   };
 }
 
+/** Wrap a CacheKv and count put() calls (for Free-plan write-budget tests). */
+export function createCountingCacheKv(inner: CacheKv = createMemoryCacheKv()): CacheKv & {
+  putCount: number;
+  resetPuts: () => void;
+  inner: CacheKv;
+} {
+  let putCount = 0;
+  return {
+    inner,
+    get putCount() {
+      return putCount;
+    },
+    resetPuts() {
+      putCount = 0;
+    },
+    get: (key) => inner.get(key),
+    getWithMetadata: (key) => inner.getWithMetadata(key),
+    async put(key, value, options) {
+      putCount += 1;
+      await inner.put(key, value, options);
+    },
+    list: inner.list ? (options) => inner.list!(options) : undefined,
+  };
+}
+
 /** Adapt a Workers KVNamespace (or undefined) to CacheKv. */
 export function asCacheKv(ns: unknown): CacheKv | undefined {
   if (!ns || typeof ns !== 'object') return undefined;

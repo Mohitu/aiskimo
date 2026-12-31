@@ -4,8 +4,7 @@ import type { DualTrustReport } from '@/domain/trust/types';
 import type { Listing } from './types';
 import { createMemoryCacheKv } from './cacheKv';
 import {
-  ALTS_KV_META,
-  ALTS_KV_TOP,
+  ALTS_KV_INDEX,
   buildAndStoreAltsCandidateIndex,
   clearAltsCandidateMemo,
   loadPeerPoolForListing,
@@ -47,12 +46,12 @@ function listing(i: number, category: string, kind: Listing['kind'] = 'tool'): L
   };
 }
 
-describe('alternatives candidate KV index (Round 10)', () => {
+describe('alternatives candidate KV index (Round 10/10b)', () => {
   beforeEach(() => {
     clearAltsCandidateMemo();
   });
 
-  it('cron builder writes category, kind, top, and meta keys', async () => {
+  it('cron builder writes one consolidated index key', async () => {
     const kv = createMemoryCacheKv();
     const listings = [
       listing(1, 'saas'),
@@ -63,13 +62,12 @@ describe('alternatives candidate KV index (Round 10)', () => {
     const result = await buildAndStoreAltsCandidateIndex(kv, listings);
     expect(result.categories).toBe(2);
     expect(result.kinds).toBe(2);
-    expect(result.keys).toContain(ALTS_KV_META);
-    expect(result.keys).toContain(ALTS_KV_TOP);
-    expect(result.keys.some((k) => k.includes('cat:saas'))).toBe(true);
-    expect(result.keys.some((k) => k.includes('kind:mcp_server'))).toBe(true);
+    expect(result.keys).toEqual([ALTS_KV_INDEX]);
+    expect(result.puts).toBe(1);
 
-    const meta = JSON.parse((await kv.get(ALTS_KV_META))!);
-    expect(meta.published).toBe(4);
+    const raw = JSON.parse((await kv.get(ALTS_KV_INDEX))!);
+    expect(Object.keys(raw.byCategory)).toEqual(expect.arrayContaining(['saas', 'mcp']));
+    expect(raw.topBySecurity.length).toBeGreaterThan(0);
   });
 
   it('loads only category/kind peers for a listing (not the full catalogue)', async () => {
@@ -86,7 +84,6 @@ describe('alternatives candidate KV index (Round 10)', () => {
     const subject = listings[0]!;
     const pool = await loadPeerPoolForListing(kv, subject);
     expect(pool).not.toBeNull();
-    // Category/kind peers are present; top-by-security may also be merged for the right rail.
     expect(pool!.some((l) => l.slug === 'tool-2')).toBe(true);
     expect(pool!.some((l) => l.slug === 'tool-3')).toBe(true);
 

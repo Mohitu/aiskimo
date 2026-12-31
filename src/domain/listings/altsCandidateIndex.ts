@@ -1,26 +1,36 @@
 /**
- * Category / kind alternatives candidate index stored in Workers KV (AISKIMO_CACHE).
+ * Alternatives candidate index stored in Workers KV (AISKIMO_CACHE).
+ * Consolidated into a few large keys (Free-plan write budget).
  * Rebuilt on cron so listing / safety / alternatives pages avoid cold full-catalogue work.
  */
 
-import type { Listing, ListingKind } from './types';
+import type { Listing } from './types';
 import type { CacheKv } from './cacheKv';
+import type { KvWriteGate } from './kvWriteGate';
 import type { DualTrustReport } from '@/domain/trust/types';
 
 export const ALTS_KV_PREFIX = 'alts:v1:';
+/** Single blob: byCategory + byKind + topBySecurity (≤25 MiB KV value). */
+export const ALTS_KV_INDEX = `${ALTS_KV_PREFIX}index`;
+/** @deprecated legacy per-bucket meta; kept for miss detection during rollout. */
 export const ALTS_KV_META = `${ALTS_KV_PREFIX}meta`;
+/** @deprecated */
 export const ALTS_KV_TOP = `${ALTS_KV_PREFIX}topBySecurity`;
 
 const ISOLATE_TTL_MS = 5 * 60 * 1000;
 
-type BucketMemo = { at: number; listings: Listing[] };
-const bucketMemo = new Map<string, BucketMemo>();
-let topMemo: { at: number; listings: Listing[] } | null = null;
+export type AltsCandidateIndex = {
+  byCategory: Record<string, Listing[]>;
+  byKind: Record<string, Listing[]>;
+  topBySecurity: Listing[];
+};
+
+type IndexMemo = { at: number; index: AltsCandidateIndex };
+let indexMemo: IndexMemo | null = null;
 
 /** Test helper. */
 export function clearAltsCandidateMemo(): void {
-  bucketMemo.clear();
-  topMemo = null;
+  indexMemo = null;
 }
 
 /**
@@ -68,161 +78,120 @@ function slimTrust(report: DualTrustReport): DualTrustReport {
   };
 }
 
-function catKey(category: string): string {
-  return `${ALTS_KV_PREFIX}cat:${category}`;
-}
-
-function kindKey(kind: ListingKind | string): string {
-  return `${ALTS_KV_PREFIX}kind:${kind}`;
-}
-
-/**
- * Cron-only: write per-category and per-kind candidate buckets + a small top-by-security list.
- */
-export async function buildAndStoreAltsCandidateIndex(
-  kv: CacheKv,
-  listings: Listing[],
-): Promise<{ keys: string[]; categories: number; kinds: number }> {
+export function buildAltsCandidateIndex(listings: Listing[]): AltsCandidateIndex {
   const published = listings
     .filter((l) => l.status === 'published')
     .map(slimListingForAlts);
 
-  const byCategory = new Map<string, Listing[]>();
-  const byKind = new Map<string, Listing[]>();
+  const byCategory: Record<string, Listing[]> = {};
+  const byKind: Record<string, Listing[]> = {};
   for (const l of published) {
     for (const c of l.categories) {
-      const arr = byCategory.get(c);
-      if (arr) arr.push(l);
-      else byCategory.set(c, [l]);
+      (byCategory[c] ??= []).push(l);
     }
-    const k = byKind.get(l.kind);
-    if (k) k.push(l);
-    else byKind.set(l.kind, [l]);
+    (byKind[l.kind] ??= []).push(l);
   }
 
-  const keys: string[] = [];
-  const builtAt = new Date().toISOString();
-
-  for (const [category, rows] of byCategory) {
-    const key = catKey(category);
-    await kv.put(key, JSON.stringify(rows), {
-      metadata: { builtAt, n: String(rows.length) },
-    });
-    keys.push(key);
-    bucketMemo.set(key, { at: Date.now(), listings: rows });
-  }
-
-  for (const [kind, rows] of byKind) {
-    const key = kindKey(kind);
-    await kv.put(key, JSON.stringify(rows), {
-      metadata: { builtAt, n: String(rows.length) },
-    });
-    keys.push(key);
-    bucketMemo.set(key, { at: Date.now(), listings: rows });
-  }
-
-  const top = [...published]
+  const topBySecurity = [...published]
     .filter((l) => l.trust?.security.score != null)
     .sort((a, b) => (b.trust?.security.score ?? -1) - (a.trust?.security.score ?? -1))
     .slice(0, 20);
-  await kv.put(ALTS_KV_TOP, JSON.stringify(top), {
-    metadata: { builtAt, n: String(top.length) },
-  });
-  keys.push(ALTS_KV_TOP);
-  topMemo = { at: Date.now(), listings: top };
 
-  await kv.put(
-    ALTS_KV_META,
-    JSON.stringify({
+  return { byCategory, byKind, topBySecurity };
+}
+
+/**
+ * Cron-only: write one consolidated alternatives index key (hash-gated when gate provided).
+ */
+export async function buildAndStoreAltsCandidateIndex(
+  kv: CacheKv,
+  listings: Listing[],
+  gate?: KvWriteGate,
+): Promise<{ keys: string[]; categories: number; kinds: number; puts: number; skipped: number }> {
+  const index = buildAltsCandidateIndex(listings);
+  const body = JSON.stringify(index);
+  const builtAt = new Date().toISOString();
+  let puts = 0;
+  let skipped = 0;
+
+  if (gate) {
+    const changed = await gate.putIfChanged(ALTS_KV_INDEX, body, {
       builtAt,
-      categories: [...byCategory.keys()],
-      kinds: [...byKind.keys()],
-      published: published.length,
-    }),
-  );
-  keys.push(ALTS_KV_META);
+      n: String(Object.keys(index.byCategory).length),
+    });
+    if (changed) puts = 1;
+    else skipped = 1;
+  } else {
+    await kv.put(ALTS_KV_INDEX, body, {
+      metadata: { builtAt, n: String(Object.keys(index.byCategory).length) },
+    });
+    puts = 1;
+  }
 
-  return { keys, categories: byCategory.size, kinds: byKind.size };
+  indexMemo = { at: Date.now(), index };
+  return {
+    keys: [ALTS_KV_INDEX],
+    categories: Object.keys(index.byCategory).length,
+    kinds: Object.keys(index.byKind).length,
+    puts,
+    skipped,
+  };
 }
 
-async function readBucket(kv: CacheKv, key: string): Promise<Listing[]> {
+async function readIndex(kv: CacheKv): Promise<AltsCandidateIndex | null> {
   const now = Date.now();
-  const hit = bucketMemo.get(key);
-  if (hit && now - hit.at < ISOLATE_TTL_MS) return hit.listings;
+  if (indexMemo && now - indexMemo.at < ISOLATE_TTL_MS) return indexMemo.index;
 
-  const raw = await kv.get(key);
+  const raw = await kv.get(ALTS_KV_INDEX);
   if (!raw) {
-    bucketMemo.set(key, { at: now, listings: [] });
-    return [];
+    indexMemo = null;
+    return null;
   }
   try {
-    const parsed = JSON.parse(raw) as Listing[];
-    const listings = Array.isArray(parsed) ? parsed : [];
-    bucketMemo.set(key, { at: now, listings });
-    return listings;
+    const parsed = JSON.parse(raw) as AltsCandidateIndex;
+    if (!parsed?.byCategory || !parsed?.byKind) return null;
+    const index: AltsCandidateIndex = {
+      byCategory: parsed.byCategory,
+      byKind: parsed.byKind,
+      topBySecurity: Array.isArray(parsed.topBySecurity) ? parsed.topBySecurity : [],
+    };
+    indexMemo = { at: now, index };
+    return index;
   } catch {
-    bucketMemo.set(key, { at: now, listings: [] });
-    return [];
-  }
-}
-
-async function readTop(kv: CacheKv): Promise<Listing[]> {
-  const now = Date.now();
-  if (topMemo && now - topMemo.at < ISOLATE_TTL_MS) return topMemo.listings;
-  const raw = await kv.get(ALTS_KV_TOP);
-  if (!raw) {
-    topMemo = { at: now, listings: [] };
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(raw) as Listing[];
-    const listings = Array.isArray(parsed) ? parsed : [];
-    topMemo = { at: now, listings };
-    return listings;
-  } catch {
-    topMemo = { at: now, listings: [] };
-    return [];
+    return null;
   }
 }
 
 /**
- * Load only the category/kind buckets needed for one listing's alternatives pool.
- * Avoids re-parsing the full catalogue JSON on every request.
+ * Load category/kind peers for one listing from the consolidated KV index.
+ * Isolate memo avoids re-parsing the JSON blob on every peer page in the same isolate.
  */
 export async function loadAltsPoolForListing(
   kv: CacheKv | undefined,
   listing: Listing,
 ): Promise<Listing[] | null> {
   if (!kv) return null;
-
-  const keys = [
-    ...listing.categories.map(catKey),
-    kindKey(listing.kind),
-  ];
-  const uniqueKeys = [...new Set(keys)];
-  const buckets = await Promise.all(uniqueKeys.map((k) => readBucket(kv, k)));
-
-  // If every bucket is empty, treat as cache miss so caller can fall back.
-  if (buckets.every((b) => b.length === 0)) {
-    const meta = await kv.get(ALTS_KV_META);
-    if (!meta) return null;
-  }
+  const index = await readIndex(kv);
+  if (!index) return null;
 
   const byId = new Map<string, Listing>();
-  for (const bucket of buckets) {
-    for (const row of bucket) {
+  for (const c of listing.categories) {
+    for (const row of index.byCategory[c] ?? []) {
       if (row?.id) byId.set(row.id, row);
     }
   }
-  // Keep subject out; findAlternatives also filters by id.
+  for (const row of index.byKind[listing.kind] ?? []) {
+    if (row?.id) byId.set(row.id, row);
+  }
   byId.delete(listing.id);
   return [...byId.values()];
 }
 
-/** Small top-by-security list for listing-page right rail (KV, not full catalogue). */
+/** Small top-by-security list for listing-page right rail. */
 export async function loadTopBySecurity(kv: CacheKv | undefined): Promise<Listing[]> {
   if (!kv) return [];
-  return readTop(kv);
+  const index = await readIndex(kv);
+  return index?.topBySecurity ?? [];
 }
 
 /**

@@ -4,6 +4,8 @@
 
 import type { Listing } from './types';
 import type { CacheKv, CacheKvMetadata } from './cacheKv';
+import type { KvWriteGate } from './kvWriteGate';
+import { SEO_META_KEY } from './kvWriteGate';
 import {
   renderSitemapIndex,
   renderSitemapXml,
@@ -20,8 +22,9 @@ export const SITEMAP_CACHE_CONTROL =
 
 export const SITEMAP_KV_PREFIX = 'sitemap:v1:';
 export const SITEMAP_KV_INDEX = `${SITEMAP_KV_PREFIX}xml:/sitemap.xml`;
-export const SITEMAP_KV_INDEX_LAST = `${SITEMAP_KV_PREFIX}last:/sitemap.xml`;
+/** @deprecated Prefer SEO_META_KEY; kept for older KV rows / tests. */
 export const SITEMAP_KV_META = `${SITEMAP_KV_PREFIX}meta`;
+export const SITEMAP_KV_INDEX_LAST = `${SITEMAP_KV_PREFIX}last:/sitemap.xml`;
 
 export type SitemapChildKind = 'listings' | 'categories' | 'resources';
 
@@ -39,6 +42,8 @@ export type SitemapBuildResult = {
   childPaths: string[];
   builtAt: string;
   etag: string;
+  puts: number;
+  skipped: number;
 };
 
 function cheapEtag(body: string, builtAt: string): string {
@@ -66,7 +71,8 @@ function chunkChildPaths(
 }
 
 /**
- * Cron-only: build sitemap index + chunked children and write every key to KV.
+ * Cron-only: build sitemap index + chunked children via hash-gated puts.
+ * Does not write last-good duplicates (those doubled Free-plan write burn).
  * Request handlers must never call this.
  */
 export async function buildAndStoreSitemaps(
@@ -74,11 +80,26 @@ export async function buildAndStoreSitemaps(
   origin: string,
   listings: Listing[],
   categories: string[],
+  gate?: KvWriteGate,
 ): Promise<SitemapBuildResult> {
   const builtAt = new Date().toISOString();
   const parts = sitemapByType(origin, listings, categories);
   const keys: string[] = [];
   const childPaths: string[] = [];
+  let puts = 0;
+  let skipped = 0;
+
+  const write = async (key: string, value: string, metadata: CacheKvMetadata) => {
+    keys.push(key);
+    if (gate) {
+      const changed = await gate.putIfChanged(key, value, metadata);
+      if (changed) puts += 1;
+      else skipped += 1;
+      return;
+    }
+    await kv.put(key, value, { metadata });
+    puts += 1;
+  };
 
   for (const kind of ['resources', 'categories', 'listings'] as const) {
     const chunks = splitSitemapEntries(parts[kind], { maxUrls: SITEMAP_KV_CHUNK_URLS });
@@ -89,32 +110,15 @@ export async function buildAndStoreSitemaps(
       const path = paths[i]!;
       const key = `${SITEMAP_KV_PREFIX}xml:${path}`;
       const etag = cheapEtag(xml, builtAt);
-      await kv.put(key, xml, { metadata: xmlMeta(etag, builtAt) });
-      keys.push(key);
-      // Last-good copy for graceful fallback if a later write fails mid-rebuild.
-      await kv.put(`${SITEMAP_KV_PREFIX}last:${path}`, xml, { metadata: xmlMeta(etag, builtAt) });
-      keys.push(`${SITEMAP_KV_PREFIX}last:${path}`);
+      await write(key, xml, xmlMeta(etag, builtAt));
     }
   }
 
   const indexXml = renderSitemapIndex(origin, listings, childPaths);
   const etag = cheapEtag(indexXml, builtAt);
-  await kv.put(SITEMAP_KV_INDEX, indexXml, { metadata: xmlMeta(etag, builtAt) });
-  await kv.put(SITEMAP_KV_INDEX_LAST, indexXml, { metadata: xmlMeta(etag, builtAt) });
-  keys.push(SITEMAP_KV_INDEX, SITEMAP_KV_INDEX_LAST);
+  await write(SITEMAP_KV_INDEX, indexXml, xmlMeta(etag, builtAt));
 
-  const meta = JSON.stringify({
-    builtAt,
-    etag,
-    childPaths,
-    published: listings.filter((l) => l.status === 'published').length,
-  });
-  await kv.put(SITEMAP_KV_META, meta, {
-    metadata: { etag, lastModified: builtAt },
-  });
-  keys.push(SITEMAP_KV_META);
-
-  return { keys, childPaths, builtAt, etag };
+  return { keys, childPaths, builtAt, etag, puts, skipped };
 }
 
 /** Minimal valid index when KV is empty — points at default children (no catalogue scan). */
@@ -173,7 +177,7 @@ function matchesEtag(req: Request | undefined, etag: string | undefined): boolea
 
 /**
  * Request-path only: serve sitemap index from KV.
- * Never builds. Falls back to last-good, then a minimal valid index.
+ * Never builds. Falls back to last-good (legacy), then a minimal valid index.
  */
 export async function serveSitemapIndexFromKv(
   kv: CacheKv | undefined,
@@ -191,8 +195,7 @@ export async function serveSitemapIndexFromKv(
       if (matchesEtag(req, last.metadata?.etag)) return notModified(last.metadata);
       return xmlResponse(last.value, last.metadata);
     }
-    // Prefer child paths from meta when present.
-    const metaRaw = await kv.get(SITEMAP_KV_META);
+    const metaRaw = (await kv.get(SEO_META_KEY)) ?? (await kv.get(SITEMAP_KV_META));
     if (metaRaw) {
       try {
         const parsed = JSON.parse(metaRaw) as { childPaths?: string[] };
@@ -215,7 +218,7 @@ export async function serveSitemapIndexFromKv(
 
 /**
  * Request-path only: serve one child sitemap from KV.
- * Never builds the full catalogue. Missing key → last-good → empty valid urlset.
+ * Never builds the full catalogue. Missing key → legacy last-good → empty valid urlset.
  */
 export async function serveSitemapChildFromKv(
   kv: CacheKv | undefined,
@@ -228,7 +231,6 @@ export async function serveSitemapChildFromKv(
     sitemapChildPath(kind, part, true),
     sitemapChildPath(kind, part, false),
   ];
-  // Dedupe paths
   const paths = [...new Set(candidates)];
 
   if (kv) {
@@ -247,7 +249,6 @@ export async function serveSitemapChildFromKv(
     }
   }
 
-  // Empty but valid urlset — never run the catalogue sitemap builder on the request path.
   return xmlResponse(emptyUrlsetXml(), {
     etag: '"empty"',
     lastModified: new Date(0).toISOString(),
