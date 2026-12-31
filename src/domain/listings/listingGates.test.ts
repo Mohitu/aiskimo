@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { emptyReport } from '@/domain/trust/aggregate';
 import type { DualTrustReport } from '@/domain/trust/types';
 import type { Listing } from './types';
-import { isAlternativesIndexable, isListingIndexable } from './seoIndexability';
+import {
+  isAlternativesIndexable,
+  isListingIndexable,
+  isSafetyIndexable,
+} from './seoIndexability';
 import { listingSitemapEntries } from './sitemap';
 import { renderListing } from '@/ssr/pages';
 import { readFileSync } from 'node:fs';
@@ -27,16 +31,40 @@ function listing(slug: string, trust?: DualTrustReport): Listing {
   };
 }
 
-function scored(): DualTrustReport {
+function scored(label: DualTrustReport['label'] = 'good', coverage = 80): DualTrustReport {
   const base = emptyReport('2026-12-30T00:00:00.000Z');
   return {
     ...base,
-    label: 'good',
-    labelText: 'Good',
-    coverage: 80,
+    label,
+    labelText:
+      label === 'insufficient_evidence'
+        ? 'Limited evidence'
+        : label === 'good'
+          ? 'Good'
+          : label,
+    coverage,
     stale: false,
-    trust: { ...base.trust, score: 70, coverage: 80 },
-    security: { ...base.security, score: 70, coverage: 80 },
+    trust: { ...base.trust, score: label === 'insufficient_evidence' ? null : 70, coverage },
+    security: {
+      ...base.security,
+      score: label === 'insufficient_evidence' ? null : 70,
+      coverage,
+    },
+    checks:
+      coverage > 0
+        ? [
+            {
+              id: 'transport_security',
+              pillar: 'security',
+              status: 'pass',
+              summary: 'HTTPS ok',
+              evidence: {},
+              points: 10,
+              maxPoints: 10,
+              scoringNote: 'pass',
+            },
+          ]
+        : [],
   };
 }
 
@@ -53,6 +81,18 @@ describe('imported listing index gates', () => {
     expect(locs).not.toContain('https://aiskimo.com/l/thin');
     expect(locs).toContain('https://aiskimo.com/l/rich');
     expect(locs).not.toContain('https://aiskimo.com/alternatives/thin');
+  });
+
+  it('indexes Limited evidence /l with known checks; keeps safety/alts noindex', () => {
+    const limited = listing('limited', scored('insufficient_evidence', 35));
+    expect(isListingIndexable(limited)).toBe(true);
+    expect(isSafetyIndexable(limited)).toBe(false);
+    expect(isAlternativesIndexable(limited, [limited])).toBe(false);
+    const locs = listingSitemapEntries('https://aiskimo.com', [limited], ['saas']).map(
+      (u) => u.loc,
+    );
+    expect(locs).toContain('https://aiskimo.com/l/limited');
+    expect(locs).not.toContain('https://aiskimo.com/tools/limited/safety');
   });
 
   it('requires the alternatives subject itself to be scanned', () => {

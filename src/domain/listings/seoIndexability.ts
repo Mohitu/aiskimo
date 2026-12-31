@@ -4,9 +4,12 @@ import type { Listing } from './types';
 /** Same display limit for /alternatives HTML, .md, .json, and sitemap decisions. */
 export const ALTERNATIVES_DISPLAY_LIMIT = 30;
 
+/** Minimum description length treated as real listing content. */
+export const LISTING_CONTENT_MIN_CHARS = 40;
+
 /**
  * Completed, current-methodology scan suitable for indexable safety pages.
- * "Insufficient evidence" at any coverage is treated as unscanned.
+ * "Insufficient evidence" at any coverage is treated as unscanned for safety/alts.
  */
 export function hasIndexableScan(listing: Listing): boolean {
   const report = listing.trust;
@@ -17,16 +20,45 @@ export function hasIndexableScan(listing: Listing): boolean {
   return true;
 }
 
+/** Known pass/warn/fail checks with a stored summary (product evidence). */
+export function hasKnownEvidenceCheck(listing: Listing): boolean {
+  return (listing.trust?.checks ?? []).some(
+    (c) =>
+      (c.status === 'pass' || c.status === 'warn' || c.status === 'fail') &&
+      Boolean(c.summary?.trim()),
+  );
+}
+
+/** Listing has a real description (not an empty shell). */
+export function hasListingContent(listing: Listing): boolean {
+  return (listing.description || '').trim().length >= LISTING_CONTENT_MIN_CHARS;
+}
+
+/**
+ * Limited-evidence listings may still earn an indexable /l page when they have
+ * coverage, at least one known check, and real content. Zero-coverage shells stay noindex.
+ */
+export function isLimitedEvidenceListingIndexable(listing: Listing): boolean {
+  const report = listing.trust;
+  if (!report || report.stale) return false;
+  if (report.label !== 'insufficient_evidence') return false;
+  if ((report.coverage ?? 0) <= 0) return false;
+  if (!hasKnownEvidenceCheck(listing)) return false;
+  return hasListingContent(listing);
+}
+
 export function isSafetyIndexable(listing: Listing): boolean {
   return listing.status === 'published' && hasIndexableScan(listing);
 }
 
 /**
- * Indexable /l/<slug> pages require a completed, current scan with product evidence.
- * Unscanned, pending, rejected, and insufficient-evidence listings stay noindex.
+ * Indexable /l/<slug>: full scans, plus Limited evidence with known checks and content.
+ * Safety / alternatives / is-safe still require hasIndexableScan.
  */
 export function isListingIndexable(listing: Listing): boolean {
-  return listing.status === 'published' && hasIndexableScan(listing);
+  if (listing.status !== 'published') return false;
+  if (hasIndexableScan(listing)) return true;
+  return isLimitedEvidenceListingIndexable(listing);
 }
 
 /** Alternatives actually shown on the alternatives page (shared across HTML/md/json/sitemap). */
@@ -39,8 +71,9 @@ export function displayedAlternatives(
 }
 
 /**
- * Index alternatives pages only when the subject itself has an indexable scan and
+ * Index alternatives pages only when the subject itself has a full indexable scan and
  * at least `min` of the displayed alternatives also have an indexable scan.
+ * Limited-evidence subjects stay noindex here even when their /l page is indexable.
  */
 export function isAlternativesIndexable(
   listing: Listing,
@@ -48,7 +81,7 @@ export function isAlternativesIndexable(
   min = 3,
   limit = ALTERNATIVES_DISPLAY_LIMIT,
 ): boolean {
-  if (!isListingIndexable(listing)) return false;
+  if (!isSafetyIndexable(listing)) return false;
   const displayed = displayedAlternatives(listing, pool, limit);
   return displayed.filter(hasIndexableScan).length >= min;
 }
@@ -128,7 +161,8 @@ export function indexableAlternativesSlugs(
 
   const out = new Set<string>();
   for (const listing of published) {
-    if (!isListingIndexable(listing)) continue;
+    // Alternatives require a full scan — not merely an indexable /l page.
+    if (!isSafetyIndexable(listing)) continue;
 
     const cats = listing.categories;
     // Fast path: one category — peers already sorted by security/trust/name;
