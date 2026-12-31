@@ -104,22 +104,35 @@ describe('SEO round 8 alternatives indexability', () => {
     }
   });
 
-  it('noindexes safety and alternatives for Insufficient evidence at 0% coverage', () => {
+  it('noindexes safety and alternatives for Insufficient evidence at any coverage', () => {
     const thin = zeroCoverageInsufficient(1);
+    const mid: Listing = {
+      ...thin,
+      id: 'lst_mid',
+      slug: 'mid-cov',
+      name: 'Mid Coverage',
+      trust: { ...thin.trust!, coverage: 35, label: 'insufficient_evidence', labelText: 'Insufficient evidence' },
+    };
     const peers = [2, 3, 4, 5].map((i) => checkedListing(i));
-    const pool = [thin, ...peers];
+    const pool = [thin, mid, ...peers];
 
     expect(isSafetyIndexable(thin)).toBe(false);
+    expect(isSafetyIndexable(mid)).toBe(false);
     expect(isAlternativesIndexable(thin, pool)).toBe(false);
+    expect(isAlternativesIndexable(mid, pool)).toBe(false);
 
     const safety = renderSafetyPage('https://aiskimo.com', thin, pool);
+    const safetyMid = renderSafetyPage('https://aiskimo.com', mid, pool);
     const alts = renderAlternatives('https://aiskimo.com', thin, pool);
     expect(safety).toContain('name="robots" content="noindex,follow"');
+    expect(safetyMid).toContain('name="robots" content="noindex,follow"');
     expect(alts).toContain('name="robots" content="noindex,follow"');
 
     const locs = listingSitemapEntries('https://aiskimo.com', pool, ['saas']).map((e) => e.loc);
     expect(locs).not.toContain(`https://aiskimo.com/tools/${thin.slug}/safety`);
+    expect(locs).not.toContain(`https://aiskimo.com/tools/${mid.slug}/safety`);
     expect(locs).not.toContain(`https://aiskimo.com/alternatives/${thin.slug}`);
+    expect(locs).not.toContain(`https://aiskimo.com/alternatives/${mid.slug}`);
   });
 
   it('HTML/md/json alternatives share the displayed candidate set helper', () => {

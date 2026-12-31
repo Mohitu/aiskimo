@@ -3,8 +3,14 @@ import { emptyReport } from '@/domain/trust/aggregate';
 import type { DualTrustReport } from '@/domain/trust/types';
 import type { Listing } from './types';
 import {
+  MOSAIC_ROW_PATTERNS,
   assignMosaicRanks,
+  mosaicColsAt,
+  mosaicLayoutForRank,
+  mosaicPatternsFillRows,
+  mosaicScoreBand,
   mosaicSizeForScore,
+  mosaicSpanCycle,
   sortByTrustScore,
 } from './mosaic';
 
@@ -60,20 +66,54 @@ describe('mosaic', () => {
     expect(sortByTrustScore(items).map((l) => l.slug)).toEqual(['a-high', 'c-mid', 'd-mid', 'b-low']);
   });
 
-  it('assigns deterministic tile sizes from score and rank', () => {
-    expect(mosaicSizeForScore(90, 1)).toBe('xl');
-    expect(mosaicSizeForScore(76, 5)).toBe('lg');
-    expect(mosaicSizeForScore(60, 20)).toBe('md');
-    expect(mosaicSizeForScore(null, 50)).toBe('sm');
-    const ranked = assignMosaicRanks([withScore('z', 50), withScore('a', 95), withScore('m', 70)]);
-    expect(ranked.map((r) => ({ slug: r.slug, rank: r.rank, size: r.mosaicSize }))).toEqual([
-      { slug: 'a', rank: 1, size: 'xl' },
-      { slug: 'm', rank: 2, size: 'lg' },
-      { slug: 'z', rank: 3, size: 'lg' },
+  it('tile span pattern fills every row to 12 columns with mixed shapes', () => {
+    expect(mosaicPatternsFillRows()).toBe(true);
+    for (const row of MOSAIC_ROW_PATTERNS) {
+      expect(row.reduce((a, b) => a + b, 0)).toBe(12);
+    }
+    expect(MOSAIC_ROW_PATTERNS[0]).toEqual([6, 3, 3]);
+    expect(MOSAIC_ROW_PATTERNS[1]).toEqual([4, 4, 4]);
+    expect(MOSAIC_ROW_PATTERNS[2]).toEqual([3, 2, 4, 3]);
+    const cycle = mosaicSpanCycle();
+    expect(cycle.length).toBeGreaterThan(12);
+    // First 10 spans match the flattened patterns (deterministic).
+    expect(cycle.slice(0, 10)).toEqual([6, 3, 3, 4, 4, 4, 3, 2, 4, 3]);
+    expect(mosaicColsAt(0)).toBe(6);
+    expect(mosaicColsAt(cycle.length)).toBe(cycle[0]);
+  });
+
+  it('assigns deterministic spans and taller top-3 tiles', () => {
+    expect(mosaicSizeForScore(90, 1)).toBe('hero');
+    const ranked = assignMosaicRanks([
+      withScore('z', 50),
+      withScore('a', 95),
+      withScore('m', 70),
+      withScore('n', 40),
+      withScore('o', 30),
+      withScore('p', 20),
     ]);
-    // Same inputs → same sizes
-    expect(assignMosaicRanks(ranked).map((r) => r.mosaicSize)).toEqual(
-      assignMosaicRanks(ranked).map((r) => r.mosaicSize),
+    expect(ranked.map((r) => r.slug)).toEqual(['a', 'm', 'z', 'n', 'o', 'p']);
+    expect(ranked[0]).toMatchObject({ rank: 1, mosaicCols: 6, mosaicRows: 2 });
+    expect(ranked[1].mosaicRows).toBe(2);
+    expect(ranked[2].mosaicRows).toBe(2);
+    expect(ranked[3].mosaicRows).toBe(1);
+    // Same inputs → same spans
+    expect(assignMosaicRanks(ranked).map((r) => `${r.mosaicCols}x${r.mosaicRows}`)).toEqual(
+      assignMosaicRanks(ranked).map((r) => `${r.mosaicCols}x${r.mosaicRows}`),
     );
+    const layout0 = mosaicLayoutForRank(1, 0);
+    expect(layout0.cols).toBe(6);
+    expect(layout0.rows).toBe(2);
+  });
+
+  it('maps score badges to green / amber / red / grey bands', () => {
+    expect(mosaicScoreBand(85)).toBe('green');
+    expect(mosaicScoreBand(100)).toBe('green');
+    expect(mosaicScoreBand(84)).toBe('amber');
+    expect(mosaicScoreBand(60)).toBe('amber');
+    expect(mosaicScoreBand(59)).toBe('red');
+    expect(mosaicScoreBand(0)).toBe('red');
+    expect(mosaicScoreBand(null)).toBe('grey');
+    expect(mosaicScoreBand(undefined)).toBe('grey');
   });
 });

@@ -45,6 +45,7 @@ import {
   isSeoCacheCron,
   runCronStep,
 } from '../../src/domain/listings/cronSteps';
+import { isWorkerStaticAssetPath } from '../../src/domain/listings/workerStaticPaths';
 import { agentsHtmlRedirect } from '../../src/domain/archive/agentsRoutes';
 import { archiveRedirectFor, canonicalRedirect } from '../../src/domain/archive/redirects';
 import { robotsNoindexForHost } from '../../src/ssr/requestHost';
@@ -172,8 +173,7 @@ function relativeRedirect(location: string, status: 301 | 308): Response {
 }
 
 function isStaticAssetPath(p: string): boolean {
-  return /\.(js|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|txt|webmanifest)$/i.test(p)
-    || p.startsWith('/assets/');
+  return isWorkerStaticAssetPath(p);
 }
 
 /** postgres.js result is an array with a non-enumerable `count` (affected rows). */
@@ -520,6 +520,7 @@ export default {
     }
 
     // Static assets via Worker so workers.dev noindex applies (run_worker_first).
+    // llms*.txt are excluded in isStaticAssetPath and handled after DB connect below.
     if (method === 'GET' || method === 'HEAD') {
       if (isStaticAssetPath(path)) {
         const asset = await env.ASSETS.fetch(req);
@@ -552,6 +553,7 @@ export default {
         path.startsWith('/sitemaps/') ||
         path === '/llms.txt' ||
         path === '/llms-full.txt' ||
+        path.startsWith('/llms-') ||
         path.startsWith('/l/') ||
         path.startsWith('/tools/') ||
         path.startsWith('/alternatives/') ||

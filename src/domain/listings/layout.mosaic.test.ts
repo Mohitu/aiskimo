@@ -65,8 +65,13 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(ranked[0].slug).toBe('alpha');
     expect(ranked[0].rank).toBe(1);
     expect(html).toContain('score-badge');
+    expect(html).toContain('band-green');
     expect(html).toContain('use-chips');
     expect(html).toContain('hero-search-form');
+    expect(html).toContain('grid-auto-flow: dense');
+    expect(html).not.toContain('class="rrail"');
+    expect(html).toContain('Top by security');
+    expect(html).toMatch(/cols-\d/);
   });
 
   it('home featured mosaic links to directory and exposes crawlable search', () => {
@@ -75,6 +80,8 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toContain('href="/directory"');
     expect(html).toContain('href="/use/gaming"');
     expect(html).toMatch(/class="mosaic-tile size-/);
+    expect(html).not.toContain('class="rrail"');
+    expect(html).toContain('min(100%, 720px)');
   });
 
   it('use/gaming follows noindex when fewer than 3 scanned tagged listings', () => {

@@ -2,8 +2,8 @@ import { findAlternatives } from '@/domain/listings/alternatives';
 import { categoryDisplayName } from '@/domain/listings/categoryLabels';
 import {
   assignMosaicRanks,
+  mosaicScoreBand,
   scanStatusLabel,
-  scoreBand,
   sortByTrustScore,
   type RankedListing,
 } from '@/domain/listings/mosaic';
@@ -98,16 +98,38 @@ function checkBlock(c: CheckResult): string {
 }
 
 function scoreBadgeHtml(listing: Listing): string {
-  const score = listing.trust?.security.score ?? listing.trust?.trust.score;
-  const band = scoreBand(listing);
-  const label = score == null ? '—' : String(score);
+  const score = listing.trust?.security.score ?? listing.trust?.trust.score ?? null;
+  const band = mosaicScoreBand(score);
+  const label = score == null ? 'n/a' : String(score);
   return `<span class="score-badge band-${band}" title="Security score">${escapeHtml(label)}</span>`;
 }
 
 function mosaicTile(l: RankedListing, origin: string): string {
   const href = `${origin}/l/${encodeURIComponent(l.slug)}`;
   const tags = listingUseTags(l);
-  const descBudget = l.mosaicSize === 'xl' || l.mosaicSize === 'lg' ? 140 : 90;
+  const topKicker =
+    l.rank <= 3
+      ? `<p class="mosaic-kicker">Top by security</p>`
+      : '';
+  const style = `--mosaic-cols:${l.mosaicCols};--mosaic-rows:${l.mosaicRows}`;
+  const sizeClass = `size-${l.mosaicSize} cols-${l.mosaicCols} rows-${l.mosaicRows}${l.compact ? ' is-compact' : ''}`;
+
+  if (l.compact) {
+    const pills = tags.slice(0, 2).map((t) => `<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[t])}</span>`);
+    if (!pills.length && l.categories[0]) {
+      pills.push(`<span class="pill">${escapeHtml(categoryDisplayName(l.categories[0]))}</span>`);
+    }
+    return `<a class="mosaic-tile ${sizeClass} hov-card" style="${style}" href="${href}">
+      <div class="mosaic-top">
+        <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
+        ${scoreBadgeHtml(l)}
+      </div>
+      <p class="mosaic-title">${escapeHtml(l.name)}</p>
+      <div class="mosaic-pills" aria-label="Tags">${pills.join('')}</div>
+    </a>`;
+  }
+
+  const descBudget = l.mosaicSize === 'hero' ? 160 : l.mosaicSize === 'wide' ? 120 : 80;
   const desc =
     l.description.length > descBudget
       ? `${l.description.slice(0, descBudget)}…`
@@ -115,10 +137,11 @@ function mosaicTile(l: RankedListing, origin: string): string {
   const cat = l.categories[0] ? categoryDisplayName(l.categories[0]) : l.kind;
   const status = scanStatusLabel(l);
   const extra =
-    l.mosaicSize === 'xl' || l.mosaicSize === 'lg'
+    l.mosaicSize === 'hero' || l.mosaicSize === 'wide'
       ? `<p class="mosaic-meta muted">${l.trust?.coverage != null ? `${l.trust.coverage}% coverage · ` : ''}Safety page on listing</p>`
       : '';
-  return `<a class="mosaic-tile size-${l.mosaicSize} hov-card" href="${href}">
+  return `<a class="mosaic-tile ${sizeClass} hov-card" style="${style}" href="${href}">
+    ${topKicker}
     <div class="mosaic-top">
       <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
       ${scoreBadgeHtml(l)}
@@ -128,7 +151,7 @@ function mosaicTile(l: RankedListing, origin: string): string {
     <div class="mosaic-pills" aria-label="Tags">
       <span class="pill">${escapeHtml(cat)}</span>
       ${tags
-        .slice(0, 3)
+        .slice(0, 2)
         .map((t) => `<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[t])}</span>`)
         .join('')}
       <span class="pill scan-pill">${escapeHtml(status)}</span>
@@ -143,13 +166,14 @@ function mosaicGrid(listings: Listing[], origin: string, rankOffset = 0): string
   return `<div class="mosaic" role="list">${ranked.map((l) => mosaicTile(l, origin)).join('')}</div>`;
 }
 
-function heroSearch(opts?: { query?: string; action?: string }): string {
+function heroSearch(opts?: { query?: string; action?: string; inputId?: string }): string {
   const q = opts?.query ?? '';
   const action = opts?.action ?? '/search';
+  const id = opts?.inputId ?? 'hero-q';
   return `<div class="hero-search">
     <form class="hero-search-form" action="${escapeHtml(action)}" method="get" role="search">
-      <label class="sr-only" for="hero-q">Search AI tools</label>
-      <input id="hero-q" type="search" name="q" value="${escapeHtml(q)}" placeholder="Search name, description, category, or tags" autocomplete="off" />
+      <label class="sr-only" for="${escapeHtml(id)}">Search AI tools</label>
+      <input id="${escapeHtml(id)}" type="search" name="q" value="${escapeHtml(q)}" placeholder="Search name, description, category, or tags" autocomplete="off" />
       <button class="btn-primary" type="submit">Search</button>
     </form>
   </div>`;
@@ -163,6 +187,25 @@ function useChipsRow(active?: UseTag | null): string {
   return `<nav class="use-chips" aria-label="Use cases">${chips}</nav>`;
 }
 
+/** Numbered window so deepest page stays within ~5 clicks via first/prev/window/next/last. */
+export function paginationWindow(current: number, pages: number, radius = 2): Array<number | 'gap'> {
+  if (pages <= 1) return pages === 1 ? [1] : [];
+  const set = new Set<number>();
+  set.add(1);
+  set.add(pages);
+  for (let i = current - radius; i <= current + radius; i++) {
+    if (i >= 1 && i <= pages) set.add(i);
+  }
+  const sorted = [...set].sort((a, b) => a - b);
+  const out: Array<number | 'gap'> = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const n = sorted[i]!;
+    if (i > 0 && n - sorted[i - 1]! > 1) out.push('gap');
+    out.push(n);
+  }
+  return out;
+}
+
 function paginationNav(opts: {
   page: number;
   total: number;
@@ -172,6 +215,10 @@ function paginationNav(opts: {
   const pageSize = opts.pageSize ?? DIRECTORY_PAGE_SIZE;
   const pages = totalPages(opts.total, pageSize);
   if (pages <= 1) return '';
+  const first =
+    opts.page > 1
+      ? `<a class="btn-ghost" href="${opts.hrefForPage(1)}">First</a>`
+      : `<span class="muted">First</span>`;
   const prev =
     opts.page > 1
       ? `<a class="btn-ghost" rel="prev" href="${opts.hrefForPage(opts.page - 1)}">Previous</a>`
@@ -180,10 +227,23 @@ function paginationNav(opts: {
     opts.page < pages
       ? `<a class="btn-ghost" rel="next" href="${opts.hrefForPage(opts.page + 1)}">Next</a>`
       : `<span class="muted">Next</span>`;
-  return `<nav class="pagination" aria-label="Pagination" style="display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:18px">
-    ${prev}
-    <span class="muted">Page ${opts.page} of ${pages}</span>
-    ${next}
+  const last =
+    opts.page < pages
+      ? `<a class="btn-ghost" href="${opts.hrefForPage(pages)}">Last</a>`
+      : `<span class="muted">Last</span>`;
+  const numbers = paginationWindow(opts.page, pages)
+    .map((item) => {
+      if (item === 'gap') return `<span class="muted" aria-hidden="true">...</span>`;
+      if (item === opts.page) {
+        return `<span class="pagination-current" aria-current="page">${item}</span>`;
+      }
+      return `<a class="pagination-num" href="${opts.hrefForPage(item)}">${item}</a>`;
+    })
+    .join('');
+  return `<nav class="pagination" aria-label="Pagination">
+    <div class="pagination-step">${first}${prev}</div>
+    <div class="pagination-nums">${numbers}</div>
+    <div class="pagination-step">${next}${last}</div>
   </nav>`;
 }
 
@@ -342,11 +402,11 @@ export function renderHome(
         ? `${published.length} matching published listing(s).`
         : 'A public directory of AI tools, agents and MCP servers. Every listing gets a transparent <strong>Security Score</strong> and <strong>Trust Score</strong>, with evidence.',
     })}
-    ${heroSearch({ query: q })}
+    ${heroSearch({ query: q, inputId: 'hero-q-home' })}
     ${useChipsRow()}
-    <section class="section">
+    <section class="section mosaic-section">
       <h2>${q ? 'Search results' : 'Featured tools'}</h2>
-      <p class="lead">${totalPublished} published listings, ranked by trust score${q ? ` · search “${escapeHtml(q)}”` : ''}. <a href="/directory">View full directory</a>.</p>
+      <p class="lead">${totalPublished} published listings, ranked by trust score${q ? ` · search “${escapeHtml(q)}”` : ''}. Top results appear as larger tiles. <a href="/directory">View full directory</a>.</p>
       <div style="margin-top:16px">${mosaicGrid(teaser, origin)}</div>
       ${
         !q && totalPublished > HOME_DIRECTORY_TEASER
@@ -368,7 +428,6 @@ export function renderHome(
     origin,
     body,
     active: 'home',
-    rightRail: homeRightRail(published),
     noindex: opts?.noindex,
     jsonLd: [
       {
@@ -405,9 +464,9 @@ export function renderDirectory(
       title: 'AI tool directory',
       lede: `${opts.total} published listings, ranked by trust score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.`,
     })}
-    ${heroSearch()}
+    ${heroSearch({ inputId: 'hero-q-directory' })}
     ${useChipsRow()}
-    <section class="section">
+    <section class="section mosaic-section">
       <h2>All listings</h2>
       <div style="margin-top:16px">${mosaicGrid(listings, origin, rankOffset)}</div>
       ${paginationNav({
@@ -428,7 +487,6 @@ export function renderDirectory(
     origin,
     body,
     active: 'home',
-    rightRail: homeRightRail(listings),
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
@@ -455,9 +513,9 @@ export function renderSearch(
         ? `${ranked.length} matching listing(s), ranked by trust score.`
         : 'Search by name, description, category, or use-case tag.',
     })}
-    ${heroSearch({ query: q })}
+    ${heroSearch({ query: q, inputId: 'hero-q-search' })}
     ${useChipsRow()}
-    <section class="section">
+    <section class="section mosaic-section">
       <h2>${q ? 'Matches' : 'Browse'}</h2>
       <div style="margin-top:16px">${mosaicGrid(ranked, origin)}</div>
     </section>
@@ -500,9 +558,9 @@ export function renderUseTag(
       title,
       lede: `${opts.total} tools tagged for ${escapeHtml(label).toLowerCase()}, ranked by trust score.${pages > 1 ? ` Page ${opts.page} of ${pages}.` : ''}`,
     })}
-    ${heroSearch()}
+    ${heroSearch({ inputId: `hero-q-use-${tag}` })}
     ${useChipsRow(tag)}
-    <section class="section">
+    <section class="section mosaic-section">
       <h2>${escapeHtml(label)}</h2>
       <div style="margin-top:16px">${mosaicGrid(listings, origin, rankOffset)}</div>
       ${paginationNav({
@@ -843,7 +901,7 @@ export function renderCategory(
       lede: `${total} listings in this category, ordered by Security Score.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}`,
     })}
     ${useChipsRow()}
-    <section class="section">
+    <section class="section mosaic-section">
       <h2>${escapeHtml(display)} listings</h2>
       <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize)}</div>
     </section>
@@ -865,7 +923,6 @@ export function renderCategory(
     origin,
     body,
     active,
-    rightRail: homeRightRail(listings),
     noindex: opts?.noindex || empty,
     machineReadable: !empty && !opts?.noindex && page <= 1,
     breadcrumbs: [
@@ -1451,7 +1508,7 @@ export function renderArchive(
           }</li>`,
       )
       .join('');
-    const title = list.kind === 'agents' ? 'Archived agents' : 'Archived feed';
+    const title = list.kind === 'agents' ? 'Archived agents directory' : 'Archived feed directory';
     const lede =
       list.kind === 'agents'
         ? 'Agents migrated into Postgres. JSON: <code>/api/v1/archive/agents</code>.'
@@ -1471,6 +1528,15 @@ export function renderArchive(
       ? `/api/v1/archive/agents/posts/${encodeURIComponent(item.id)}`
       : `/api/v1/archive/agents/${encodeURIComponent(item.id)}`
     : '/api/v1/archive/agents';
+  const payloadName = (() => {
+    const p = item?.payload;
+    if (!p) return '';
+    for (const k of ['name', 'handle', 'title', 'requestedHandle'] as const) {
+      const v = p[k];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  })();
   const content = item
     ? `${archivePayloadFields(item.payload)}
       <p class="muted" style="margin-top:1.25rem">Archive id <code>${escapeHtml(item.id)}</code>${
@@ -1489,10 +1555,11 @@ export function renderArchive(
       ? `/archive/posts/${item.id}`
       : `/archive/agents/${item.id}`
     : '/archive';
+  const label = payloadName || item?.id || '';
   const title = item
     ? isFeed
-      ? 'Archived post'
-      : 'Archived agent'
+      ? `Archived post: ${label}`
+      : `Archived agent: ${label}`
     : 'Agent network archive';
   return renderScaffoldPage(origin, path, title, content);
 }

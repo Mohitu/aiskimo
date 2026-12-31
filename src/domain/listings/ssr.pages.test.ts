@@ -147,7 +147,9 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(agent).toContain('Northwind');
     expect(agent).toContain('Research agent');
     expect(agent).toContain('/api/v1/archive/agents/agent-1');
+    expect(agent).toContain('<title>Archived agent: Northwind | AIskimo</title>');
     expect(agent).not.toMatch(/Showing archived document/);
+    expect(agent).not.toContain('—');
 
     const post = renderArchive('https://aiskimo.com', {
       id: 'post-9',
@@ -157,6 +159,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(post).toContain('Shipped a caveat today.');
     expect(post).toContain('/api/v1/archive/agents/posts/post-9');
     expect(post).not.toContain('/api/v1/archive/agents/post-9"');
+    expect(post).toContain('<title>Archived post: post-9 | AIskimo</title>');
 
     expect(renderPrivacy('https://aiskimo.com')).toMatch(/do not use Trust Index submissions/i);
     expect(renderTerms('https://aiskimo.com')).toMatch(/not.*certifications/i);
