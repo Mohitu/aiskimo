@@ -1,6 +1,7 @@
 import { LISTING_CATEGORIES } from './types';
 import { categoryDisplayName } from './categoryLabels';
 import type { Listing } from './types';
+import { x402LlmsSection } from '@/domain/x402/routes';
 
 export function renderLlmsTxt(origin: string, listings: Listing[]): string {
   const base = origin.replace(/\/$/, '');
@@ -29,7 +30,9 @@ export function renderLlmsTxt(origin: string, listings: Listing[]): string {
     `- Methodology: ${base}/methodology`,
     `- Privacy: ${base}/privacy`,
     `- Sitemap index: ${base}/sitemap.xml`,
+    `- OpenAPI: ${base}/openapi.json`,
     '',
+    ...x402LlmsSection(base),
     '## Categories',
     '',
   ];

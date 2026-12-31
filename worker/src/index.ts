@@ -112,6 +112,14 @@ import {
   MCP_REGISTRY_AUTH_BODY,
 } from '../../src/domain/mcp/registryMeta';
 import {
+  buildWellKnownX402,
+  isX402PaidPath,
+  x402Enabled,
+  x402FreeMcpPerHour,
+} from '../../src/domain/x402/config';
+import { x402OpenApiPaths } from '../../src/domain/x402/routes';
+import { handleX402PaidRequest } from './x402PaidApp';
+import {
   analyticsSampleRate,
   shouldSampleAnalytics,
 } from '../../src/domain/analytics/sampleRate';
@@ -186,6 +194,24 @@ export interface Env {
   AISKIMO_CACHE?: KVNamespace;
   /** Optional GitHub token for authenticated advisories / repo API (5k req/hr). */
   GITHUB_TOKEN?: string;
+  /** x402 paid lookups — OFF unless set to 1/true/yes/on. */
+  X402_ENABLED?: string;
+  /** Receiver wallet (0x…) for USDC on Base. Required when X402_ENABLED. */
+  X402_PAY_TO?: string;
+  /** USD price per successful paid call (default 0.01). */
+  X402_PRICE_USD?: string;
+  /** eip155:8453 (default) or eip155:84532 / base-sepolia for tests. */
+  X402_NETWORK?: string;
+  /** Max tools per paid batch check (default 25). */
+  X402_BATCH_MAX?: string;
+  /** Free MCP calls per IP per hour when x402 is on (default 60). */
+  X402_FREE_MCP_PER_HOUR?: string;
+  /**
+   * Optional CDP keys — unused when Cloudflare Monetization Gateway enforces
+   * payments at the edge (preferred). Kept for ops/docs compatibility.
+   */
+  CDP_API_KEY_ID?: string;
+  CDP_API_KEY_SECRET?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -673,6 +699,42 @@ export default {
         return sql;
       };
 
+      // x402 discovery (only when enabled — otherwise behaviour unchanged / 404).
+      if (path === '/.well-known/x402' && method === 'GET') {
+        if (!x402Enabled(env)) {
+          const res = Response.json({ error: 'not_found' }, { status: 404 });
+          await logRequest(env, req, path, 404, 'well_known');
+          return secure(res);
+        }
+        const res = Response.json(buildWellKnownX402(pub, env), {
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'public, max-age=60',
+          },
+        });
+        await logRequest(env, req, path, 200, 'well_known');
+        return secure(res);
+      }
+
+      // Paid lookups: origin handlers only when X402_ENABLED.
+      // HTTP 402 + settle: Cloudflare Monetization Gateway rules (dashboard).
+      if (isX402PaidPath(path)) {
+        if (!x402Enabled(env)) {
+          const res = Response.json({ error: { code: 'not_found' } }, { status: 404 });
+          await logRequest(env, req, path, 404, 'api');
+          return secure(res);
+        }
+        const paid = await handleX402PaidRequest(req, {
+          sql: requireSql(),
+          env,
+          pub,
+        });
+        if (paid) {
+          await logRequest(env, req, path, paid.status, 'api');
+          return secure(paid);
+        }
+      }
+
       // Legacy SSE transport is retired (Workers cancels long-lived streams). Point clients at Streamable HTTP.
       if (path === '/mcp/sse' || path.startsWith('/mcp/sse/')) {
         const res = Response.json(
@@ -718,6 +780,31 @@ export default {
           return secure(res);
         }
         if (method === 'POST') {
+          // When x402 is on, enforce a free MCP hourly cap; overflow uses /api/mcp/paid.
+          if (x402Enabled(env)) {
+            try {
+              const ip = req.headers.get('cf-connecting-ip') || 'unknown';
+              await assertIpRateLimit(sql!, `mcp-free:${ip}`, x402FreeMcpPerHour(env));
+            } catch (err) {
+              if (isRateLimited(err) || err instanceof RateLimitedError) {
+                const res = Response.json(
+                  {
+                    error: {
+                      code: 'rate_limited',
+                      message:
+                        'Free MCP rate limit reached. Use POST /api/mcp/paid with x402 payment.',
+                      paid: `${pub}/api/mcp/paid`,
+                      discovery: `${pub}/.well-known/x402`,
+                    },
+                  },
+                  { status: 429 },
+                );
+                await logRequest(env, req, path, 429, 'mcp');
+                return secure(res);
+              }
+              throw err;
+            }
+          }
           let body: unknown;
           try {
             body = await req.json();
@@ -1699,6 +1786,8 @@ export default {
               title: 'AIskimo Trust Index API',
               version: '0.1.0',
               contact: { email: 'hello@aixcyber.com', url: 'https://aixcyber.com' },
+              description:
+                'Paid routes use x402 (USDC on Base) via Cloudflare Monetization Gateway when X402_ENABLED. See /.well-known/x402.',
             },
             paths: {
               '/api/trust/listings.json': { get: { summary: 'List published listings' } },
@@ -1726,6 +1815,7 @@ export default {
                     'Rebuild sitemap/alts KV cache (Bearer ADMIN_TOKEN; rate limited; debounced)',
                 },
               },
+              ...x402OpenApiPaths(env),
             },
           });
           await logRequest(env, req, path, 200, 'seo');
@@ -2881,6 +2971,8 @@ export default {
               title: 'AIskimo Trust Index API',
               version: '0.1.0',
               contact: { email: 'hello@aixcyber.com', url: 'https://aixcyber.com' },
+              description:
+                'Paid routes use x402 (USDC on Base) via Cloudflare Monetization Gateway when X402_ENABLED. See /.well-known/x402.',
             },
             paths: {
               '/api/trust/listings.json': { get: { summary: 'List published listings' } },
@@ -2908,6 +3000,7 @@ export default {
                     'Rebuild sitemap/alts KV cache (Bearer ADMIN_TOKEN; rate limited; debounced)',
                 },
               },
+              ...x402OpenApiPaths(env),
             },
           }),
         );
