@@ -214,7 +214,10 @@ export interface Env {
   INDEXNOW_KEY?: string;
   /** Set to 1 to force IndexNow on non-production origins; 0 forces off. */
   INDEXNOW_ENABLED?: string;
-  /** Scheduled rescan batch size (default 10). */
+  /**
+   * Scheduled rescan batch size (default 10). Raise in steps via wrangler vars
+   * without a code change; clamped to 1..500.
+   */
   SCHEDULED_RESCAN_LIMIT?: string;
   /** Analytics Engine dataset binding : optional at runtime; missing/broken is a no-op. */
   AISKIMO_AE?: {
