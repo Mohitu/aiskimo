@@ -7,12 +7,18 @@ import { clearAltsCandidateMemo } from './altsCandidateIndex';
 import { clearOrderedListIdsMemo } from './listOrderedIds';
 import {
   KV_FREE_WRITES_PER_DAY,
+  REQUEST_SPEED_CACHE_KEYS,
   SEO_CACHE_MAX_WRITES_PER_REBUILD,
   SEO_CACHE_WRITE_WARN,
   SEO_REBUILD_DEBOUNCE_MS,
   rebuildSeoCaches,
+  writeRequestSpeedCachesOnly,
 } from './seoCacheRebuild';
 import { SEO_MANIFEST_KEY, SEO_META_KEY, contentHash } from './kvWriteGate';
+import { SITEMAP_KV_INDEX, SITEMAP_KV_PREFIX } from './sitemapCache';
+import { ALTS_KV_INDEX } from './altsCandidateIndex';
+import { LIST_ORDERED_IDS_KV_KEY } from './listOrderedIds';
+import { createMemoryCacheKv } from './cacheKv';
 
 const trust = {
   ...emptyReport('2026-06-01T00:00:00.000Z'),
@@ -154,5 +160,31 @@ describe('SEO cache rebuild write budget (Round 10b)', () => {
     expect(again.debounced).toBe(true);
     expect(again.totalPuts).toBe(0);
     expect(kv.putCount).toBe(0);
+  });
+
+  it('writeRequestSpeedCachesOnly puts compare/home/llms keys and never sitemap/alts/lists/seo', async () => {
+    const kv = createMemoryCacheKv();
+    const listings = Array.from({ length: 12 }, (_, i) => listing(i + 1));
+    const result = await writeRequestSpeedCachesOnly(kv, 'https://aiskimo.com', listings);
+    expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.compareIndex);
+    expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.homeHtml);
+    expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.llmsTxt);
+    expect(result.keys.every((k) => k.startsWith('compare:v1:') || k.startsWith('text:v1:'))).toBe(
+      true,
+    );
+    expect(await kv.get(REQUEST_SPEED_CACHE_KEYS.compareIndex)).toBeTruthy();
+    expect(await kv.get(REQUEST_SPEED_CACHE_KEYS.homeHtml)).toBeTruthy();
+    expect(await kv.get(REQUEST_SPEED_CACHE_KEYS.llmsTxt)).toBeTruthy();
+    expect(await kv.get(SITEMAP_KV_INDEX)).toBeNull();
+    expect(await kv.get(ALTS_KV_INDEX)).toBeNull();
+    expect(await kv.get(LIST_ORDERED_IDS_KV_KEY)).toBeNull();
+    expect(await kv.get(SEO_MANIFEST_KEY)).toBeNull();
+    expect(await kv.get(SEO_META_KEY)).toBeNull();
+    for (const key of kv.store.keys()) {
+      expect(key.startsWith(SITEMAP_KV_PREFIX)).toBe(false);
+      expect(key.startsWith('alts:v1:')).toBe(false);
+      expect(key.startsWith('seo:v1:')).toBe(false);
+      expect(key.startsWith('lists:v1:')).toBe(false);
+    }
   });
 });

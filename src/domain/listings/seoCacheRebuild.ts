@@ -8,8 +8,17 @@ import type { CacheKv } from './cacheKv';
 import { buildAndStoreSitemaps, type SitemapBuildResult } from './sitemapCache';
 import { buildAndStoreAltsCandidateIndex } from './altsCandidateIndex';
 import { buildAndStoreOrderedListIds } from './listOrderedIds';
-import { buildAndStoreComparePairsIndex } from './comparePairsCache';
-import { buildAndStoreTextPages } from './textPageCache';
+import {
+  COMPARE_KV_INDEX,
+  buildAndStoreComparePairsIndex,
+} from './comparePairsCache';
+import {
+  HOME_KV_HTML,
+  LLMS_FULL_KV_PREFIX,
+  LLMS_KV_TXT,
+  buildAndStoreTextPages,
+  llmsFullKvKey,
+} from './textPageCache';
 import type { SitemapArchiveCounts } from './sitemap';
 import {
   KV_FREE_WRITES_PER_DAY,
@@ -19,6 +28,23 @@ import {
   openKvWriteGate,
 } from './kvWriteGate';
 import { listIndexableGaugeDayKeys } from './threatGauge';
+
+/**
+ * New request-path speed caches only (safe to populate on shared prod KV for preview).
+ * Does not touch sitemap:v1:*, alts:v1:*, lists:v1:*, or seo:v1:* that production reads.
+ *
+ * Keys written:
+ * - compare:v1:index
+ * - text:v1:home:html
+ * - text:v1:llms.txt
+ * - text:v1:llms-full:<page>  (one key per llms-full page)
+ */
+export const REQUEST_SPEED_CACHE_KEYS = {
+  compareIndex: COMPARE_KV_INDEX,
+  homeHtml: HOME_KV_HTML,
+  llmsTxt: LLMS_KV_TXT,
+  llmsFullPrefix: LLMS_FULL_KV_PREFIX,
+} as const;
 
 export type SeoCacheRebuildResult = {
   sitemap: SitemapBuildResult;
@@ -118,3 +144,33 @@ export async function rebuildSeoCaches(
     gaugeDays: gaugeDays.length,
   };
 }
+
+export type RequestSpeedCacheWriteResult = {
+  keys: string[];
+  comparePairs: number;
+  llmsFullPages: number;
+  puts: number;
+};
+
+/**
+ * Preview / timing helper: write only compare + home/llms caches.
+ * Never opens the SEO write gate and never puts sitemap/alts/lists/seo meta.
+ */
+export async function writeRequestSpeedCachesOnly(
+  kv: CacheKv,
+  origin: string,
+  listings: Listing[],
+): Promise<RequestSpeedCacheWriteResult> {
+  const compare = await buildAndStoreComparePairsIndex(kv, listings);
+  const text = await buildAndStoreTextPages(kv, origin, listings);
+  const keys = [...compare.keys, ...text.keys];
+  return {
+    keys,
+    comparePairs: compare.pairs,
+    llmsFullPages: text.llmsFullPages,
+    puts: compare.puts + text.puts,
+  };
+}
+
+/** Concrete llms-full key for a 1-based page (same helper the cron uses). */
+export { llmsFullKvKey };
