@@ -25,6 +25,10 @@ run_worker_first = [
   "/category/*",
   "/alternatives/*",
   "/built-with/*",
+  "/directory",
+  "/directory/*",
+  "/search",
+  "/use/*",
   "/methodology",
   "/methodology/*",
   "/privacy",
@@ -52,11 +56,32 @@ run_worker_first = [
   "/.well-known/*",
   "/*.md",
   "/*.json",
+  # Static assets through Worker so workers.dev X-Robots-Tag: noindex applies.
+  "/assets/*",
+  "/*.js",
+  "/*.css",
+  "/*.png",
+  "/*.svg",
+  "/*.ico",
+  "/*.woff",
+  "/*.woff2",
+  "/aiskimo-logo.png",
+  "/og-share.png",
+  "/index.html",
 ]
 
-# Lead purge + rescans every 6h (methodology: daily / 3d / 7d tiers)
+# Two independent crons so SEO cache rebuild is not blocked by purge/rescan CPU.
+# Hash-gated puts; Free-plan KV = 1,000 writes/day.
 [triggers]
-crons = ["0 */6 * * *"]
+crons = [
+  "0 */6 * * *",   # lead purge + due rescans (limit 10)
+  "30 */6 * * *",  # SEO sitemap/alts KV rebuild only
+]
+
+[[kv_namespaces]]
+binding = "AISKIMO_CACHE"
+id = "e63e8f8ddc504976a681f47e97b15abb"
+preview_id = "c7d45dfdfc3d4bc184afd218b0ffc936"
 
 [vars]
 PUBLIC_ORIGIN = "https://aiskimo.com"

@@ -60,7 +60,15 @@ export function renderLlmsTxt(origin: string, listings: Listing[]): string {
     '',
   );
 
-  for (const l of published.slice(0, 50)) {
+  // Lead the sample with Strong / Good listings so agents see credible rows first.
+  const sample = [...published].sort((a, b) => {
+    const rank = (label: string | undefined) =>
+      label === 'strong' ? 0 : label === 'good' ? 1 : 2;
+    const d = rank(a.trust?.label) - rank(b.trust?.label);
+    if (d !== 0) return d;
+    return (b.trust?.trust.score ?? -1) - (a.trust?.trust.score ?? -1);
+  }).slice(0, 50);
+  for (const l of sample) {
     const sec = l.trust?.security.score;
     const tru = l.trust?.trust.score;
     const label = l.trust?.labelText ?? 'Not checked';
@@ -78,6 +86,17 @@ export function renderLlmsTxt(origin: string, listings: Listing[]): string {
 
 /** Soft cap before splitting linked full-catalogue pages. */
 export const LLMS_FULL_PAGE_SIZE = 2000;
+
+/** True when `page` is a valid 1-based llms-full catalogue page. */
+export function isLlmsFullPageInRange(
+  publishedCount: number,
+  page: number,
+  pageSize = LLMS_FULL_PAGE_SIZE,
+): boolean {
+  if (!Number.isInteger(page) || page < 1) return false;
+  const pages = Math.max(1, Math.ceil(Math.max(0, publishedCount) / pageSize));
+  return page <= pages;
+}
 
 export function renderLlmsFullTxt(
   origin: string,

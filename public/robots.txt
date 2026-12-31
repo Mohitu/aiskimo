@@ -1,4 +1,4 @@
-# Aiskimo Trust Index: meant to be read by humans and AI agents.
+# AIskimo Trust Index: meant to be read by humans and AI agents.
 # An AI×CYBER product: https://aixcyber.com
 #
 # IMPORTANT for operators: on the Cloudflare zone, leave AI Crawl Control /

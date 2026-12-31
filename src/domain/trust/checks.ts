@@ -45,6 +45,8 @@ export interface TrustCheckDeps {
   lookupDomainAge?: (hostname: string) => Promise<DomainAgeResult | null>;
   /** Optional DNS resolver for SSRF (Node dns or Cloudflare). */
   dnsLookup?: DnsLookup;
+  /** GitHub personal access token / fine-grained token for authenticated API (5k req/hr). */
+  githubToken?: string;
 }
 
 const SECURITY_HEADERS = [
@@ -293,7 +295,8 @@ export async function checkWebSecurityConfig(
 
   const hasHsts = present.includes('strict-transport-security');
   if (present.length === 0) {
-    return sec('web_security_config', 'fail', 'No common security headers observed.', {
+    // Soft finding: missing headers are WARN, not FAIL (v0.5).
+    return sec('web_security_config', 'warn', 'No common security headers observed.', {
       present,
       missing,
       values,
@@ -494,6 +497,75 @@ export async function checkPermissions(
 /** @deprecated */
 export const checkMcpPermissions = checkPermissions;
 
+/** Cap concurrent GitHub advisories queries across rescans so we get real results. */
+const ADVISORIES_MAX_IN_FLIGHT = 2;
+let advisoriesInFlight = 0;
+const advisoriesWaiters: Array<() => void> = [];
+
+async function withAdvisoriesSlot<T>(fn: () => Promise<T>): Promise<T> {
+  while (advisoriesInFlight >= ADVISORIES_MAX_IN_FLIGHT) {
+    await new Promise<void>((resolve) => {
+      advisoriesWaiters.push(resolve);
+    });
+  }
+  advisoriesInFlight += 1;
+  try {
+    return await fn();
+  } finally {
+    advisoriesInFlight -= 1;
+    const next = advisoriesWaiters.shift();
+    if (next) next();
+  }
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function githubApiHeaders(deps: TrustCheckDeps): Record<string, string> {
+  const headers: Record<string, string> = {
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+  };
+  if (deps.githubToken) {
+    headers.authorization = `Bearer ${deps.githubToken}`;
+  }
+  return headers;
+}
+
+/** Retry GitHub advisories on 429/503 with exponential backoff. */
+export async function fetchAdvisoriesWithRetry(
+  deps: TrustCheckDeps,
+  url: string,
+  opts: { attempts?: number; baseDelayMs?: number } = {},
+): Promise<Response | null> {
+  const attempts = opts.attempts ?? 3;
+  const baseDelayMs = opts.baseDelayMs ?? 300;
+  let last: Response | null = null;
+  for (let i = 0; i < attempts; i++) {
+    last = await safeFetch(deps, url, {
+      headers: githubApiHeaders(deps),
+    });
+    if (!last) return null;
+    if (last.status !== 429 && last.status !== 503) return last;
+    if (i < attempts - 1) {
+      const delay = Math.min(4000, baseDelayMs * 2 ** i) + Math.floor(Math.random() * 120);
+      await sleepMs(delay);
+    }
+  }
+  return last;
+}
+
+/** Incomplete advisories check — lowers coverage only; never a tile finding. */
+function advisoriesIncomplete(evidence: Record<string, unknown>): CheckResult {
+  return sec(
+    'known_vulnerabilities',
+    'unknown',
+    'Advisories check not completed.',
+    { incomplete: true, ...evidence },
+  );
+}
+
 /** S4 — Known vulnerabilities */
 export async function checkKnownVulnerabilities(
   target: TrustCheckTarget,
@@ -513,9 +585,7 @@ export async function checkKnownVulnerabilities(
   }
 
   const url = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/security-advisories`;
-  const res = await safeFetch(deps, url, {
-    headers: { accept: 'application/vnd.github+json' },
-  });
+  const res = await withAdvisoriesSlot(() => fetchAdvisoriesWithRetry(deps, url));
 
   if (!res || res.status === 404 || res.status === 403) {
     return sec(
@@ -525,10 +595,12 @@ export async function checkKnownVulnerabilities(
       { status: res?.status ?? null },
     );
   }
+  if (res.status === 429 || res.status === 503) {
+    // Rate limit / upstream overload: incomplete evidence, not a tool finding.
+    return advisoriesIncomplete({ status: res.status });
+  }
   if (!res.ok) {
-    return sec('known_vulnerabilities', 'unknown', `Advisories query returned HTTP ${res.status}.`, {
-      status: res.status,
-    });
+    return advisoriesIncomplete({ status: res.status });
   }
 
   const advisories = (await res.json()) as Array<{
@@ -545,7 +617,8 @@ export async function checkKnownVulnerabilities(
   }
   const critical = open.filter((a) => (a.severity || '').toLowerCase() === 'critical');
   const high = open.filter((a) => (a.severity || '').toLowerCase() === 'high');
-  const status: CheckStatus = critical.length || high.length ? 'fail' : 'warn';
+  // FAIL only for critical / exploited / malicious; high-only is WARN (v0.5).
+  const status: CheckStatus = critical.length ? 'fail' : 'warn';
   return sec(
     'known_vulnerabilities',
     status,
@@ -554,6 +627,7 @@ export async function checkKnownVulnerabilities(
       count: open.length,
       kev: false,
       malicious: false,
+      critical: critical.length > 0,
       items: open.slice(0, 10).map((a) => ({
         id: a.ghsa_id,
         severity: a.severity,
@@ -591,7 +665,7 @@ export async function checkDependenciesIntegrity(
 
   const releasesUrl = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/releases?per_page=1`;
   const rel = await safeFetch(deps, releasesUrl, {
-    headers: { accept: 'application/vnd.github+json' },
+    headers: githubApiHeaders(deps),
   });
   let hasRelease = false;
   if (rel && rel.ok) {
@@ -672,11 +746,18 @@ export async function checkMaintenance(
   }
   const api = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`;
   const res = await safeFetch(deps, api, {
-    headers: { accept: 'application/vnd.github+json' },
+    headers: githubApiHeaders(deps),
   });
-  if (!res || !res.ok) {
-    return sec('maintenance', 'unknown', `GitHub API returned ${res?.status ?? 'error'}.`, {
+  if (!res || res.status === 429 || res.status === 503) {
+    return sec('maintenance', 'unknown', 'GitHub check not completed.', {
       status: res?.status ?? null,
+      incomplete: true,
+    });
+  }
+  if (!res.ok) {
+    return sec('maintenance', 'unknown', 'GitHub check not completed.', {
+      status: res.status,
+      incomplete: true,
     });
   }
   const data = (await res.json()) as {
@@ -685,7 +766,8 @@ export async function checkMaintenance(
     updated_at?: string;
   };
   if (data.archived) {
-    return sec('maintenance', 'fail', 'Repository is archived.', {
+    // Archived alone is WARN; serious only when paired with critical vulns at label time.
+    return sec('maintenance', 'warn', 'Repository is archived.', {
       archived: true,
       pushedAt: data.pushed_at,
     });
@@ -799,7 +881,8 @@ export async function checkPrivacyPolicy(
       probedUrl: result.probedUrl,
     });
   }
-  return trust('privacy_policy', 'fail', 'No privacy policy link or common path found.', {
+  // Soft finding: missing privacy policy is WARN, not FAIL (v0.5).
+  return trust('privacy_policy', 'warn', 'No privacy policy link or common path found.', {
     linkOnHomepage: false,
     textMention: false,
   });
@@ -1069,7 +1152,8 @@ export async function checkSecurityDisclosure(
       { reachable: false },
     );
   }
-  return trust('security_disclosure', 'fail', 'No security.txt or obvious disclosure contact found.', {
+  // Soft finding: missing security.txt / disclosure is WARN, not FAIL (v0.5).
+  return trust('security_disclosure', 'warn', 'No security.txt or obvious disclosure contact found.', {
     pathsChecked: paths,
   });
 }
