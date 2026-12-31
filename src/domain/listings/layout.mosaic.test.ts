@@ -55,7 +55,8 @@ describe('Round 11 mosaic layout SSR', () => {
 
   it('orders tiles by trust score and keeps every listing reachable via <a href>', () => {
     const html = renderDirectory('https://aiskimo.com', listings, { page: 1, total: listings.length });
-    expect(html).toContain('class="mos"');
+    expect(html).toMatch(/class="mos(\s|")/);
+    expect(html).toContain('class="mos list"');
     expect(html.indexOf('Alpha')).toBeLessThan(html.indexOf('Beta'));
     expect(html.indexOf('Beta')).toBeLessThan(html.indexOf('Gamma'));
     for (const l of listings) {

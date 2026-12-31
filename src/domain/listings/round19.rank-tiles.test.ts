@@ -150,7 +150,7 @@ describe('Round 19 ranking credibility', () => {
     const listings = [bedrock, mid, top];
 
     const tileOrder = (html: string) => {
-      const mosaicStart = html.indexOf('class="mos"');
+      const mosaicStart = html.search(/class="mos(\s|")/);
       expect(mosaicStart).toBeGreaterThan(-1);
       const mosaic = html.slice(mosaicStart);
       const hrefs = [...mosaic.matchAll(/\/tools\/([a-z0-9-]+)\/safety/g)].map((m) => m[1]!);

@@ -9,7 +9,7 @@ import { buildDualReport, pointsForStatus } from '../src/domain/trust/aggregate'
 import type { CheckId, CheckResult } from '../src/domain/trust/types';
 import { SECURITY_WEIGHTS, TRUST_WEIGHTS } from '../src/domain/trust/types';
 import type { Listing } from '../src/domain/listings/types';
-import { renderHome } from '../src/ssr/pages';
+import { renderDirectory, renderHome } from '../src/ssr/pages';
 import { AISKIMO_UI_JS } from '../src/ssr/clientUi';
 
 const cats = [
@@ -92,6 +92,10 @@ async function main() {
 
   const listings = Array.from({ length: 80 }, (_, i) => listing(i));
   const html = renderHome('https://aiskimo.com', listings, { totalPublished: 1167 });
+  const dirHtml = renderDirectory('https://aiskimo.com', listings.slice(0, 24), {
+    page: 1,
+    total: listings.length,
+  });
   const outDir = '/opt/cursor/artifacts';
   mkdirSync(outDir, { recursive: true });
 
@@ -123,6 +127,9 @@ async function main() {
     if (url.includes('aiskimo-logo') || url.endsWith('.png')) {
       return route.fulfill({ status: 200, contentType: 'image/png', body: Buffer.alloc(64) });
     }
+    if (url.includes('/directory')) {
+      return route.fulfill({ status: 200, contentType: 'text/html', body: dirHtml });
+    }
     if (url.startsWith('https://aiskimo.com/') || url === 'https://aiskimo.com') {
       return route.fulfill({ status: 200, contentType: 'text/html', body: html });
     }
@@ -143,6 +150,13 @@ async function main() {
   await page.evaluate(() => document.getElementById('featured')?.scrollIntoView({ block: 'start' }));
   await page.waitForTimeout(200);
   await page.screenshot({ path: path.join(outDir, 'ios-featured-1440.png'), fullPage: false });
+
+  await page.goto('https://aiskimo.com/directory', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: path.join(outDir, 'ios-directory-1440.png'), fullPage: false });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(outDir, 'ios-directory-390.png'), fullPage: false });
 
   await browser.close();
   console.log('screenshots written to', outDir);

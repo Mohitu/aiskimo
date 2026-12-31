@@ -202,7 +202,8 @@ describe('Round 22 safety fragment and page', () => {
 describe('Round 22 directory and sidebar', () => {
   it('uses design tiles on directory/use without featured p1 xl', () => {
     const dir = renderDirectory('https://aiskimo.com', listings, { page: 1, total: listings.length });
-    expect(dir).toContain('class="mos"');
+    expect(dir).toContain('class="mos list"');
+    expect(dir).toContain('minmax(260px');
     expect(dir).toContain('class="tile');
     expect(dir).not.toMatch(/class="tile[^"]*\bp1\b/);
     expect(dir).toContain('aria-current="page"');
@@ -211,7 +212,36 @@ describe('Round 22 directory and sidebar', () => {
       page: 1,
       total: listings.length,
     });
+    expect(use).toContain('class="mos list"');
     expect(use).toContain('class="tile');
+  });
+
+  it('keeps featured home mosaic on 12-col .pN (not list auto-fill)', () => {
+    const home = renderHome('https://aiskimo.com', listings, { totalPublished: 1167 });
+    expect(home).toContain('class="mos"');
+    expect(home).not.toContain('class="mos list"');
+    expect(home).toContain(' p1');
+  });
+});
+
+describe('Round 23 iOS underlines and fonts', () => {
+  const home = renderHome('https://aiskimo.com', listings, { totalPublished: 1167 });
+
+  it('kills default underlines on tiles and arch tags; keeps body-copy hover only', () => {
+    expect(home).toMatch(/a\.tile[\s\S]*text-decoration:none!important/);
+    expect(home).toMatch(/a\.b[\s\S]*text-decoration:none!important/);
+    expect(home).toContain('.pg .lk:hover{text-decoration:underline}');
+    // Arch chip hover must not reintroduce underlines
+    expect(home).not.toMatch(/\.b:hover[^{]*\{[^}]*text-decoration:underline/);
+  });
+
+  it('self-hosts Inter with swap and does not embed Apple font files', () => {
+    expect(home).toContain('@font-face{font-family:Inter');
+    expect(home).toContain('font-display:swap');
+    expect(home).toContain('/fonts/inter-400.woff2');
+    expect(home).toContain('SF Pro Text');
+    expect(home).not.toMatch(/fonts\.googleapis\.com.*Instrument/);
+    expect(home).not.toMatch(/url\([^)]*SFPro/i);
   });
 });
 
@@ -246,6 +276,95 @@ function chromeExecutablePath(): string | null {
   }
   return null;
 }
+
+describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright directory grid + underlines', () => {
+  it('keeps directory tiles ≥260px at 1280/1440 and full-width at 390; no tile/tag underlines', async () => {
+    const many = Array.from({ length: 24 }, (_, i) =>
+      listingFromFull(
+        `dir-${i}`,
+        i % 2 === 0 ? `DirectoryTool${i}` : `Tool ${i}`,
+        [['coding', 'agent', 'mcp', 'llm', 'security', 'voice', 'search', 'productivity'][i % 8]!],
+        { trustScore: 90 - (i % 10) },
+      ),
+    );
+    const dirHtml = renderDirectory('https://aiskimo.com', many, { page: 1, total: many.length });
+    const homeHtml = renderHome('https://aiskimo.com', many, { totalPublished: many.length });
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({
+      executablePath: chromeExecutablePath()!,
+      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    });
+    try {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      await page.route('**/*', async (route) => {
+        const url = route.request().url();
+        if (url.includes('/aiskimo-ui.js')) {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: AISKIMO_UI_JS,
+          });
+        }
+        if (url.includes('/fonts/')) {
+          return route.fulfill({ status: 200, contentType: 'font/woff2', body: Buffer.alloc(8) });
+        }
+        if (url.includes('/directory')) {
+          return route.fulfill({ status: 200, contentType: 'text/html', body: dirHtml });
+        }
+        if (url === 'https://aiskimo.com/' || url === 'https://aiskimo.com') {
+          return route.fulfill({ status: 200, contentType: 'text/html', body: homeHtml });
+        }
+        return route.fulfill({ status: 204, body: '' });
+      });
+
+      for (const width of [1440, 1280] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto('https://aiskimo.com/directory', { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(150);
+        const metrics = (await page.evaluate(`(() => {
+          const tiles = [...document.querySelectorAll('.mos.list .tile')];
+          const widths = tiles.map((el) => el.getBoundingClientRect().width);
+          const min = widths.length ? Math.min(...widths) : 0;
+          return { count: tiles.length, min: Math.round(min), widths: widths.map((w) => Math.round(w)) };
+        })()`)) as { count: number; min: number; widths: number[] };
+        expect(metrics.count, `${width}px tile count`).toBeGreaterThan(0);
+        expect(metrics.min, `${width}px min tile ${JSON.stringify(metrics)}`).toBeGreaterThanOrEqual(250);
+      }
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('https://aiskimo.com/directory', { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(150);
+      const mobile = (await page.evaluate(`(() => {
+        const tiles = [...document.querySelectorAll('.mos.list .tile')];
+        const vp = document.documentElement.clientWidth;
+        const widths = tiles.map((el) => el.getBoundingClientRect().width);
+        const min = widths.length ? Math.min(...widths) : 0;
+        return { min: Math.round(min), vp, scrollW: document.documentElement.scrollWidth };
+      })()`)) as { min: number; vp: number; scrollW: number };
+      expect(mobile.scrollW).toBeLessThanOrEqual(390);
+      expect(mobile.min).toBeGreaterThanOrEqual(280);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('https://aiskimo.com/', { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(200);
+      const underlines = (await page.evaluate(`(() => {
+        const check = (sel) => [...document.querySelectorAll(sel)].slice(0, 12).map((el) => {
+          const cs = getComputedStyle(el);
+          return { sel, dec: cs.textDecorationLine || cs.textDecoration };
+        });
+        return [...check('a.tile'), ...check('a.b')];
+      })()`)) as Array<{ sel: string; dec: string }>;
+      for (const row of underlines) {
+        expect(row.dec, JSON.stringify(row)).not.toMatch(/underline/i);
+      }
+
+      await context.close();
+    } finally {
+      await browser.close();
+    }
+  }, 90_000);
+});
 
 describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and overflow', () => {
   it('opens the bottom-sheet modal and keeps tiles within bounds', async () => {

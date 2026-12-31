@@ -363,7 +363,9 @@ export function mosaicGrid(
   const tiles = ranked
     .map((l) => designTileHtml(l, origin, l.rank, { mode: mode === 'list' ? 'list' : 'featured' }))
     .join('');
-  return `<div class="mos" role="list">${tiles}</div>`;
+  // Featured keeps the 12-col .pN mosaic; directory/search/use use a responsive auto-fill grid.
+  const mosClass = mode === 'list' ? 'mos list' : 'mos';
+  return `<div class="${mosClass}" role="list">${tiles}</div>`;
 }
 
 function heroSearch(opts?: { query?: string; action?: string; inputId?: string }): string {

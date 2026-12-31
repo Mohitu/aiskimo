@@ -221,8 +221,9 @@ export function layout(opts: {
 .lg.xl .map{min-height:220px}.lg .map{min-height:160px}
 .w2{justify-content:flex-start;text-align:left}
 .pg .sb .btn.bl,.pg .btn.bl{background:#007AFF;border-color:#007AFF;color:#fff}
-.tile,.tile:hover,.tile:focus-visible,.b,.b:hover{text-decoration:none}
-.tile .ds,.slab b,.nums dd,.rk{text-decoration:none!important}
+a.tile,a.tile:hover,a.tile:focus-visible,a.tile:visited,a.b,a.b:hover,a.b:focus-visible,a.b:visited{text-decoration:none!important}
+a.tile *,a.b *{text-decoration:none!important}
+.tile .ds,.slab b,.nums dd,.rk,.b b{text-decoration:none!important}
 @media (max-width:760px){.hdr .act .btn{display:inline-flex!important}.top-connect-compact{display:none!important}.sb{flex-wrap:nowrap}.sb .btn{flex:none}}
 .foot .fl4 a{color:#1D1D1F}
 .safety-page .mf .btn.bl{display:none}
