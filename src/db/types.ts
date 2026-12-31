@@ -1,4 +1,4 @@
-import { bandForScore, buildDualReport, emptyReport } from '@/domain/trust/aggregate';
+import { bandForScore, emptyReport } from '@/domain/trust/aggregate';
 import {
   DEFAULT_LIMITATIONS,
   TRUST_CHECK_VERSION,
@@ -139,20 +139,12 @@ export function rowToListing(row: ListingRow, report?: DualTrustReport): Listing
  * Normalize stored scans for display.
  * Methodology version mismatches hide old numeric scores (Not checked + Stale)
  * until a rescan under the current contract persists.
+ *
+ * Round 22: do NOT recompute scores on every load. Read persisted pillar scores
+ * so SSR stays lean; rescans persist formula updates.
  */
 export function normalizeReport(report: DualTrustReport | undefined): DualTrustReport | undefined {
   if (!report) return undefined;
-  // Prefer recomputing from stored checks so formula updates (e.g. Trust credibility)
-  // apply immediately without waiting for a rescan.
-  if (Array.isArray(report.checks) && report.checks.length > 0) {
-    return buildDualReport(report.checks, report.checkedAt || new Date().toISOString(), {
-      lastChangedAt: report.lastChangedAt,
-      lastAttemptAt: report.lastAttemptAt,
-      scanFailed: report.scanFailed,
-      stale: report.stale ?? false,
-      limitations: report.limitations,
-    });
-  }
 
   const versionMismatch = Boolean(report.version && report.version !== TRUST_CHECK_VERSION);
   if (versionMismatch) {

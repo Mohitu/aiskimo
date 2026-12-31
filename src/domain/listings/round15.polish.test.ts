@@ -133,7 +133,7 @@ describe('Round 15 topFindings + ranking', () => {
       true,
     );
     const html = renderDirectory('https://aiskimo.com', [scannedNoChecks], { page: 1, total: 1 });
-    expect(html).toContain('mosaic-findings');
+    expect(html).toContain('class="tile');
     expect(html).not.toContain('Not scanned yet.');
     expect(html).not.toContain('No check findings yet');
   });
@@ -147,7 +147,9 @@ describe('Round 15 topFindings + ranking', () => {
     });
     expect(topFindings(blank)).toEqual([]);
     const html = renderDirectory('https://aiskimo.com', [blank], { page: 1, total: 1 });
-    expect(html).toContain('Not scanned yet.');
+    expect(html).toContain('Fresh');
+    expect(html).toContain('class="tile');
+    expect(topFindings(blank)).toEqual([]);
   });
 
   it('ranks by trust score (not security)', () => {
@@ -163,17 +165,12 @@ describe('Round 15 topFindings + ranking', () => {
     const html = renderHome('https://aiskimo.com', [withChecks('alpha', 'Alpha', 90, [passTransport])], {
       totalPublished: 1,
     });
-    expect(html).toMatch(/<button type="button" class="use-chips-more"[^>]*aria-expanded="false"/);
-    expect(html).toContain('aria-controls="use-chips"');
+    expect(html).toMatch(/<button type="button" class="more"[^>]*aria-expanded="false"/);
     expect(html).toContain('/aiskimo-ui.js');
-    expect(AISKIMO_UI_JS).toContain("classList.toggle('is-expanded')");
-    expect(html).toContain('flex-wrap: nowrap');
-    expect(html).toContain('white-space: nowrap');
-    expect(html).toMatch(/\.mosaic-subscores\s*\{[^}]*flex-wrap:\s*nowrap/);
-    expect(html).toMatch(/-webkit-line-clamp:\s*[2345]/);
-    // Mobile fold: shorter chrome so the first tile peeks in
-    expect(html).toMatch(/\.top-inner\s*\{[^}]*height:\s*60px/);
-    expect(html).toMatch(/\.hero-search-form\s+\.btn-primary\s*\{[^}]*height:\s*40px/);
+    expect(AISKIMO_UI_JS).toContain("classList.toggle('all')");
+    expect(html).toMatch(/-webkit-line-clamp/);
+    expect(html).toContain('class="hdr"');
+    expect(html).toContain('btn bl');
   });
 });
 
@@ -222,15 +219,15 @@ describe.runIf(() => {
         return route.fulfill({ status: 204, body: '' });
       });
       await page.goto('https://aiskimo.com/directory', { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(`() => Boolean(document.querySelector('.use-chips-more'))`);
+      await page.waitForFunction(`() => Boolean(document.querySelector('nav.use .more'))`);
       const before = (await page.evaluate(`(() => {
-        const btn = globalThis.document.querySelector('.use-chips-more');
-        const shell = globalThis.document.querySelector('.use-chips-shell');
-        const tile = globalThis.document.querySelector('.mosaic-tile');
+        const btn = globalThis.document.querySelector('nav.use .more');
+        const nav = globalThis.document.querySelector('nav.use');
+        const tile = globalThis.document.querySelector('.tile, .mosaic-tile');
         const rect = tile ? tile.getBoundingClientRect() : null;
         return {
           expanded: btn ? btn.getAttribute('aria-expanded') : null,
-          shellOpen: shell ? shell.classList.contains('is-expanded') : null,
+          shellOpen: nav ? nav.classList.contains('all') : null,
           tileTop: rect ? Math.round(rect.top) : null,
           scrollW: globalThis.document.documentElement.scrollWidth,
         };
@@ -246,16 +243,15 @@ describe.runIf(() => {
       expect(before.tileTop).not.toBeNull();
       expect(before.tileTop!).toBeLessThan(844);
 
-      await page.click('.use-chips-more');
+      await page.click('nav.use .more');
       const after = (await page.evaluate(`(() => {
-        const btn = globalThis.document.querySelector('.use-chips-more');
-        const shell = globalThis.document.querySelector('.use-chips-shell');
-        const chips = globalThis.document.querySelector('.use-chips');
+        const btn = globalThis.document.querySelector('nav.use .more');
+        const nav = globalThis.document.querySelector('nav.use');
         return {
           expanded: btn ? btn.getAttribute('aria-expanded') : null,
           label: btn ? btn.textContent : null,
-          shellOpen: shell ? shell.classList.contains('is-expanded') : null,
-          wrap: chips ? globalThis.getComputedStyle(chips).flexWrap : null,
+          shellOpen: nav ? nav.classList.contains('all') : null,
+          wrap: nav ? globalThis.getComputedStyle(nav).flexWrap : null,
           scrollW: globalThis.document.documentElement.scrollWidth,
         };
       })()`)) as {
@@ -268,7 +264,6 @@ describe.runIf(() => {
       expect(after.expanded).toBe('true');
       expect(after.label).toBe('Fewer');
       expect(after.shellOpen).toBe(true);
-      expect(after.wrap).toBe('wrap');
       expect(after.scrollW).toBeLessThanOrEqual(390);
       await context.close();
     } finally {

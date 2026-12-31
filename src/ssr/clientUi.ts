@@ -6,48 +6,46 @@
 export const AISKIMO_UI_JS = `(() => {
   const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // Use-case chips: More / Fewer on small screens
-  document.querySelectorAll('.use-chips-shell').forEach((shell) => {
-    const btn = shell.querySelector('.use-chips-more');
+  // Use-case chips: More / Fewer (design .use .more → .use.all)
+  document.querySelectorAll('nav.use').forEach((nav) => {
+    const btn = nav.querySelector('.more');
     if (!btn) return;
     btn.addEventListener('click', () => {
-      const open = shell.classList.toggle('is-expanded');
+      const open = nav.classList.toggle('all');
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
       btn.textContent = open ? 'Fewer' : 'More';
     });
   });
 
-  // Type filter for directory pills
-  const pillGrid = document.querySelector('[data-type-grid]');
-  const filters = document.querySelectorAll('.type-filter');
-  if (pillGrid && filters.length) {
-    filters.forEach((btn) => {
+  // Type filter: .key buttons toggle .w2.on-<type> (22% fade via CSS)
+  const wall = document.querySelector('.w2');
+  const keyBtns = document.querySelectorAll('.key button[data-type]');
+  if (wall && keyBtns.length) {
+    keyBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const type = btn.getAttribute('data-type') || 'all';
-        const wasOn = btn.classList.contains('on') && type !== 'all';
-        filters.forEach((b) => b.classList.remove('on'));
-        if (wasOn) {
-          filters[0] && filters[0].classList.add('on');
-          pillGrid.classList.remove('is-filtering');
-          pillGrid.querySelectorAll('.dir-pill').forEach((p) => p.classList.remove('is-dim'));
-          return;
-        }
-        btn.classList.add('on');
-        if (type === 'all') {
-          pillGrid.classList.remove('is-filtering');
-          pillGrid.querySelectorAll('.dir-pill').forEach((p) => p.classList.remove('is-dim'));
-          return;
-        }
-        pillGrid.classList.add('is-filtering');
-        pillGrid.querySelectorAll('.dir-pill').forEach((p) => {
-          const match = p.getAttribute('data-tool-type') === type;
-          p.classList.toggle('is-dim', !match);
+        const wasOn = btn.getAttribute('aria-pressed') === 'true' && type !== 'all';
+        const next = wasOn ? 'all' : type;
+        keyBtns.forEach((b) => {
+          b.setAttribute('aria-pressed', b.getAttribute('data-type') === next ? 'true' : 'false');
         });
+        const keepIn = wall.classList.contains('in') ? ' in' : '';
+        wall.className = 'w2 on-' + next + keepIn;
       });
     });
+    if (!reduceMotion && 'IntersectionObserver' in window) {
+      new IntersectionObserver((entries, obs) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          obs.disconnect();
+          wall.classList.add('in');
+        }
+      }).observe(wall);
+    } else {
+      wall.classList.add('in');
+    }
   }
 
-  // Typeahead (cached JSON index)
+  // Typeahead against full lightweight suggest index
   let suggestIndex = null;
   let suggestPromise = null;
   async function loadSuggest() {
@@ -66,6 +64,14 @@ export const AISKIMO_UI_JS = `(() => {
     return suggestPromise;
   }
 
+  function escape(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   function renderSuggest(listEl, items, q) {
     if (!items.length || !q) {
       listEl.hidden = true;
@@ -76,35 +82,47 @@ export const AISKIMO_UI_JS = `(() => {
     const hits = [];
     for (let i = 0; i < items.length && hits.length < 5; i++) {
       const it = items[i];
-      const hay = (it.name + ' ' + (it.tags || '') + ' ' + (it.desc || '')).toLowerCase();
+      const hay = ((it.name || '') + ' ' + (it.slug || '') + ' ' + (it.id || '')).toLowerCase();
       if (hay.indexOf(needle) !== -1) hits.push(it);
     }
     if (!hits.length) {
       listEl.hidden = true;
-      listEl.innerHTML = '';
+      listEl.innerHTML = '<p>No match. Try the full directory.</p>';
+      listEl.hidden = false;
       return;
     }
     listEl.innerHTML = hits
       .map((it) => {
         const score = it.trust == null ? 'n/a' : String(it.trust);
-        return '<li role="option"><a href="/tools/' + encodeURIComponent(it.slug) + '/safety" data-report-modal data-slug="' + it.slug + '"><span>' + escape(it.name) + '</span><span class="suggest-score">' + score + '</span></a></li>';
+        const ty = it.ty || 'prod';
+        return (
+          '<a class="' +
+          ty +
+          '" role="option" href="/tools/' +
+          encodeURIComponent(it.slug) +
+          '/safety" data-report-modal data-slug="' +
+          escape(it.slug) +
+          '"><i></i><span>' +
+          escape(it.name) +
+          '</span><b>' +
+          score +
+          '</b></a>'
+        );
       })
       .join('');
     listEl.hidden = false;
   }
 
-  function escape(s) {
-    return String(s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  document.querySelectorAll('[data-typeahead]').forEach((wrap) => {
+  function bindTypeahead(wrap) {
     const input = wrap.querySelector('input[type="search"]');
-    const list = wrap.querySelector('.hero-suggest');
-    if (!input || !list) return;
+    if (!input) return;
+    let list = wrap.querySelector('.res') || wrap.querySelector('.hero-suggest');
+    if (!list) {
+      list = document.createElement('div');
+      list.className = 'res';
+      list.hidden = true;
+      wrap.appendChild(list);
+    }
     let t = 0;
     input.addEventListener('input', () => {
       const q = input.value.trim();
@@ -115,16 +133,16 @@ export const AISKIMO_UI_JS = `(() => {
       }, reduceMotion ? 0 : 120);
     });
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        list.hidden = true;
-      }
+      if (e.key === 'Escape') list.hidden = true;
     });
-  });
+  }
 
-  // Report modal
+  document.querySelectorAll('[data-typeahead]').forEach(bindTypeahead);
+  document.querySelectorAll('form.sf').forEach(bindTypeahead);
+
+  // Report modal (design .ov / .md0 bottom sheet on mobile)
   const modal = document.getElementById('report-modal');
-  const modalBody = document.getElementById('report-modal-body');
-  const dialog = modal && modal.querySelector('.report-modal-dialog');
+  const dialog = document.getElementById('report-modal-body');
   let lastFocus = null;
   const fragmentCache = new Map();
 
@@ -137,13 +155,13 @@ export const AISKIMO_UI_JS = `(() => {
   }
 
   async function openModal(slug, trigger) {
-    if (!modal || !modalBody || !slug) return;
+    if (!modal || !dialog || !slug) return;
     lastFocus = trigger || document.activeElement;
     modal.hidden = false;
     modal.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
-    modalBody.innerHTML = '<p class="muted">Loading report…</p>';
-    if (dialog) dialog.focus();
+    dialog.innerHTML = '<p class="nt">Loading report…</p>';
+    dialog.focus();
     try {
       let html = fragmentCache.get(slug);
       if (!html) {
@@ -151,28 +169,34 @@ export const AISKIMO_UI_JS = `(() => {
           headers: { Accept: 'text/html' },
           credentials: 'omit',
         });
-        html = res.ok ? await res.text() : '<p class="muted">Could not load report.</p>';
+        html = res.ok ? await res.text() : '<p class="nt">Could not load report.</p>';
         if (res.ok) fragmentCache.set(slug, html);
       }
-      modalBody.innerHTML = html;
-      const closeBtn = modal.querySelector('.report-modal-close');
+      dialog.innerHTML = html;
+      dialog.scrollTop = 0;
+      const closeBtn = dialog.querySelector('.cl,[data-modal-close]');
       if (closeBtn) closeBtn.focus();
     } catch (err) {
-      modalBody.innerHTML = '<p class="muted">Could not load report.</p>';
+      dialog.innerHTML = '<p class="nt">Could not load report.</p>';
     }
   }
 
   document.addEventListener('click', (e) => {
     const t = e.target;
     if (!(t instanceof Element)) return;
-    if (t.closest('[data-modal-close]')) {
-      e.preventDefault();
+    if (t.closest('[data-modal-close], .cl')) {
+      if (modal && !modal.hidden) {
+        e.preventDefault();
+        closeModal();
+      }
+      return;
+    }
+    if (modal && !modal.hidden && t === modal) {
       closeModal();
       return;
     }
     const link = t.closest('a[data-report-modal]');
     if (!link) return;
-    // Progressive enhancement: keep real navigation for modified clicks / no JS path.
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     const slug = link.getAttribute('data-slug');
     if (!slug) return;
@@ -187,7 +211,6 @@ export const AISKIMO_UI_JS = `(() => {
     }
   });
 
-  // Focus trap while modal open
   document.addEventListener(
     'keydown',
     (e) => {
@@ -198,7 +221,7 @@ export const AISKIMO_UI_JS = `(() => {
       if (!focusables.length) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {

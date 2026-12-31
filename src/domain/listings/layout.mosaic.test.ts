@@ -55,7 +55,7 @@ describe('Round 11 mosaic layout SSR', () => {
 
   it('orders tiles by trust score and keeps every listing reachable via <a href>', () => {
     const html = renderDirectory('https://aiskimo.com', listings, { page: 1, total: listings.length });
-    expect(html).toContain('class="mosaic"');
+    expect(html).toContain('class="mos"');
     expect(html.indexOf('Alpha')).toBeLessThan(html.indexOf('Beta'));
     expect(html.indexOf('Beta')).toBeLessThan(html.indexOf('Gamma'));
     for (const l of listings) {
@@ -67,20 +67,15 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(ranked[0].slug).toBe('alpha');
     expect(ranked[0].rank).toBe(1);
     expect(ranked.every((t) => t.mosaicSize !== 'large')).toBe(true);
-    expect(html).toContain('use-chips');
-    expect(html).toContain('use-chips-more');
-    expect(html).toContain('hero-search-form');
-    expect(html).toContain('grid-auto-flow: dense');
+    expect(html).toContain('class="use"');
+    expect(html).toContain('class="more"');
+    expect(html).toContain('class="sf"');
     expect(html).not.toContain('class="rrail"');
-    expect(html).toMatch(/use-chips-more[^>]*aria-expanded="false"/);
-    expect(html).toMatch(/size-(wide|small)/);
-    expect(html).not.toMatch(/mosaic-tile size-large/);
-    // Medium tiles expose findings, coverage, dual scores, and a safety report link.
-    expect(html).toContain('mosaic-findings');
-    expect(html).toContain('mosaic-coverage');
-    expect(html).toContain('mosaic-subscores');
-    expect(html).toContain('View safety report');
-    expect(html).toContain('trust-block');
+    expect(html).toMatch(/class="more"[^>]*aria-expanded="false"/);
+    expect(html).toMatch(/class="tile (me|sm)/);
+    expect(html).not.toMatch(/class="tile[^"]*\bxl\b/);
+    expect(html).toContain('class="nums"');
+    expect(html).toContain('class="st ');
   });
 
   it('compact empty-description tiles still show category + one use tag', () => {
@@ -99,13 +94,13 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toContain('action="/search"');
     expect(html).toContain('href="/directory"');
     expect(html).toContain('href="/use/gaming"');
-    expect(html).toMatch(/class="mosaic-tile size-/);
+    expect(html).toMatch(/class="tile /);
+    expect(html).toContain('class="mos"');
     expect(html).not.toContain('class="rrail"');
-    expect(html).toContain('min(100%, 720px)');
-    expect(html).toContain('repeat(4, minmax(0, 1fr))');
-    expect(html).toContain('align-items: stretch');
+    expect(html).toContain('repeat(12,minmax(0,1fr))');
     expect(html).toContain('Featured tools');
-    expect(html).toContain('shell-home');
+    expect(html).toContain('class="pg"');
+    expect(html).toContain('class="wall"');
   });
 
   it('use/gaming follows noindex when fewer than 3 scanned tagged listings', () => {

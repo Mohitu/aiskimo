@@ -14,7 +14,7 @@ import { runTrustChecks } from '@/domain/trust/checks';
 import { TRUST_CHECK_VERSION, type DualTrustReport } from '@/domain/trust/types';
 import { assertPublicHttpsUrlResolved, type DnsLookup } from '@/domain/ssrf/publicUrl';
 import { deterministicScanId, randomId, sha256Hex } from './crypto';
-import { decodeNumberArray, encodeJsonbParam, encodePgArray } from './decode';
+import { decodeNumberArray, decodeTextArray, encodeJsonbParam, encodePgArray } from './decode';
 import type { Sql } from './sql';
 import { decodeScanReport, rowToListing, type ListingRow } from './types';
 
@@ -122,6 +122,40 @@ export async function listPublished(sql: Sql, limit: number | null = 500): Promi
 /** Uncapped published catalogue (alternatives, built-with, safety/listing peers). */
 export async function listAllPublished(sql: Sql): Promise<Listing[]> {
   return listPublished(sql, null);
+}
+
+/** Lightweight typeahead index: id / name / slug (+ trust + kind) for all published listings. */
+export type SuggestIndexItem = {
+  id: string;
+  slug: string;
+  name: string;
+  trust: number | null;
+  kind: string;
+  categories: string[];
+};
+
+export async function listSuggestIndex(sql: Sql): Promise<SuggestIndexItem[]> {
+  const { rows } = await sql.query<{
+    id: string;
+    slug: string;
+    name: string;
+    trust_score: number | null;
+    kind: string;
+    categories: string[] | string;
+  }>(
+    `SELECT l.id, l.slug, l.name, l.trust_score, l.kind, l.categories
+     FROM listings l
+     WHERE l.status = 'published'
+     ORDER BY ${RANK_ORDER_BY}`,
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    trust: r.trust_score,
+    kind: r.kind,
+    categories: decodeTextArray(r.categories),
+  }));
 }
 
 /** Cheap catalogue version stamp for in-isolate memo keys. */

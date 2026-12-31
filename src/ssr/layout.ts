@@ -9,6 +9,9 @@
 import { enabledListedOnLinks } from '@/config/listedOn';
 import { color as tokenColor, font as tokenFont, radius, shadow } from '@/theme/tokens';
 import { clipTitle } from '@/ssr/title';
+import { DESIGN_CSS } from '@/ssr/designCss';
+
+const ICON_SEARCH = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path></svg>`;
 
 export const SITE_NAME = 'AIskimo';
 export const SITE_TAGLINE = 'an AI×CYBER product';
@@ -23,6 +26,7 @@ export const font = tokenFont;
 
 export type NavActive =
   | 'home'
+  | 'directory'
   | 'methodology'
   | 'submit'
   | 'mcp'
@@ -69,10 +73,6 @@ function iconMarket(stroke: string): string {
 function iconDocs(stroke: string): string {
   return `<svg width="19" height="19" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.2 3.4h6.2l3.4 3.4v7.8a1 1 0 0 1-1 1H4.2a1 1 0 0 1-1-1V4.4a1 1 0 0 1 1-1Z" stroke="${stroke}" stroke-width="1.6" stroke-linejoin="round"/><path d="M10.2 3.6v3.4h3.4" stroke="${stroke}" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 9.6h5M6 12h3.4" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/></svg>`;
 }
-function iconSearch(): string {
-  return `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.6" stroke="#8A96A3" stroke-width="1.5"/><path d="M10.6 10.6L14 14" stroke="#8A96A3" stroke-width="1.5" stroke-linecap="round"/></svg>`;
-}
-
 function navItem(opts: {
   href?: string;
   label: string;
@@ -106,13 +106,22 @@ function navItem(opts: {
 
 function leftRail(active: NavActive | undefined): string {
   // Mirror live LeftRail visitor mode: Home / Explore / Igloos / Marketplace / Docs.
-  const home = !active || active === 'home' || active === 'listing' || active === 'mcp' || active === 'submit';
+  // Home is only active on `/`. Directory and safety/listing pages get their own state.
+  const home = active === 'home' || !active;
   const docs = active === 'methodology' || active === 'privacy';
+  const directory = active === 'directory';
+  const listing = active === 'listing';
   const ghost = color.textGhost;
   const activeStroke = color.blueDark;
+  const dirStyle = directory
+    ? 'margin-top:12px;text-align:center;font-weight:600;color:#1E4FC0'
+    : 'margin-top:12px;text-align:center';
+  const listingHint = listing
+    ? `<p class="rail-card-body" style="margin-top:10px;color:${color.blueDark};font-weight:600">Safety report</p>`
+    : '';
 
   return `<aside class="rail" aria-label="Primary">
-    ${navItem({ href: '/', label: 'Home', active: home && !docs, icon: iconHome(home && !docs ? activeStroke : ghost) })}
+    ${navItem({ href: '/', label: 'Home', active: home && !docs && !directory && !listing, icon: iconHome(home && !docs && !directory && !listing ? activeStroke : ghost) })}
     ${navItem({ label: 'Explore', soon: true, icon: iconExplore(ghost) })}
     ${navItem({ label: 'Igloos', soon: true, icon: iconIgloo(ghost) })}
     ${navItem({ label: 'Marketplace', soon: true, icon: iconMarket(ghost) })}
@@ -121,7 +130,8 @@ function leftRail(active: NavActive | undefined): string {
       <div class="rail-card-kicker">TRUST INDEX</div>
       <p class="rail-card-body">Scored with public evidence.</p>
       <a class="btn-ink hov-dark" href="/submit" style="margin-top:14px;width:100%">Submit a listing</a>
-      <a class="rail-card-link" href="/directory" style="margin-top:12px;text-align:center">Browse the directory</a>
+      <a class="rail-card-link${directory ? ' on' : ''}" href="/directory" style="${dirStyle}"${directory ? ' aria-current="page"' : ''}>Browse the directory</a>
+      ${listingHint}
       <a class="rail-card-link" href="/archive" style="margin-top:8px;text-align:center">Agent archive</a>
     </div>
   </aside>`;
@@ -204,7 +214,89 @@ export function layout(opts: {
       ? 'shell shell-3'
       : 'shell shell-2';
   const fontsHref =
-    'https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap';
+    'https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap';
+  const overflowCss = `
+.tile h3,.b span{overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.tile .ds{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.me .ds{-webkit-line-clamp:3}.sm h3{-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical}
+.map .c{min-width:0;overflow:hidden}.map .c em{white-space:normal;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.15;font-size:11px}
+.lg.xl .map{min-height:220px}.lg .map{min-height:160px}
+.w2{justify-content:flex-start;text-align:left}
+.pg .sb .btn.bl,.pg .btn.bl{background:#2F6BE8;border-color:#2F6BE8;color:#fff}
+@media (max-width:760px){.hdr .act .btn{display:inline-flex!important}.top-connect-compact{display:none!important}.sb{flex-wrap:nowrap}.sb .btn{flex:none}}
+.foot .fl4 a{color:#22303D}
+.safety-page .mf .btn.bl{display:none}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+`;
+
+  const designModal = `<div id="report-modal" class="ov" hidden aria-hidden="true">
+    <div class="md0" id="report-modal-body" role="dialog" aria-modal="true" aria-labelledby="report-modal-title" tabindex="-1"></div>
+  </div>`;
+
+  const designFooter = `<footer class="foot"><div class="wrap">
+    <div><a class="logo" href="/"><img src="${escapeHtml(logoSrc)}" alt="">AIskimo</a>
+      <p>Operated by AI×CYBER. Automated scores with evidence. Not a penetration test or certification.</p>
+      ${listedOnStrip()}
+    </div>
+    <nav class="fl4" aria-label="Footer">
+      <div><a href="/directory">Directory</a><a href="/checked">Checked</a><a href="/agent-security">Agent security</a><a href="/security-skills">Security skills</a></div>
+      <div><a href="/threat-gauge">Threat gauge</a><a href="/check">Check</a><a href="/about">About</a><a href="/methodology">Methodology</a></div>
+      <div><a href="/mcp">MCP setup</a><a href="/archive">Archive</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
+      <div><a href="${COMPANY_URL}">aixcyber.com</a><a href="${COMPANY_LINKEDIN}">LinkedIn</a><a href="/sitemap.xml">Sitemap</a><a href="/llms.txt">llms.txt</a></div>
+    </nav>
+  </div></footer>`;
+
+  const designHeader = `<header class="hdr"><div class="wrap">
+    <a class="logo" href="/" aria-label="AIskimo home"><img src="${escapeHtml(logoSrc)}" alt="">AIskimo</a>
+    <form class="hs" action="/search" method="get" role="search" data-typeahead data-header-search>
+      ${ICON_SEARCH}<input type="search" name="q" placeholder="Search tools" aria-label="Search tools" autocomplete="off" />
+    </form>
+    <div class="act"><a class="btn" href="/submit">Submit a listing</a><a class="btn k" href="/mcp">Connect an agent</a></div>
+  </div></header>`;
+
+  if (isHomeShell) {
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(pageTitle)}</title>
+  <meta name="description" content="${escapeHtml(metaDescription)}" />
+  ${opts.noindex ? '<meta name="robots" content="noindex,follow" />' : ''}
+  <link rel="canonical" href="${escapeHtml(canonical)}" />
+  <meta property="og:site_name" content="AIskimo" />
+  <meta property="og:title" content="${escapeHtml(pageTitle)}" />
+  <meta property="og:description" content="${escapeHtml(metaDescription)}" />
+  <meta property="og:url" content="${escapeHtml(canonical)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="${escapeHtml(ogImage)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escapeHtml(pageTitle)}" />
+  <meta name="twitter:description" content="${escapeHtml(metaDescription)}" />
+  <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
+  <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preload" as="style" href="${fontsHref}" />
+  <link href="${fontsHref}" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="${fontsHref}" rel="stylesheet" /></noscript>
+  <style>${DESIGN_CSS}${overflowCss}</style>
+  ${jsonLd}
+</head>
+<body>
+<div class="pg" id="top">
+  ${designHeader}
+  <main>${opts.body}</main>
+  ${designFooter}
+</div>
+${designModal}
+<script src="/aiskimo-ui.js" defer></script>
+<!--cf-web-analytics-->
+</body>
+</html>`;
+  }
 
   return `<!doctype html>
 <html lang="en">
@@ -239,77 +331,46 @@ export function layout(opts: {
   <link rel="preload" as="style" href="${fontsHref}" />
   <link href="${fontsHref}" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="${fontsHref}" rel="stylesheet" /></noscript>
-  <style>${CSS}</style>
+  <style>${CSS}\n${DESIGN_CSS}${overflowCss}</style>
   ${jsonLd}
 </head>
-<body class="${isHomeShell ? 'page-home' : 'page-app'}">
+<body class="page-app">
   <header class="top">
     <div class="top-inner">
       <a class="brand" href="/">
         <img src="${escapeHtml(logoSrc)}" alt="AIskimo" height="34" width="43" />
         <span class="wordmark">AIskimo</span>
       </a>
-      <form class="search top-search" action="/search" method="get" role="search">
-        <span class="search-ico">${iconSearch()}</span>
-        <input type="search" name="q" placeholder="Search tools" aria-label="Search listings" />
+      <form class="search top-search" action="/search" method="get" role="search" data-typeahead data-header-search>
+        <span class="search-ico">${ICON_SEARCH}</span>
+        <input type="search" name="q" placeholder="Search tools" aria-label="Search listings" autocomplete="off" />
       </form>
       <div class="top-spacer"></div>
       <div class="top-actions">
         <a class="btn-ghost top-submit" href="/submit">Submit a listing</a>
         <a class="btn-ink hov-dark top-connect" href="/mcp">Connect an agent</a>
-        <a class="btn-ink hov-dark top-connect-compact" href="/mcp">Connect</a>
       </div>
     </div>
   </header>
 
   <div class="${shellClass}">
-    ${isHomeShell ? '' : leftRail(opts.active)}
+    ${leftRail(opts.active)}
     <main class="maincol">
       ${opts.body}
     </main>
-    ${!isHomeShell && opts.rightRail ? `<aside class="rrail">${opts.rightRail}</aside>` : ''}
+    ${opts.rightRail ? `<aside class="rrail">${opts.rightRail}</aside>` : ''}
   </div>
 
   <nav class="bottom-nav" aria-label="Mobile">
-    <a href="/" class="${opts.active === 'home' || opts.active === 'listing' ? 'on' : ''}">Home</a>
+    <a href="/" class="${opts.active === 'home' ? 'on' : ''}">Home</a>
+    <a href="/directory" class="${opts.active === 'directory' || opts.active === 'listing' ? 'on' : ''}">Directory</a>
     <a href="/mcp" class="${opts.active === 'mcp' ? 'on' : ''}">Connect</a>
     <a href="/submit" class="${opts.active === 'submit' ? 'on' : ''}">Submit</a>
     <a href="/methodology" class="${opts.active === 'methodology' || opts.active === 'privacy' ? 'on' : ''}">Docs</a>
   </nav>
 
-  <footer class="site-foot">
-    <div class="site-foot-inner">
-      <p class="foot-brand"><strong>AIskimo</strong></p>
-      <p>Operated by AI×CYBER. Automated scores with evidence. Not a penetration test or certification.</p>
-      <p class="foot-links">
-        <a href="/directory">Directory</a> ·
-        <a href="/checked">Checked</a> ·
-        <a href="/agent-security">Agent security</a> ·
-        <a href="/security-skills">Security skills</a> ·
-        <a href="/threat-gauge">Threat gauge</a> ·
-        <a href="/check">Check</a> ·
-        <a href="/about">About</a> ·
-        <a href="/methodology">Methodology</a> ·
-        <a href="/mcp">MCP setup</a> ·
-        <a href="/archive">Archive</a> ·
-        <a href="/privacy">Privacy</a> ·
-        <a href="/terms">Terms</a> ·
-        <a href="${COMPANY_URL}">aixcyber.com</a> ·
-        <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> ·
-        <a href="${COMPANY_LINKEDIN}">AI×CYBER on LinkedIn</a> ·
-        <a href="/sitemap.xml">Sitemap</a> ·
-        <a href="/llms.txt">llms.txt</a>
-      </p>
-      ${listedOnStrip()}
-    </div>
-  </footer>
-  <div id="report-modal" class="report-modal" hidden aria-hidden="true">
-    <div class="report-modal-backdrop" data-modal-close tabindex="-1"></div>
-    <div class="report-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="report-modal-title" tabindex="-1">
-      <button type="button" class="report-modal-close" data-modal-close aria-label="Close">×</button>
-      <div class="report-modal-body" id="report-modal-body"></div>
-    </div>
-  </div>
+  ${designFooter}
+  ${designModal}
   <script src="/aiskimo-ui.js" defer></script>
   <!--cf-web-analytics-->
 </body>

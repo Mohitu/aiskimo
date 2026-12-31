@@ -60,9 +60,9 @@ describe('SSR pages (existing Aiskimo look)', () => {
   it('reuses SPA chrome: Instrument stack, AppHeader, left rail, tokens', () => {
     const html = renderHome('https://aiskimo.com', [sampleListing()]);
     expect(html).toContain('Instrument Sans');
-    expect(html).toContain('Instrument Serif');
-    expect(html).toContain('#0E1B3D');
+    expect(html).toContain('JetBrains Mono');
     expect(html).toContain('#F4F7FA');
+    expect(html).toContain('#2F6BE8');
     expect(html).toMatch(/AIskimo|Aiskimo/);
     expect(html).toContain('AI×CYBER');
     expect(html).toContain('Connect an agent');
@@ -70,20 +70,17 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('href="/archive"');
     expect(html).toContain('href="/directory"');
     expect(html).toContain('href="/threat-gauge"');
-    expect(html).toContain('bottom-nav');
-    expect(html).toContain('mix-blend-mode: multiply');
     expect(html).toContain('Submit a listing');
-    expect(html).toContain('shell-home');
-    expect(html).toContain('class="mosaic-tile');
-    expect(html).toContain('hero-search');
+    expect(html).toContain('class="pg"');
+    expect(html).toContain('class="tile');
+    expect(html).toContain('class="sf"');
     expect(html).toContain('action="/search"');
     expect(html).toContain('href="/use/gaming"');
-    expect(html).toContain('home-hero');
+    expect(html).toContain('class="hero"');
     expect(html).toContain('og:site_name');
     expect(html).toContain('summary_large_image');
     expect(html).not.toContain('Fraunces');
     expect(html).not.toContain('IBM Plex');
-    expect(html).not.toContain('radial-gradient');
   });
 
   it('listing page shows dual scores and deeper-review CTA', () => {
@@ -112,7 +109,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).not.toMatch(/animation\s*:\s*fadeInCard/);
     expect(html).toContain('hello@aixcyber.com');
     expect(html).not.toContain('Firestore');
-    expect(html).toContain('Follow-up is from');
+    expect(html).toContain("We'll follow up from");
   });
 
   it('MCP connect page covers remote MCP URL for Claude, Cursor, Codex, ChatGPT', () => {

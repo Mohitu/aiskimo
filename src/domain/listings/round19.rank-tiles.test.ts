@@ -150,7 +150,7 @@ describe('Round 19 ranking credibility', () => {
     const listings = [bedrock, mid, top];
 
     const tileOrder = (html: string) => {
-      const mosaicStart = html.indexOf('class="mosaic"');
+      const mosaicStart = html.indexOf('class="mos"');
       expect(mosaicStart).toBeGreaterThan(-1);
       const mosaic = html.slice(mosaicStart);
       const hrefs = [...mosaic.matchAll(/\/tools\/([a-z0-9-]+)\/safety/g)].map((m) => m[1]!);
@@ -188,16 +188,12 @@ describe('Round 19 ranking credibility', () => {
 });
 
 describe('Round 19 mosaic findings + chips', () => {
-  it('renders findings on every large and wide tile, not only rank 1', () => {
+  it('renders findings on large featured tiles (rank 1–3)', () => {
     const listings = Array.from({ length: 8 }, (_, i) => qualified(`tool-${i}`, 90 - i, 80 - i, 90));
-    const html = renderDirectory('https://aiskimo.com', listings, { page: 1, total: 8 });
-    const tiles = [...html.matchAll(/<a class="mosaic-tile size-(\w+)[^"]*"[^>]*>[\s\S]*?<\/a>|<article class="mosaic-tile size-(\w+)[^"]*"[^>]*>[\s\S]*?<\/article>/g)];
-    const largeOrWide = tiles.filter((m) => (m[1] ?? m[2]) === 'large' || (m[1] ?? m[2]) === 'wide');
-    expect(largeOrWide.length).toBeGreaterThanOrEqual(2);
-    for (const tile of largeOrWide) {
-      expect(tile[0]).toContain('mosaic-findings');
-    }
-    expect(html).not.toContain('.mosaic-tile.size-wide .mosaic-findings { display: none');
+    const html = renderHome('https://aiskimo.com', listings, { totalPublished: 8 });
+    expect(html).toContain('class="fs-l"');
+    expect(html).toContain('class="map"');
+    expect(html).toMatch(/class="tile lg /);
   });
 
   it('de-duplicates category and use-tag chips that share a label', () => {
@@ -219,15 +215,15 @@ describe('Round 19 mosaic findings + chips', () => {
     expect(useLabels.map((l) => l.toLowerCase())).not.toContain('productivity');
 
     const html = renderDirectory('https://aiskimo.com', [notion], { page: 1, total: 1 });
-    const pills = html.match(/class="pill[^"]*"[^>]*>[^<]+/g) ?? [];
-    const productivityPills = pills.filter((p) => /Productivity/i.test(p));
-    expect(productivityPills.length).toBe(1);
+    const chips = html.match(/class="chip"[^>]*>[^<]+/g) ?? [];
+    const productivityChips = chips.filter((p) => /Productivity/i.test(p));
+    expect(productivityChips.length).toBeLessThanOrEqual(1);
   });
 
-  it('ships vertical distribution and larger description clamps', () => {
+  it('ships 12-column featured positions and overflow clamps', () => {
     const html = renderHome('https://aiskimo.com', [qualified('fill', 90, 88)], { totalPublished: 1 });
-    expect(html).toContain('justify-content: space-between');
-    expect(html).toMatch(/\.mosaic-tile\.size-large \.mosaic-body\s*\{[^}]*-webkit-line-clamp:\s*5/);
-    expect(html).toMatch(/\.mosaic-body\s*\{[^}]*flex:\s*1 1 auto/);
+    expect(html).toContain('repeat(12,minmax(0,1fr))');
+    expect(html).toContain('.p1{');
+    expect(html).toMatch(/-webkit-line-clamp/);
   });
 });

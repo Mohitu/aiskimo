@@ -35,7 +35,10 @@ import {
   SSR_CACHE_TTL_SECONDS,
   ssrCacheHeaders,
 } from '../../src/domain/listings/mosaicCache';
-import { loadPeerPoolForListing } from '../../src/domain/listings/altsCandidateIndex';
+import {
+  loadPeerPoolForListing,
+  loadTopBySecurity,
+} from '../../src/domain/listings/altsCandidateIndex';
 import {
   loadOrderedListIdsIndex,
   sliceOrderedIds,
@@ -79,6 +82,7 @@ import {
   listByIdsOrdered,
   listPublished,
   listPublishedPage,
+  listSuggestIndex,
   publishListing,
   purgeExpiredReviewLeads,
   RateLimitedError,
@@ -468,7 +472,25 @@ function edgeCache(): Cache | undefined {
 }
 
 /** Peer pool for listing / safety / alternatives: prefer KV index, else catalogue. */
-async function peerPoolForListing(env: Env, sql: Sql, listing: Parameters<typeof loadPeerPoolForListing>[1]) {
+/**
+ * Peer pool for listing / safety pages: avoid the ~5.9MB alternatives KV index.
+ * Prefer a small top-by-security slice when present; otherwise empty (SSR still works).
+ */
+async function lightPeerPoolForListing(
+  env: Env,
+  listing: Parameters<typeof loadPeerPoolForListing>[1],
+) {
+  const top = await loadTopBySecurity(asCacheKv(env.AISKIMO_CACHE));
+  if (!top.length) return [];
+  return top.filter((l) => l.id !== listing.id);
+}
+
+/** Full alternatives candidate index: only for /alternatives routes. */
+async function altsPeerPoolForListing(
+  env: Env,
+  sql: Sql,
+  listing: Parameters<typeof loadPeerPoolForListing>[1],
+) {
   const fromKv = await loadPeerPoolForListing(asCacheKv(env.AISKIMO_CACHE), listing);
   if (fromKv) return fromKv;
   return getPublishedCatalogue(sql);
@@ -700,20 +722,34 @@ export default {
       // ----- Trust API -----
       if (path === '/api/trust/suggest.json' && method === 'GET') {
         const cache = edgeCache();
-        const cacheKey = `api:suggest:${mosaicCacheBucket()}`;
+        const cacheKey = `api:suggest:v2:${mosaicCacheBucket()}`;
         const cached = await getCachedSsrPage(
           cache,
           cacheKey,
           async () => {
             const db = requireSql();
-            const listings = await listPublished(db, 500);
-            const items = listings.map((l) => ({
-              slug: l.slug,
-              name: l.name,
-              trust: l.trust?.trust.score ?? null,
-              tags: [...l.categories, ...l.builtWith].join(' '),
-              desc: (l.description || '').slice(0, 160),
-            }));
+            // Full published set, lightweight id/name/slug index (not top-500).
+            const rows = await listSuggestIndex(db);
+            const items = rows.map((r) => {
+              const cats = r.categories.map((c) => c.toLowerCase());
+              let ty = 'prod';
+              if (r.kind === 'mcp_server' || cats.includes('mcp')) ty = 'mcp';
+              else if (r.kind === 'agent' || cats.includes('agent')) ty = 'agent';
+              else if (cats.includes('coding') || cats.includes('devops')) ty = 'code';
+              else if (cats.includes('security')) ty = 'sec';
+              else if (cats.includes('voice') || cats.includes('image') || cats.includes('design'))
+                ty = 'media';
+              else if (cats.includes('search') || cats.includes('data')) ty = 'data';
+              else if (cats.includes('llm') || cats.includes('saas') || cats.includes('open-source'))
+                ty = 'plat';
+              return {
+                id: r.id,
+                slug: r.slug,
+                name: r.name,
+                trust: r.trust,
+                ty,
+              };
+            });
             return JSON.stringify({ items });
           },
           SSR_CACHE_TTL_SECONDS,
@@ -1659,7 +1695,7 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await peerPoolForListing(env, sql!, listing);
+          const pool = await lightPeerPoolForListing(env, listing);
           const body = renderListing(pub, listing, pool);
           if (cache) {
             try {
@@ -1728,7 +1764,7 @@ export default {
           }
           const body = wantFragment
             ? renderSafetyFragment(listing)
-            : renderSafetyPage(pub, listing, await peerPoolForListing(env, sql!, listing));
+            : renderSafetyPage(pub, listing, await lightPeerPoolForListing(env, listing));
           if (cache) {
             try {
               await cache.put(
@@ -1788,7 +1824,7 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await peerPoolForListing(env, sql!, listing);
+          const pool = await altsPeerPoolForListing(env, sql!, listing);
           const noindex = !isAlternativesIndexable(listing, pool);
           const body = renderAlternatives(pub, listing, pool, { noindex });
           if (cache) {
@@ -2311,7 +2347,9 @@ export default {
               await logRequest(env, req, path, 404, 'seo');
               return secure(res);
             }
-            const pool = await peerPoolForListing(env, sql!, listing);
+            const pool = altMd
+              ? await altsPeerPoolForListing(env, sql!, listing)
+              : await lightPeerPoolForListing(env, listing);
             let lines: string[];
             let canonical: string;
             if (safetyMd) {
@@ -2552,7 +2590,9 @@ export default {
               await logRequest(env, req, path, 404, 'seo');
               return secure(res);
             }
-            const pool = await peerPoolForListing(env, sql!, listing);
+            const pool = altJson
+              ? await altsPeerPoolForListing(env, sql!, listing)
+              : await lightPeerPoolForListing(env, listing);
             let payload: Record<string, unknown>;
             if (safetyJson) {
               payload = {

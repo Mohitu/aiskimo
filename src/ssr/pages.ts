@@ -2,10 +2,8 @@ import { findAlternatives } from '@/domain/listings/alternatives';
 import { categoryDisplayName } from '@/domain/listings/categoryLabels';
 import {
   assignMosaicRanks,
-  scanStatusLabel,
   sortByTrustScore,
   type MosaicMode,
-  type RankedListing,
 } from '@/domain/listings/mosaic';
 import {
   BUILT_WITH_PAGE_SIZE,
@@ -22,10 +20,7 @@ import {
   isSafetyIndexable,
 } from '@/domain/listings/seoIndexability';
 import {
-  TOOL_TYPES,
   toolTypeForListing,
-  toolTypeLabel,
-  toolTypeSurface,
   TOOL_TYPE_COLORS,
 } from '@/domain/listings/toolTypes';
 import type { Listing } from '@/domain/listings/types';
@@ -48,7 +43,15 @@ import {
   layout,
   type NavActive,
 } from '@/ssr/layout';
-import { evidenceMapCompactHtml, evidenceMapHtml } from '@/ssr/evidenceMap';
+import {
+  designSafetyFragment,
+  designTagBrick,
+  designTileHtml,
+  HERO_WALL_COUNT,
+  heroTagWallHtml,
+  ICON_SEARCH,
+  typeFilterHtml,
+} from '@/ssr/designComponents';
 import { CHECK_TITLES, qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
 
 function scoreCard(title: string, pillar: PillarScore | undefined): string {
@@ -289,33 +292,6 @@ export function topFindings(listing: Listing, limit = 2): MosaicFinding[] {
   return signals.slice(0, limit);
 }
 
-function findingStatusLabel(status: CheckResult['status']): string {
-  if (status === 'unknown' || status === 'skip') return 'UNKNOWN';
-  return status.toUpperCase();
-}
-
-function mosaicFindingsHtml(listing: Listing, limit = 2): string {
-  const findings = topFindings(listing, limit);
-  if (!findings.length) {
-    if (listingHasScan(listing)) {
-      return `<p class="mosaic-findings-empty muted">Scan on file; open the safety report for full checks.</p>`;
-    }
-    return `<p class="mosaic-findings-empty muted">Not scanned yet.</p>`;
-  }
-  const items = findings
-    .map((c) => {
-      const summary = clipAtWord(c.summary, 72);
-      const st = findingStatusLabel(c.status);
-      return `<li class="mosaic-finding status-${c.status}">
-        <span class="mosaic-finding-status">${escapeHtml(st)}</span>
-        <span class="mosaic-finding-title">${escapeHtml(c.title)}</span>
-        <span class="mosaic-finding-summary">${escapeHtml(summary)}</span>
-      </li>`;
-    })
-    .join('');
-  return `<ul class="mosaic-findings" aria-label="Top findings">${items}</ul>`;
-}
-
 /** Evidence coverage bar with 60% threshold tick and hatched unchecked portion. */
 export function mosaicCoverageHtml(listing: Listing): string {
   const cov = listing.trust?.coverage;
@@ -336,17 +312,6 @@ export function mosaicCoverageHtml(listing: Listing): string {
       <span class="mosaic-coverage-tick" title="60% threshold"></span>
     </div>
     <span class="mosaic-coverage-value">${pct}%</span>
-  </div>`;
-}
-
-function mosaicSubscoresHtml(listing: Listing): string {
-  const sec = listing.trust?.security.score;
-  const tru = listing.trust?.trust.score;
-  const secLabel = sec == null ? 'Not scored' : String(sec);
-  const truLabel = tru == null ? 'Not scored' : String(tru);
-  return `<div class="mosaic-subscores" aria-label="Pillar scores">
-    <span class="mosaic-subscore"><span class="mosaic-subscore-label">Security</span> <strong>${escapeHtml(secLabel)}</strong></span>
-    <span class="mosaic-subscore"><span class="mosaic-subscore-label">Trust</span> <strong>${escapeHtml(truLabel)}</strong></span>
   </div>`;
 }
 
@@ -385,94 +350,6 @@ export function mosaicTagLabels(listing: Listing, maxUse = 2): { category: strin
   return { category, useLabels };
 }
 
-function mosaicTile(l: RankedListing, origin: string): string {
-  const safetyHref = `${origin}/tools/${encodeURIComponent(l.slug)}/safety`;
-  const type = toolTypeForListing(l);
-  const typeLabel = toolTypeLabel(type);
-  const trustScore = l.trust?.trust.score;
-  const surface = toolTypeSurface(type, trustScore);
-  const sizeClass = `size-${l.mosaicSize}${l.compact ? ' is-compact' : ''} type-${type}`;
-  const { category: cat, useLabels } = mosaicTagLabels(l, l.mosaicSize === 'tall' ? 1 : 2);
-  const status = scanStatusLabel(l);
-  const openAttrs = `href="${safetyHref}" data-report-modal data-slug="${escapeHtml(l.slug)}" data-tool-type="${type}"`;
-
-  if (l.compact || l.mosaicSize === 'small') {
-    const chip1 = escapeHtml(cat);
-    const chip2 = escapeHtml(useLabels[0] ?? typeLabel);
-    return `<a class="mosaic-tile ${sizeClass} is-solid hov-card" ${openAttrs} style="background:${surface.background};color:${surface.color}">
-      <div class="mosaic-top">
-        <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
-        <span class="mosaic-trust-inline">${trustScore == null ? 'n/a' : Math.round(trustScore)}</span>
-      </div>
-      <p class="mosaic-title">${escapeHtml(l.name)}</p>
-      <div class="mosaic-pills mosaic-pills-dark" aria-label="Tags">
-        <span class="pill">${chip1}</span>
-        <span class="pill">${chip2}</span>
-      </div>
-    </a>`;
-  }
-
-  const showFindings = l.mosaicSize === 'large' || l.mosaicSize === 'wide';
-  const richHero = l.mosaicSize === 'large';
-  const descBudget =
-    l.mosaicSize === 'large' ? 220 : l.mosaicSize === 'wide' ? 140 : l.mosaicSize === 'tall' ? 180 : 96;
-  const desc = clipAtWord(l.description, descBudget);
-  const findingsLimit = l.mosaicSize === 'wide' ? 2 : 2;
-  const findingsHtml = showFindings ? mosaicFindingsHtml(l, findingsLimit) : '';
-  const pills = `<div class="mosaic-pills" aria-label="Tags">
-      <span class="pill">${escapeHtml(cat)}</span>
-      ${useLabels.map((label) => `<span class="pill use-pill">${escapeHtml(label)}</span>`).join('')}
-      <span class="pill scan-pill">${escapeHtml(status)}</span>
-    </div>`;
-
-  if (richHero) {
-    return `<a class="mosaic-tile ${sizeClass} is-rich is-white hov-card" ${openAttrs}>
-    <div class="mosaic-rich-head">
-      <div class="mosaic-rich-copy">
-        <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
-        <span class="mosaic-title">${escapeHtml(l.name)}</span>
-        ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
-      </div>
-      ${trustScoreBlockHtml(l, { size: 'lg' })}
-    </div>
-    <div class="mosaic-score-row">
-      ${mosaicSubscoresHtml(l)}
-      ${mosaicCoverageHtml(l)}
-    </div>
-    ${evidenceMapCompactHtml(l)}
-    ${findingsHtml}
-    <div class="mosaic-rich-foot">
-      ${pills}
-      <span class="mosaic-safety">View safety report →</span>
-    </div>
-  </a>`;
-  }
-
-  const tinted = l.mosaicSize === 'wide' && (trustScore ?? 0) >= 70;
-  const wideStyle = tinted
-    ? `style="background:${TOOL_TYPE_COLORS[type]}14"`
-    : '';
-  return `<a class="mosaic-tile ${sizeClass} is-medium is-white hov-card" ${openAttrs} ${wideStyle}>
-    <div class="mosaic-rich-head">
-      <div class="mosaic-rich-copy">
-        <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
-        <span class="mosaic-title">${escapeHtml(l.name)}</span>
-      </div>
-      ${trustScoreBlockHtml(l, { size: 'sm' })}
-    </div>
-    ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
-    <div class="mosaic-score-row">
-      ${mosaicSubscoresHtml(l)}
-      ${mosaicCoverageHtml(l)}
-    </div>
-    ${findingsHtml}
-    <div class="mosaic-rich-foot">
-      ${pills}
-      <span class="mosaic-safety">View safety report →</span>
-    </div>
-  </a>`;
-}
-
 /** Exported for edge Cache API fragment caching (home / directory). */
 export function mosaicGrid(
   listings: Listing[],
@@ -482,61 +359,41 @@ export function mosaicGrid(
 ): string {
   const ranked = assignMosaicRanks(listings, rankOffset, mode);
   if (!ranked.length) return '<p class="muted">No listings are published yet.</p>';
-  return `<div class="mosaic" role="list">${ranked.map((l) => mosaicTile(l, origin)).join('')}</div>`;
+  const tiles = ranked
+    .map((l) => designTileHtml(l, origin, l.rank, { mode: mode === 'list' ? 'list' : 'featured' }))
+    .join('');
+  return `<div class="mos" role="list">${tiles}</div>`;
 }
 
 function heroSearch(opts?: { query?: string; action?: string; inputId?: string }): string {
   const q = opts?.query ?? '';
   const action = opts?.action ?? '/search';
   const id = opts?.inputId ?? 'hero-q';
-  return `<div class="hero-search" data-typeahead>
-    <form class="hero-search-form" action="${escapeHtml(action)}" method="get" role="search">
-      <label class="sr-only" for="${escapeHtml(id)}">Search AI tools</label>
+  return `<form class="sf" action="${escapeHtml(action)}" method="get" role="search" data-typeahead>
+      <div class="sb">${ICON_SEARCH}<label class="sr-only" for="${escapeHtml(id)}">Search AI tools</label>
       <input id="${escapeHtml(id)}" type="search" name="q" value="${escapeHtml(q)}" placeholder="Search name, description, category, or tags" autocomplete="off" aria-autocomplete="list" aria-controls="${escapeHtml(id)}-suggest" />
-      <button class="btn-primary" type="submit">Search</button>
-    </form>
-    <ul id="${escapeHtml(id)}-suggest" class="hero-suggest" role="listbox" hidden></ul>
-  </div>`;
+      <button class="btn bl" type="submit">Search</button></div>
+      <div id="${escapeHtml(id)}-suggest" class="res" role="listbox" hidden></div>
+    </form>`;
 }
 
 function useChipsRow(active?: UseTag | null): string {
   const chips = USE_TAGS.map((tag, i) => {
     const on = active === tag ? ' on' : '';
-    const priority = i < 5 ? ' is-priority' : '';
-    return `<a class="use-chip${on}${priority}" href="${useTagPath(tag)}">${escapeHtml(USE_TAG_LABELS[tag])}</a>`;
+    const hideExtra = i >= 5 ? ' x' : '';
+    return `<a class="${hideExtra}${on}" href="${useTagPath(tag)}">${escapeHtml(USE_TAG_LABELS[tag])}</a>`;
   }).join('');
-  return `<div class="use-chips-shell">
-    <nav id="use-chips" class="use-chips" aria-label="Use cases">${chips}</nav>
-    <button type="button" class="use-chips-more" aria-expanded="false" aria-controls="use-chips">More</button>
-  </div>`;
+  return `<nav class="use" aria-label="Use cases">${chips}<button type="button" class="more" aria-expanded="false">More</button></nav>`;
 }
 
 function typeFilterPills(): string {
-  const all = `<button type="button" class="type-filter on" data-type="all"><span class="type-dot" style="background:${color.ink}"></span>All types</button>`;
-  const rest = TOOL_TYPES.map(
-    (t) =>
-      `<button type="button" class="type-filter" data-type="${t}"><span class="type-dot" style="background:${TOOL_TYPE_COLORS[t]}"></span>${escapeHtml(toolTypeLabel(t))}</button>`,
-  ).join('');
-  return `<div class="type-filters" role="toolbar" aria-label="Filter by tool type">${all}${rest}</div>`;
+  return typeFilterHtml();
 }
 
-/** Dense compact pills for the "More from the directory" strip. */
+/** Dense compact bricks for the "More from the directory" strip. */
 export function directoryPillsHtml(listings: Listing[], origin: string): string {
-  if (!listings.length) return '';
-  const items = listings
-    .map((l) => {
-      const type = toolTypeForListing(l);
-      const score = l.trust?.trust.score;
-      const surface = toolTypeSurface(type, score);
-      const href = `${origin}/tools/${encodeURIComponent(l.slug)}/safety`;
-      const scoreText = score == null ? 'n/a' : String(Math.round(score));
-      return `<a class="dir-pill" href="${href}" data-report-modal data-slug="${escapeHtml(l.slug)}" data-tool-type="${type}" style="background:${surface.background};color:${surface.color}">
-        <span class="dir-pill-name">${escapeHtml(l.name)}</span>
-        <span class="dir-pill-score">${scoreText}</span>
-      </a>`;
-    })
-    .join('');
-  return `<div class="dir-pills" data-type-grid>${items}</div>`;
+  const items = listings.map((l) => designTagBrick(l, origin)).join('');
+  return `<div class="w2" data-type-grid>${items}</div>`;
 }
 
 /** Numbered window so deepest page stays within ~5 clicks via first/prev/window/next/last. */
@@ -656,26 +513,25 @@ function deeperReviewCta(listing?: Listing): string {
   const slug = listing?.slug
     ? `<input type="hidden" name="listingSlug" value="${escapeHtml(listing.slug)}" />`
     : '';
-  return `<section class="review-band" id="deeper-review">
-    <div class="review-band-inner">
-      <div class="review-copy">
-        <h2>Request a deeper security review</h2>
-        <p>Automated scores are a starting point. AI×CYBER can run a deeper review for buyers or vendors.</p>
-        <p class="review-email"><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
+  return `<section class="wrap" id="contact" style="padding-bottom:8px">
+    <div class="ct">
+      <div class="cl1">
+        <div>
+          <h2>Request a deeper security review</h2>
+          <p class="lead">Automated scores are a starting point. AI×CYBER can run a deeper review for buyers or vendors.</p>
+        </div>
+        <a class="em" href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>
       </div>
-      <form class="form review-form" method="post" action="/api/trust/review-leads">
+      <form class="frm" method="post" action="/api/trust/review-leads">
         ${slug}
         <input type="hidden" name="source" value="${listing ? 'listing' : 'vendor'}" />
-        <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
-        <label>Name<input name="name" required minlength="2" autocomplete="name" /></label>
-        <label>Email<input name="email" type="email" required autocomplete="email" /></label>
-        <label>Tool URL<input name="company" type="url" placeholder="https://" /></label>
-        <label>Message<textarea name="message" rows="3" placeholder="Scope, timeline, buyer or vendor context"></textarea></label>
-        <label class="consent">
-          <input type="checkbox" name="consent" value="yes" required />
-          <span>I agree that AIskimo / AI×CYBER may store my contact details and message to follow up about this review request. Follow-up is from ${CONTACT_EMAIL}. No automated emails. Leads are kept up to 12 months, then deleted.</span>
-        </label>
-        <button class="btn-primary" type="submit">Contact us</button>
+        <label class="hp" aria-hidden="true" style="position:absolute;left:-9999px;height:1px;width:1px;overflow:hidden">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
+        <label>Name<input type="text" name="name" autocomplete="name" required minlength="2" /></label>
+        <label>Email<input type="email" name="email" autocomplete="email" required /></label>
+        <label class="wd">Tool URL<input type="url" name="company" placeholder="https://" /></label>
+        <label class="wd">Message<textarea name="message" required></textarea></label>
+        <label class="wd ck"><input type="checkbox" name="consent" value="yes" required /><span>I agree that AIskimo and AI×CYBER may store my contact details and message to follow up on this request.</span></label>
+        <div class="wd fb"><button class="btn bl" type="submit">Contact us</button><p>We'll follow up from ${CONTACT_EMAIL}. No automated emails.</p></div>
       </form>
     </div>
   </section>`;
@@ -758,51 +614,48 @@ export function renderHome(
   const more = q ? [] : top.slice(HOME_DIRECTORY_TEASER, HOME_DIRECTORY_TEASER + HOME_MORE_PILLS);
   const mosaicHtml = opts?.mosaicHtml ?? mosaicGrid(teaser, origin);
 
+  const wallSource = top.slice(0, Math.max(HERO_WALL_COUNT, HOME_DIRECTORY_TEASER + HOME_MORE_PILLS));
   const body = q
     ? `
-    ${masthead({
-      kicker: 'TRUST INDEX · AI×CYBER',
-      title: `Results for "${q}"`,
-      lede: `${published.length} matching published listing(s).`,
-    })}
-    ${heroSearch({ query: q, inputId: 'hero-q-home' })}
-    ${useChipsRow()}
-    <section class="section mosaic-section">
-      <div class="section-head">
-        <div>
-          <h2>Search results</h2>
-          <p class="lead">${published.length} matches, ranked by Trust Score.</p>
-        </div>
-        <a class="section-link" href="/directory">View full directory →</a>
+    <section class="hero"><div class="stack">
+      <div class="copy">
+        <p class="eye">TRUST INDEX · AI×CYBER</p>
+        <h1>Results for "${escapeHtml(q)}"</h1>
+        <p class="sub">${published.length} matching published listing(s).</p>
+        ${heroSearch({ query: q, inputId: 'hero-q-home' })}
+        ${useChipsRow()}
       </div>
-      <div class="mosaic-wrap">${mosaicHtml}</div>
+    </div></section>
+    <section class="band wrap" id="featured">
+      <div class="sh"><div><h2>Search results</h2><p>${published.length} matches, ranked by Trust Score</p></div>
+      <a class="lk" href="/directory">View full directory <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a></div>
+      ${mosaicHtml}
     </section>`
     : `
-    <section class="home-hero">
-      <p class="hero-eyebrow">TRUST INDEX · AI×CYBER</p>
-      <h1>Security and Trust scores<br />for AI tools</h1>
-      <p class="hero-sub">A public directory of AI tools, agents and MCP servers. Every listing gets explainable Security and Trust scores with evidence.</p>
-      ${heroSearch({ inputId: 'hero-q-home' })}
-      ${useChipsRow()}
-    </section>
-    <section class="section mosaic-section">
-      <div class="section-head">
-        <div>
-          <h2>Featured tools</h2>
-          <p class="lead">${totalPublished.toLocaleString('en-US')} published listings, ranked by Trust Score</p>
-        </div>
-        <a class="section-link" href="/directory">View full directory →</a>
+    <section class="hero"><div class="stack">
+      <div class="copy">
+        <p class="eye">TRUST INDEX · AI×CYBER</p>
+        <h1>Security and Trust scores<br />for AI tools</h1>
+        <p class="sub">A public directory of AI tools, agents and MCP servers. Every listing gets a transparent Security Score and Trust Score, with evidence.</p>
+        ${heroSearch({ inputId: 'hero-q-home' })}
+        ${useChipsRow()}
       </div>
-      <div class="mosaic-wrap">${mosaicHtml}</div>
+      ${heroTagWallHtml(wallSource, origin)}
+    </div></section>
+    <section class="band wrap" id="featured">
+      <div class="sh">
+        <div><h2>Featured tools</h2><p>${totalPublished.toLocaleString('en-US')} published listings, ranked by Trust Score</p></div>
+        <a class="lk" href="/directory">View full directory <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a>
+      </div>
+      ${mosaicHtml}
     </section>
-    <section class="section more-section">
-      <h2>More from the directory</h2>
-      <p class="lead">Colour shows the type of tool. Deeper colour means a higher Trust Score. Select any tile for its evidence.</p>
+    <section class="band wrap" id="wall">
+      <div class="sh">
+        <div><h2>More from the directory</h2><p>Colour shows the type of tool. Deeper colour means a higher Trust Score.</p></div>
+      </div>
       ${typeFilterPills()}
       ${directoryPillsHtml(more, origin)}
-      <div class="more-cta">
-        <a class="btn-ink" href="/directory">View full directory</a>
-      </div>
+      <div class="more2"><a class="btn" href="/directory">View full directory</a></div>
     </section>
     ${deeperReviewCta()}
   `;
@@ -876,7 +729,7 @@ export function renderDirectory(
     path,
     origin,
     body,
-    active: 'home',
+    active: 'directory',
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
@@ -1152,52 +1005,17 @@ function checksSection(
 
 /** Distinct "Is X safe?" answer page (not a near-duplicate of the listing). */
 /** Lightweight HTML fragment for the report modal (cached with the safety page). */
-export function renderSafetyFragment(listing: Listing, opts?: { rank?: number }): string {
-  const report = listing.trust;
-  const type = toolTypeForListing(listing);
-  const typeLabel = toolTypeLabel(type);
-  const rank = opts?.rank;
-  const label = report?.labelText ?? 'Not checked';
-  const sec = report?.security.score;
-  const tru = report?.trust.score;
-  const checked = report?.checkedAt ? report.checkedAt.slice(0, 10) : 'Unknown';
-  const findings = topFindings(listing, 8);
-  const findingsHtml = findings.length
-    ? `<div class="report-findings">${findings
-        .map((f) => {
-          const st = findingStatusLabel(f.status);
-          return `<div class="mosaic-finding status-${f.status}">
-            <span class="mosaic-finding-status">${escapeHtml(st)}</span>
-            <span class="mosaic-finding-title">${escapeHtml(f.title)}</span>
-            <span class="mosaic-finding-summary">${escapeHtml(clipAtWord(f.summary, 120))}</span>
-          </div>`;
-        })
-        .join('')}</div>`
-    : `<p class="muted">No distinctive findings stored for this listing yet.</p>`;
-
-  return `<article class="safety-report" data-slug="${escapeHtml(listing.slug)}">
-    <div class="report-hero">
-      ${trustScoreBlockHtml(listing, { size: 'lg' })}
-      <div>
-        <p class="report-kicker">${rank != null ? `#${rank} · ` : ''}${escapeHtml(typeLabel)}</p>
-        <h1 id="report-modal-title">${escapeHtml(listing.name)}</h1>
-        <p class="report-desc">${escapeHtml(clipAtWord(listing.description, 220))}</p>
-        <p style="margin:10px 0 0"><span class="pill scan-pill">${escapeHtml(label)}${report?.stale ? ' · Stale' : ''}</span></p>
-      </div>
-    </div>
-    <div class="mosaic-score-row">
-      <span class="mosaic-subscore"><span class="mosaic-subscore-label">Security Score</span> <strong>${sec == null ? 'Not scored' : `${sec} / 100`}</strong></span>
-      <span class="mosaic-subscore"><span class="mosaic-subscore-label">Trust Score</span> <strong>${tru == null ? 'Not scored' : `${tru} / 100`}</strong></span>
-      ${mosaicCoverageHtml(listing)}
-    </div>
-    ${evidenceMapHtml(listing, { showHeadings: true, caption: true })}
-    <h2 style="margin:18px 0 8px;font-size:18px">Findings</h2>
-    ${findingsHtml}
-    <div class="report-foot">
-      <p>Last checked ${escapeHtml(checked)}. Automated, passive checks only. Not a penetration test or certification.</p>
-      <a class="btn-primary" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a>
-    </div>
-  </article>`;
+export function renderSafetyFragment(
+  listing: Listing,
+  opts?: { rank?: number; omitReportLink?: boolean },
+): string {
+  let frag = designSafetyFragment(listing, { rank: opts?.rank });
+  if (opts?.omitReportLink) {
+    frag = frag
+      .replace(/<a class="btn bl" href="\/tools\/[^"]+\/safety">View safety report<\/a>/, '')
+      .replace(/<button type="button" class="cl"[^>]*>[\s\S]*?<\/button>/, '');
+  }
+  return frag;
 }
 
 export function renderSafetyPage(origin: string, listing: Listing, pool: Listing[]): string {
@@ -1221,7 +1039,7 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
     .filter((c) => !perm.includes(c) && !privacy.includes(c) && !vulns.includes(c));
   const alts = findAlternatives(listing, pool, 8).filter(isSafetyIndexable);
   const limitations = report?.limitations ?? [];
-  const fragment = renderSafetyFragment(listing);
+  const fragment = renderSafetyFragment(listing, { omitReportLink: true });
 
   const body = `
     <p class="muted" style="margin:0;font-size:13px"><a href="/directory">Directory</a> / <a href="/l/${encodeURIComponent(listing.slug)}">${escapeHtml(listing.name)}</a> / Safety</p>
