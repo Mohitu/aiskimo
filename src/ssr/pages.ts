@@ -57,6 +57,8 @@ import {
   typeFilterHtml,
 } from '@/ssr/designComponents';
 import { toolsBootstrapScript, toolsPayloadFromListings } from '@/ssr/toolsPayload';
+import { SAFETY_REPORT_CSS } from '@/ssr/safetyReportCss';
+import { renderSafetyReportBody } from '@/ssr/safetyReportPage';
 import { CHECK_TITLES, qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
 
 function scoreCard(title: string, pillar: PillarScore | undefined): string {
@@ -1008,21 +1010,6 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
   });
 }
 
-function checksSection(
-  title: string,
-  checks: CheckResult[],
-  empty: string,
-): string {
-  if (!checks.length) {
-    return `<section class="section"><h2>${escapeHtml(title)}</h2><p class="lead">Unknown. ${escapeHtml(empty)}</p></section>`;
-  }
-  return `<section class="section">
-    <h2>${escapeHtml(title)}</h2>
-    <div style="margin-top:14px">${checks.map(checkBlock).join('')}</div>
-  </section>`;
-}
-
-/** Distinct "Is X safe?" answer page (not a near-duplicate of the listing). */
 /** Lightweight HTML fragment for the report modal (cached with the safety page). */
 export function renderSafetyFragment(
   listing: Listing,
@@ -1143,61 +1130,11 @@ export function renderDesignComponentsSheet(origin: string, listings: Listing[])
 }
 
 export function renderSafetyPage(origin: string, listing: Listing, pool: Listing[]): string {
-  const report = listing.trust;
   const answer = safetyAnswerSentence(listing);
   const path = `/tools/${listing.slug}/safety`;
   const indexable = isSafetyIndexable(listing);
-  const securityChecks = (report?.checks ?? []).filter((c) => c.pillar === 'security');
-  const trustChecks = (report?.checks ?? []).filter((c) => c.pillar === 'trust');
-  const perm = securityChecks.filter((c) =>
-    ['authentication', 'permissions'].includes(c.id),
-  );
-  const privacy = trustChecks.filter((c) =>
-    ['privacy_policy', 'data_retention', 'training_sharing'].includes(c.id),
-  );
-  const vulns = securityChecks.filter((c) =>
-    ['known_vulnerabilities', 'dependencies_integrity', 'maintenance'].includes(c.id),
-  );
-  const checkedBits = securityChecks
-    .concat(trustChecks)
-    .filter((c) => !perm.includes(c) && !privacy.includes(c) && !vulns.includes(c));
   const alts = findAlternatives(listing, pool, 8).filter(isSafetyIndexable);
-  const limitations = report?.limitations ?? [];
-  const fragment = renderSafetyFragment(listing, { omitReportLink: true });
-
-  const body = `
-    <section class="band wrap safety-page">
-      <p class="eye" style="margin:0 0 12px"><a href="/directory">Directory</a> · <a href="/l/${encodeURIComponent(listing.slug)}">${escapeHtml(listing.name)}</a> · Safety</p>
-      ${fragment}
-    </section>
-    <section class="band wrap">
-      ${checksSection('What AIskimo checked', checkedBits, 'No completed check evidence is stored for this listing yet.')}
-      ${checksSection('Permissions and access', perm, 'No authentication or permissions evidence is stored.')}
-      ${checksSection('Privacy, training and retention', privacy, 'No privacy, training or retention evidence is stored.')}
-      ${checksSection('Known vulnerabilities and maintenance', vulns, 'No vulnerability or maintenance evidence is stored.')}
-    </section>
-    <section class="band wrap">
-      <h2>What we did not check</h2>
-      ${
-        limitations.length
-          ? `<ul class="limitations">${limitations.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>`
-          : '<p class="lead">Unknown. No limitation notes are stored for this listing.</p>'
-      }
-      <p class="lead" style="margin-top:12px">${escapeHtml(answer)}</p>
-      <p class="muted"><a href="/l/${encodeURIComponent(listing.slug)}">Full listing evidence</a> · <a href="/methodology">How scoring works</a></p>
-    </section>
-    <section class="band wrap">
-      <h2>Alternatives</h2>
-      ${
-        alts.length
-          ? `<div class="mos list" style="margin-top:16px">${alts
-              .map((l, i) => designTileHtml(l, origin, i + 1, { mode: 'list' }))
-              .join('')}</div>`
-          : '<p class="lead">Unknown. No scanned alternatives with current evidence are available yet.</p>'
-      }
-    </section>
-    ${deeperReviewCta(listing)}
-  `;
+  const body = renderSafetyReportBody(origin, listing, pool);
 
   return layout({
     title: `Is ${listing.name} safe? Security and privacy check | AIskimo`,
@@ -1207,6 +1144,9 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
     body,
     active: 'listing',
     shell: 'home',
+    pgClass: 'pg sr',
+    mainClass: 'wrap',
+    extraCss: SAFETY_REPORT_CSS,
     toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings([listing, ...alts, ...pool.slice(0, 40)])),
     noindex: !indexable,
     breadcrumbs: [

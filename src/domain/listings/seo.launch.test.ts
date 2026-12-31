@@ -152,7 +152,8 @@ describe('SEO launch blockers 1-5', () => {
     const safetyHtml = renderSafetyPage('https://aiskimo.com', listing, pool);
     expect(safetyHtml).toContain(`Is ${listing.name} safe?`);
     expect(safetyHtml).toContain('Is Tool 1 safe? Security and privacy check | AIskimo');
-    expect(safetyHtml).toContain('What AIskimo checked');
+    expect(safetyHtml).toContain('All 13 checks');
+    expect(safetyHtml).toContain('What this report does not cover');
     expect(safetyHtml).toContain('/methodology');
     expect(safetyHtml).toContain(`/l/${listing.slug}`);
     const sim = visibleTextSimilarity(listingHtml, safetyHtml);

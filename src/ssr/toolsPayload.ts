@@ -84,9 +84,19 @@ export function listingToToolPayload(listing: Listing, rank?: number): ToolPaylo
       const result = byId.get(row.id as CheckId);
       const st = checkStatus(result);
       const status = st === 'pass' || st === 'warn' || st === 'fail' ? st : 'unknown';
-      const summary =
+      let summary =
         result?.summary?.trim() ||
         (status === 'unknown' ? 'Not checked yet.' : CHECK_TITLES[row.id] ?? row.short);
+      // Never expose raw 429 / rate-limit wording in client TOOLS payload.
+      if (
+        /429|rate\s*limit|Advisories query returned/i.test(summary) ||
+        result?.evidence?.status === 429 ||
+        result?.evidence?.status === 503
+      ) {
+        summary = 'Check not completed (rate limited); will retry.';
+      } else if (result?.evidence?.incomplete === true && !summary.startsWith('Check not completed')) {
+        summary = 'Check not completed.';
+      }
       c[row.key] = [status, summary];
     }
     tool.c = c;

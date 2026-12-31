@@ -180,6 +180,12 @@ export function layout(opts: {
   shell?: 'home' | 'default';
   /** Inline script that sets window.__AISKIMO_TOOLS__ before /aiskimo-ui.js. */
   toolsBootstrap?: string;
+  /** Extra CSS appended after DESIGN_CSS (e.g. safety-report.css). */
+  extraCss?: string;
+  /** Root page wrapper class. Default `pg`. Safety report uses `pg sr`. */
+  pgClass?: string;
+  /** Optional class on `<main>` (design safety report uses `wrap`). */
+  mainClass?: string;
 }): string {
   const origin = opts.origin.replace(/\/$/, '');
   const canonical = `${origin}${opts.path}`;
@@ -232,6 +238,9 @@ a.b,a.b:hover,a.b:focus-visible,a.b:visited,a.open,a.open:hover,a.open:focus-vis
 
   const designModal = `<div class="ov" hidden><div class="fold" role="dialog" aria-modal="true" aria-labelledby="mdt" tabindex="-1"></div></div>`;
   const toolsBoot = opts.toolsBootstrap ?? '';
+  const extraCss = opts.extraCss ?? '';
+  const pgClass = opts.pgClass ?? 'pg';
+  const mainClassAttr = opts.mainClass ? ` class="${escapeHtml(opts.mainClass)}"` : '';
 
   const designFooter = `<footer class="foot"><div class="wrap">
     <div><a class="logo" href="/"><img src="${escapeHtml(logoSrc)}" alt="">AIskimo</a>
@@ -278,13 +287,13 @@ a.b,a.b:hover,a.b:focus-visible,a.b:visited,a.open,a.open:hover,a.open:focus-vis
   <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
   <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
   ${fontPreload}
-  <style>${DESIGN_CSS}${overflowCss}</style>
+  <style>${DESIGN_CSS}${overflowCss}${extraCss}</style>
   ${jsonLd}
 </head>
 <body>
-<div class="pg" id="top">
+<div class="${escapeHtml(pgClass)}" id="top">
   ${designHeader}
-  <main>${opts.body}</main>
+  <main${mainClassAttr}>${opts.body}</main>
   ${designFooter}
   ${designModal}
 </div>
