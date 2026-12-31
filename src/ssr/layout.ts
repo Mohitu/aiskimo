@@ -10,6 +10,7 @@ import { enabledListedOnLinks } from '@/config/listedOn';
 import { color as tokenColor, font as tokenFont, radius, shadow } from '@/theme/tokens';
 import { clipTitle } from '@/ssr/title';
 import { DESIGN_CSS } from '@/ssr/designCss';
+import { PAGES_CSS } from '@/ssr/pagesCss';
 import { stripEmDashes } from '@/ssr/textClip';
 
 export { stripEmDashes };
@@ -185,6 +186,10 @@ export function layout(opts: {
   toolsBootstrap?: string;
   /** Extra CSS appended after DESIGN_CSS (e.g. safety-report.css). */
   extraCss?: string;
+  /** When true, also load design v4 pages.css (listing, connect, search, …). */
+  pagesCss?: boolean;
+  /** When true, load aiskimo-pages.js + aiskimo-nav.js after aiskimo-ui.js. */
+  pagesJs?: boolean;
   /** Root page wrapper class. Default `pg`. Safety report uses `pg sr`. */
   pgClass?: string;
   /** Optional class on `<main>` (design safety report uses `wrap`). */
@@ -261,7 +266,7 @@ a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-inde
     <nav class="fl4" aria-label="Footer">
       <div><a href="/directory">Directory</a><a href="/checked">Checked</a><a href="/agent-security">Agent security</a><a href="/security-skills">Security skills</a></div>
       <div><a href="/threat-gauge">Threat gauge</a><a href="/check">Check</a><a href="/about">About</a><a href="/methodology">Methodology</a></div>
-      <div><a href="/mcp">MCP setup</a><a href="/archive">Archive</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
+      <div><a href="/connect">MCP setup</a><a href="/archive">Archive</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
       <div><a href="${COMPANY_URL}">aixcyber.com</a><a href="${COMPANY_LINKEDIN}">LinkedIn</a><a href="/sitemap.xml">Sitemap</a><a href="/llms.txt">llms.txt</a></div>
     </nav>
   </div></footer>`;
@@ -271,8 +276,13 @@ a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-inde
     <form class="hs" action="/search" method="get" role="search" data-typeahead data-header-search>
       ${ICON_SEARCH}<input type="search" name="q" placeholder="Search tools" aria-label="Search tools" autocomplete="off" />
     </form>
-    <div class="act"><a class="btn" href="/submit">Submit a listing</a><a class="btn k" href="/mcp">Connect an agent</a></div>
+    <div class="act"><a class="btn" href="/submit">Submit a listing</a><a class="btn k" href="/connect">Connect an agent</a></div>
   </div></header>`;
+
+  const pagesCssBlock = opts.pagesCss ? PAGES_CSS : '';
+  const pagesScripts = opts.pagesJs
+    ? `<script src="/aiskimo-pages.js" defer></script>\n<script src="/aiskimo-nav.js" defer></script>`
+    : `<script src="/aiskimo-nav.js" defer></script>`;
 
   if (isHomeShell) {
     return `<!doctype html>
@@ -298,7 +308,7 @@ a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-inde
   <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
   <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
   ${fontPreload}
-  <style>${DESIGN_CSS}${overflowCss}${extraCss}</style>
+  <style>${DESIGN_CSS}${overflowCss}${pagesCssBlock}${extraCss}</style>
   ${jsonLd}
 </head>
 <body>
@@ -310,6 +320,7 @@ a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-inde
 </div>
 ${toolsBoot}
 <script src="/aiskimo-ui.js" defer></script>
+${pagesScripts}
 <!--cf-web-analytics-->
 </body>
 </html>`;
@@ -361,7 +372,7 @@ ${toolsBoot}
       <div class="top-spacer"></div>
       <div class="top-actions">
         <a class="btn-ghost top-submit" href="/submit">Submit a listing</a>
-        <a class="btn-ink hov-dark top-connect" href="/mcp">Connect an agent</a>
+        <a class="btn-ink hov-dark top-connect" href="/connect">Connect an agent</a>
       </div>
     </div>
   </header>
@@ -377,7 +388,7 @@ ${toolsBoot}
   <nav class="bottom-nav" aria-label="Mobile">
     <a href="/" class="${opts.active === 'home' ? 'on' : ''}">Home</a>
     <a href="/directory" class="${opts.active === 'directory' || opts.active === 'listing' ? 'on' : ''}">Directory</a>
-    <a href="/mcp" class="${opts.active === 'mcp' ? 'on' : ''}">Connect</a>
+    <a href="/connect" class="${opts.active === 'mcp' ? 'on' : ''}">Connect</a>
     <a href="/submit" class="${opts.active === 'submit' ? 'on' : ''}">Submit</a>
     <a href="/methodology" class="${opts.active === 'methodology' || opts.active === 'privacy' ? 'on' : ''}">Docs</a>
   </nav>

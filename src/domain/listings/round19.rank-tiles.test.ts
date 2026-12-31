@@ -150,11 +150,14 @@ describe('Round 19 ranking credibility', () => {
     const listings = [bedrock, mid, top];
 
     const tileOrder = (html: string) => {
-      const mosaicStart = html.search(/class="mos(\s|")/);
-      expect(mosaicStart).toBeGreaterThan(-1);
-      const mosaic = html.slice(mosaicStart);
-      const hrefs = [...mosaic.matchAll(/\/tools\/([a-z0-9-]+)\/safety/g)].map((m) => m[1]!);
-      // First occurrence of each slug in mosaic order.
+      const gridStart = html.search(/class="(mos(\s|")|ug")/);
+      expect(gridStart).toBeGreaterThan(-1);
+      const grid = html.slice(gridStart);
+      const hrefs = [
+        ...grid.matchAll(/\/tools\/([a-z0-9-]+)\/safety/g),
+        ...grid.matchAll(/\/l\/([a-z0-9-]+)/g),
+      ].map((m) => m[1]!);
+      // First occurrence of each slug in grid order.
       const seen = new Set<string>();
       const order: string[] = [];
       for (const slug of hrefs) {

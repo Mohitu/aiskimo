@@ -143,6 +143,7 @@ import {
   renderNotFound,
   renderAbout,
   renderArchive,
+  renderConnect,
   renderMcp,
   renderPrivacy,
   renderSafetyFragment,
@@ -390,7 +391,12 @@ function toLead(body: Record<string, unknown>): ReviewLeadSubmission & {
   return {
     name: String(body.name ?? ''),
     email: String(body.email ?? ''),
-    company: body.company ? String(body.company) : undefined,
+    // Design form uses name="url" for Tool URL; API historically used company.
+    company: body.company
+      ? String(body.company)
+      : body.url
+        ? String(body.url)
+        : undefined,
     message: body.message ? String(body.message) : undefined,
     listingSlug: body.listingSlug ? String(body.listingSlug) : undefined,
     source: body.source as ReviewLeadSubmission['source'],
@@ -610,6 +616,7 @@ export default {
         path === '/about' ||
         path === '/submit' ||
         path === '/mcp' ||
+        path === '/connect' ||
         path === '/sitemap.xml' ||
         path.startsWith('/sitemaps/') ||
         path === '/llms.txt' ||
@@ -1585,7 +1592,11 @@ export default {
           return secure(res);
         }
         if (path === '/mcp') {
-          const res = page(renderMcp(pub), 200, 300);
+          // Design v4: connect page owns this surface; keep /mcp working via 301.
+          return secure(Response.redirect(`${pub}/connect`, 301));
+        }
+        if (path === '/connect') {
+          const res = page(renderConnect(pub), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -2301,7 +2312,7 @@ export default {
 <li><strong>Publisher</strong> : company or maintainer identity is clear enough to contact.</li>
 </ul></section>
 <section class="section"><h2>Automate</h2>
-<p class="lead">Use <a href="/mcp">MCP</a> <code>lookup</code> / <code>search</code> for full check evidence, or <code>GET /api/trust/check-before-install?url=</code> for a single pass/caution/block/unknown verdict (not the full S1–S7 / T1–T6 suite). Weights: <a href="/methodology">methodology</a>.</p></section>`,
+<p class="lead">Use <a href="/connect">MCP</a> <code>lookup</code> / <code>search</code> for full check evidence, or <code>GET /api/trust/check-before-install?url=</code> for a single pass/caution/block/unknown verdict (not the full S1–S7 / T1–T6 suite). Weights: <a href="/methodology">methodology</a>.</p></section>`,
           ],
           '/threat-gauge': [
             'Threat gauge',
@@ -2323,7 +2334,7 @@ export default {
 <pre class="evidence">GET ${pub}/api/trust/check-before-install?url=https://example.com</pre>
 <p class="muted" style="margin-top:.75rem">Or <code>?slug=chatgpt</code> when you already know the listing slug.</p></section>
 <section class="section"><h2>MCP</h2>
-<p class="lead">Install from <a href="/mcp">/mcp</a> and call <code>aiskimo_check_before_install</code> with a URL or slug.</p></section>
+<p class="lead">Install from <a href="/connect">/connect</a> and call <code>aiskimo_check_before_install</code> with a URL or slug.</p></section>
 <section class="section"><h2>Verdicts</h2>
 <ul class="limitations">
 <li><strong>block</strong> : High concern or hard fail signals; do not install on that evidence alone.</li>
@@ -2350,6 +2361,7 @@ export default {
           '/terms',
           '/about',
           '/mcp',
+          '/connect',
           '/submit',
           '/checked',
           '/agent-security',

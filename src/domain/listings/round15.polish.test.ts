@@ -105,7 +105,8 @@ describe('Round 15 topFindings + ranking', () => {
     expect(home).not.toContain('TOP BY SECURITY');
     expect(home).not.toContain('Top by security');
     const listingPage = renderListing('https://aiskimo.com', scanned, [scanned]);
-    expect(listingPage).toContain('TOP BY TRUST');
+    expect(listingPage).toContain('What we found');
+    expect(listingPage).toContain('Similar tools');
     expect(listingPage).not.toContain('TOP BY SECURITY');
   });
 

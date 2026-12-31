@@ -217,8 +217,9 @@ describe('Round 22 directory and sidebar', () => {
       page: 1,
       total: listings.length,
     });
-    expect(use).toContain('class="mos list"');
-    expect(use).toContain('class="tile');
+    // Design v4 use-case uses .ug grid of .tt tiles (not directory mosaic).
+    expect(use).toContain('class="ug"');
+    expect(use).toMatch(/class="tile[^"]*\btt\b/);
   });
 
   it('keeps featured home mosaic on 12-col .pN (not list auto-fill)', () => {

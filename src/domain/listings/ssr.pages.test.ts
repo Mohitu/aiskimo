@@ -66,7 +66,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toMatch(/AIskimo|Aiskimo/);
     expect(html).toContain('AI×CYBER');
     expect(html).toContain('Connect an agent');
-    expect(html).toContain('href="/mcp"');
+    expect(html).toContain('href="/connect"');
     expect(html).toContain('href="/archive"');
     expect(html).toContain('href="/directory"');
     expect(html).toContain('href="/threat-gauge"');
@@ -83,20 +83,21 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).not.toContain('IBM Plex');
   });
 
-  it('listing page shows dual scores and deeper-review CTA', () => {
+  it('listing page shows dual scores and safety report CTA', () => {
     const listing = sampleListing();
     const html = renderListing('https://aiskimo.com', listing, [listing]);
-    expect(html).toContain('Security breakdown');
-    expect(html).toContain('Trust breakdown');
-    expect(html).toContain('Request a deeper security review');
-    expect(html).toContain('/methodology');
-    expect(html).toContain('hello@aixcyber.com');
+    expect(html).toContain('>Security</span>');
+    expect(html).toContain('>Trust</span>');
+    expect(html).toContain('What we found');
+    expect(html).toContain('View safety report');
+    expect(html).toContain(`/tools/${listing.slug}/safety`);
     expect(html).toContain('security score and trust score | AIskimo');
   });
 
   it('methodology and badge keep product credit', () => {
     expect(renderMethodology('https://aiskimo.com')).toContain('aixcyber.com');
-    expect(renderMethodology('https://aiskimo.com')).toContain('hello@aixcyber.com');
+    expect(renderMethodology('https://aiskimo.com')).toContain('How scoring works');
+    expect(renderHome('https://aiskimo.com', [sampleListing()])).toContain('hello@aixcyber.com');
     const svg = renderBadgeSvg(sampleListing());
     expect(svg).toContain('Security checked by');
     expect(svg).toContain('AI×CYBER');
@@ -122,7 +123,8 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('/api/trust/listings.json');
     expect(html).toContain('/archive');
     expect(html).toContain('/api/mcp');
-    expect(html).toContain('com.aiskimo/trust-index');
+    expect(html).toContain('/server.json');
+    expect(html).toContain('aiskimo.com/api/mcp');
     expect(html).not.toContain('npx -y aiskimo-mcp');
     expect(html).toContain('Listed on:');
     expect(html).toContain('fazier.com');

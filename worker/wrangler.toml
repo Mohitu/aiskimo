@@ -38,6 +38,7 @@ run_worker_first = [
   "/mcp",
   "/mcp/sse",
   "/mcp/sse/*",
+  "/connect",
   "/archive",
   "/archive/*",
   "/agent-security",

@@ -108,7 +108,7 @@ describe('Post-launch SEO fixes', () => {
   it('trims search HTML and lazy-loads tools details', () => {
     const many = Array.from({ length: 80 }, (_, i) => fullListing(i + 1));
     const html = renderSearch('https://aiskimo.com', many, { query: 'tool' });
-    expect(html).toContain(`Showing the top ${SEARCH_RENDER_LIMIT}`);
+    expect(html).toContain(`showing top ${SEARCH_RENDER_LIMIT}`);
     expect(html).toContain('__AISKIMO_TOOLS_SRC__');
     expect(html).toContain('/api/trust/tools-ui.json?slugs=');
     const lite = toolsBootstrapScript(toolsPayloadFromListings(many.slice(0, 10), { lite: true }));

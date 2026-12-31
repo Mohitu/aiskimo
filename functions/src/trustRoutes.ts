@@ -161,7 +161,12 @@ function formToLead(body: Record<string, unknown>): ReviewLeadSubmission {
   return {
     name: String(body.name ?? ''),
     email: String(body.email ?? ''),
-    company: body.company ? String(body.company) : undefined,
+    // Design form uses name="url" for Tool URL; API historically used company.
+    company: body.company
+      ? String(body.company)
+      : body.url
+        ? String(body.url)
+        : undefined,
     message: body.message ? String(body.message) : undefined,
     listingSlug: body.listingSlug ? String(body.listingSlug) : undefined,
     source: (body.source as ReviewLeadSubmission['source']) || undefined,

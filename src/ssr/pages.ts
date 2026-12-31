@@ -21,6 +21,7 @@ import {
 } from '@/domain/listings/seoIndexability';
 import {
   toolTypeForListing,
+  toolTypeLabel,
   TOOL_TYPE_COLORS,
 } from '@/domain/listings/toolTypes';
 import type { Listing } from '@/domain/listings/types';
@@ -33,12 +34,17 @@ import {
   useTagTitle,
 } from '@/domain/listings/useTags';
 import { METHODOLOGY } from '@/domain/trust/methodology';
-import type { CheckResult, DualTrustReport, PillarScore } from '@/domain/trust/types';
+import type { CheckResult, DualTrustReport } from '@/domain/trust/types';
+import {
+  CONNECT_BODY,
+  METHODOLOGY_BODY,
+  NOT_FOUND_BODY,
+  SUBMIT_BODY,
+} from '@/ssr/designV4Bodies';
 import {
   COMPANY_LINKEDIN,
   COMPANY_URL,
   CONTACT_EMAIL,
-  color,
   escapeHtml,
   layout,
   stripEmDashes,
@@ -55,28 +61,13 @@ import {
   heroTagWallHtml,
   ICON_SEARCH,
   orderForTagArch,
+  statusPillHtml,
   typeFilterHtml,
 } from '@/ssr/designComponents';
 import { toolsBootstrapScript, toolsPayloadFromListings } from '@/ssr/toolsPayload';
 import { SAFETY_REPORT_CSS } from '@/ssr/safetyReportCss';
 import { renderSafetyReportBody } from '@/ssr/safetyReportPage';
-import { CHECK_TITLES, qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
-
-function scoreCard(title: string, pillar: PillarScore | undefined): string {
-  const band = pillar?.band ?? 'unscored';
-  const num = pillar?.score == null ? 'Not scored yet' : String(pillar.score);
-  const denom =
-    pillar?.score == null
-      ? ''
-      : `<span style="font-size:1rem;font-weight:500;color:${color.textMuted}">/100</span>`;
-  return `<div class="score ${band}">
-    <div class="label">${escapeHtml(title)}</div>
-    <div class="num">${escapeHtml(num)}${denom}</div>
-    <div class="band">${escapeHtml(band)}</div>
-    <p class="muted" style="margin:.6rem 0 0;font-size:.9rem">${escapeHtml(pillar?.summary ?? 'Not scored yet.')}</p>
-    <p class="faint" style="margin:.35rem 0 0;font-size:.8rem;font-family:var(--mono, 'JetBrains Mono', monospace)">${pillar ? `${pillar.points}/${pillar.maxPoints} points` : ''}</p>
-  </div>`;
-}
+import { CHECK_TITLES } from '@/domain/trust/types';
 
 function isRateLimitEvidence(key: string, value: unknown): boolean {
   if (/429|rate.?limit/i.test(key)) return true;
@@ -91,40 +82,6 @@ function evidenceLooksRateLimited(evidence: Record<string, unknown>): boolean {
   return Object.entries(evidence).some(([k, v]) => isRateLimitEvidence(k, v));
 }
 
-function formatEvidence(evidence: Record<string, unknown>): string {
-  const entries = Object.entries(evidence ?? {}).filter(([key, value]) => !isRateLimitEvidence(key, value));
-  if (evidenceLooksRateLimited(evidence ?? {})) {
-    return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">Check not completed (rate limited); will retry.</p>`;
-  }
-  if (!entries.length) return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">No extra evidence stored.</p>`;
-  const items = entries
-    .map(([key, value]) => {
-      let shown: string;
-      if (value == null) shown = 'Unknown';
-      else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-        shown = String(value);
-      } else if (Array.isArray(value)) {
-        shown = value
-          .map((v) => (typeof v === 'string' ? v : JSON.stringify(v)))
-          .slice(0, 12)
-          .join(', ');
-        if (value.length > 12) shown += '…';
-      } else {
-        shown = JSON.stringify(value);
-      }
-      // Never echo raw 429 / rate-limit blobs into the page.
-      if (/429|rate\s*limit/i.test(shown)) return '';
-      const label = key.replace(/_/g, ' ');
-      return `<li><span class="ev-key">${escapeHtml(label)}</span> <span class="ev-val">${escapeHtml(shown.slice(0, 400))}</span></li>`;
-    })
-    .filter(Boolean)
-    .join('');
-  if (!items) {
-    return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">Check not completed (rate limited); will retry.</p>`;
-  }
-  return `<ul class="evidence-list">${items}</ul>`;
-}
-
 /** Humanize incomplete / rate-limit summaries on listing & safety pages. */
 export function displayCheckSummary(c: CheckResult): string {
   if (c.evidence?.incomplete === true || evidenceLooksRateLimited(c.evidence ?? {})) {
@@ -137,25 +94,6 @@ export function displayCheckSummary(c: CheckResult): string {
     return 'Check not completed (rate limited); will retry.';
   }
   return c.summary;
-}
-
-function checkBlock(c: CheckResult): string {
-  const title = CHECK_TITLES[c.id] ?? c.id;
-  const summary = displayCheckSummary(c);
-  const rateLimited = /rate limited/i.test(summary) || evidenceLooksRateLimited(c.evidence ?? {});
-  const statusLabel =
-    c.evidence?.incomplete === true || rateLimited || summary.startsWith('Check not completed')
-      ? 'unknown'
-      : c.status;
-  return `<article class="check">
-    <header>
-      <strong>${escapeHtml(title)}</strong>
-      <span class="status ${statusLabel}">${statusLabel} · ${c.points}/${c.maxPoints}</span>
-    </header>
-    <p style="margin:.4rem 0 0">${escapeHtml(summary)}</p>
-    <p class="muted" style="margin:.35rem 0 0;font-size:.85rem">${escapeHtml(c.scoringNote)}</p>
-    ${formatEvidence(c.evidence)}
-  </article>`;
 }
 
 /** Weak trailing words that look broken when an ellipsis follows (e.g. "to…"). */
@@ -549,7 +487,7 @@ function deeperReviewCta(listing?: Listing): string {
         <label class="hp" aria-hidden="true" style="position:absolute;left:-9999px;height:1px;width:1px;overflow:hidden">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
         <label>Name<input type="text" name="name" autocomplete="name" required minlength="2" /></label>
         <label>Email<input type="email" name="email" autocomplete="email" required /></label>
-        <label class="wd">Tool URL<input type="url" name="company" placeholder="https://" /></label>
+        <label class="wd">Tool URL<input type="url" name="url" placeholder="https://" /></label>
         <label class="wd">Message<textarea name="message" required></textarea></label>
         <label class="wd ck"><input type="checkbox" name="consent" value="yes" required /><span>I agree that AIskimo and AI×CYBER may store my contact details and message to follow up on this request.</span></label>
         <div class="wd fb"><button class="btn bl" type="submit">Contact us</button><p>We'll follow up from ${CONTACT_EMAIL}. No automated emails.</p></div>
@@ -597,18 +535,6 @@ function homeRightRail(listings: Listing[]): string {
       <p>Search agents by capability</p>
     </div>
   `;
-}
-
-function directoryTabs(active: 'directory' | 'mcp' | 'methodology' | 'submit'): string {
-  const item = (href: string, label: string, on: boolean) =>
-    `<a href="${href}" class="${on ? 'on' : ''}">${escapeHtml(label)}</a>`;
-  return `<nav class="tabs" aria-label="Directory">
-    ${item('/directory', 'Directory', active === 'directory')}
-    ${item('/category/mcp', 'MCP', active === 'mcp')}
-    ${item('/methodology', 'Methodology', active === 'methodology')}
-    ${item('/submit', 'Submit', active === 'submit')}
-    <span class="meta">AIskimo · AI×CYBER</span>
-  </nav>`;
 }
 
 /** Home featured mosaic size (Round 21 bento). */
@@ -778,23 +704,32 @@ export function renderSearch(
   const ranked = sortByTrustScore(listings.filter((l) => l.status === 'published'));
   const shown = ranked.slice(0, SEARCH_RENDER_LIMIT);
   const truncated = ranked.length > shown.length;
+  const empty = shown.length === 0;
+  const rows = shown
+    .map((l) => {
+      const ty = toolTypeForListing(l);
+      const t = l.trust?.trust.score;
+      const s = l.trust?.security.score;
+      const hay = `${l.name} ${l.description} ${l.categories.join(' ')} ${toolTypeLabel(ty)}`.toLowerCase();
+      return `<li class="${ty}" data-ty="${ty}" data-h="${escapeHtml(hay)}"><a href="/l/${encodeURIComponent(l.slug)}"><i></i><div class="sn"><strong>${escapeHtml(l.name)}</strong><span>${escapeHtml(stripEmDashes(l.description || ''))}</span></div><span class="chip">${escapeHtml(toolTypeLabel(ty))}</span>${statusPillHtml(l)}<dl><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl></a></li>`;
+    })
+    .join('');
+  const top3 = sortByTrustScore(
+    listings.filter((l) => l.status === 'published' && l.trust?.trust.score != null),
+  ).slice(0, 3);
   const body = `
-    ${directoryTabs('directory')}
-    ${masthead({
-      kicker: 'Search · AIskimo',
-      title: q ? `Results for “${q}”` : 'Search the Trust Index',
-      lede: q
-        ? `${ranked.length} matching listing(s), ranked by trust score.${truncated ? ` Showing the top ${shown.length}.` : ''}`
-        : 'Search by name, description, category, or use-case tag.',
-    })}
-    ${heroSearch({ query: q, inputId: 'hero-q-search' })}
-    ${useChipsRow()}
-    <section class="section mosaic-section">
-      <h2>${q ? 'Matches' : 'Browse'}</h2>
-      <div style="margin-top:16px">${mosaicGrid(shown, origin, 0, 'list')}</div>
-      ${truncated ? `<p class="muted" style="margin-top:16px">Showing ${shown.length} of ${ranked.length}. Refine your query to narrow results.</p>` : ''}
-    </section>
-  `;
+<section class="shd"><h1 class="vh">Search results</h1>
+<form class="sf" role="search" action="/search" method="get"><div class="sb">${ICON_SEARCH}<input type="search" name="q" value="${escapeHtml(q)}" placeholder="Search name, description, category, or tags" aria-label="Search name, description, category, or tags" autocomplete="off"><button class="btn bl" type="submit">Search</button></div></form>
+<div class="shr"><p><b data-n>${shown.length}</b> <span data-w>${shown.length === 1 ? 'result' : 'results'}</span> for “<span data-q>${escapeHtml(q || 'everything')}</span>”${truncated ? ` · showing top ${shown.length}` : ''}</p>
+<div class="key" role="group" aria-label="Filter by type"><button type="button" data-f="all" aria-pressed="true">All <em>${shown.length}</em></button>${['agent','code','mcp','plat','data','sec','media','prod'].map((k) => {
+  const n = shown.filter((l) => toolTypeForListing(l) === k).length;
+  return `<button type="button" class="${k}" data-f="${k}" aria-pressed="false"><i></i>${escapeHtml(toolTypeLabel(k as ReturnType<typeof toolTypeForListing>))} <em>${n}</em></button>`;
+}).join('')}</div></div>
+<div data-res${empty ? ' class="hide"' : ''}><ul class="card srl">${rows}</ul></div>
+<section class="em0${empty ? '' : ' hide'}" data-empty><div class="emb" aria-hidden="true"><i class="agent"></i><i class="code"></i><i class="gap"></i><i class="mcp"></i><i class="data"></i></div><h2>Nothing matches “<span data-q2>${escapeHtml(q)}</span>”</h2><p>Check the spelling, try a broader word, or browse by use case.</p>
+<nav class="use" aria-label="Use cases"><a href="/use/programming">Programming</a><a href="/use/security">Security</a><a href="/use/research">Research</a><a href="/use/data">Data</a><a href="/use/productivity">Productivity</a><a href="/submit">Submit a listing</a></nav>
+${top3.length ? `<p class="nt2">Highest scoring tools</p><div class="g3t">${top3.map((l) => designTileHtml(l, origin, 1, { mode: 'list' })).join('')}</div>` : ''}
+</section></section>`;
   return layout({
     title: q ? `Search “${q}” | AIskimo` : 'Search | AIskimo',
     description: q
@@ -807,6 +742,10 @@ export function renderSearch(
     noindex: true,
     machineReadable: false,
     shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     toolsBootstrap: shown.length
       ? toolsBootstrapScript(toolsPayloadFromListings(shown, { lite: true }), {
           lazySlugs: shown.map((l) => l.slug),
@@ -832,26 +771,29 @@ export function renderUseTag(
   const rankOffset = (opts.page - 1) * pageSize;
   const title = useTagTitle(tag);
   const label = USE_TAG_LABELS[tag];
+  const tiles = listings
+    .map((l, i) => {
+      const rank = rankOffset + i + 1;
+      const ty = toolTypeForListing(l);
+      const t = l.trust?.trust.score;
+      const s = l.trust?.security.score;
+      const top3 = opts.page === 1 && i < 3 ? ' t3' : '';
+      return `<article class="tile me tt ${ty}${top3}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">#${rank}</span><h3><a class="open" href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
+    })
+    .join('');
   const body = `
-    ${directoryTabs('directory')}
-    ${masthead({
-      kicker: 'Use case · AIskimo',
-      title,
-      lede: `${opts.total} tools tagged for ${escapeHtml(label).toLowerCase()}, ranked by trust score.${pages > 1 ? ` Page ${opts.page} of ${pages}.` : ''}`,
-    })}
-    ${heroSearch({ inputId: `hero-q-use-${tag}` })}
-    ${useChipsRow(tag)}
-    <section class="section mosaic-section">
-      <h2>${escapeHtml(label)}</h2>
-      <div style="margin-top:16px">${mosaicGrid(listings, origin, rankOffset, 'list')}</div>
-      ${paginationNav({
-        page: opts.page,
-        total: opts.total,
-        pageSize,
-        hrefForPage: (p) => useTagPagePath(tag, p),
-      })}
-    </section>
-  `;
+<a class="bk" href="/"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Home</a>
+<header class="tp"><div><p class="eye">USE CASE</p><h1>${escapeHtml(title)}</h1><p class="sub">${escapeHtml(label)} tools, agents and MCP servers, ranked by Trust Score, then Security Score. Tools with limited evidence come last.${pages > 1 ? ` Page ${opts.page} of ${pages}.` : ''}</p></div></header>
+${typeFilterPills()}
+<p class="cnt" data-cnt>${opts.total.toLocaleString('en-US')} tools</p>
+<div class="ug">${tiles || '<p class="nt2">No tools in this use case yet.</p>'}</div>
+${paginationNav({
+  page: opts.page,
+  total: opts.total,
+  pageSize,
+  hrefForPage: (p) => useTagPagePath(tag, p),
+})}
+`;
   const empty = opts.total === 0;
   return layout({
     title:
@@ -865,6 +807,11 @@ export function renderUseTag(
     active: 'home',
     noindex: opts.noindex || empty,
     machineReadable: false,
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
@@ -908,99 +855,82 @@ export function safetyAnswerSentence(listing: Listing): string {
 
 export function renderListing(origin: string, listing: Listing, pool: Listing[]): string {
   const report = listing.trust;
-  const alts = findAlternatives(listing, pool);
+  const alts = findAlternatives(listing, pool, 6);
   const checked = formatHumanDate(report?.checkedAt);
-  const changed = formatHumanDate(report?.lastChangedAt || report?.checkedAt);
   const label = report?.labelText ?? 'Not checked';
   const coverage = report?.coverage;
-  const securityChecks = (report?.checks ?? []).filter((c) => c.pillar === 'security');
-  const trustChecks = (report?.checks ?? []).filter((c) => c.pillar === 'trust');
-  const badgeEligible = qualifiesForSecurityCheckedBadge(report);
-  const secMeta =
-    report?.security.score == null ? 'Not scored yet' : `${report.security.score}/100`;
-  const truMeta = report?.trust.score == null ? 'Not scored yet' : `${report.trust.score}/100`;
+  const type = toolTypeForListing(listing);
+  const typeLabel = toolTypeLabel(type);
+  const trust = report?.trust.score;
+  const sec = report?.security.score;
+  const trustDisp = trust == null ? 'n/a' : String(Math.round(trust));
+  const secDisp = sec == null ? 'n/a' : String(Math.round(sec));
+  const trustV = trust == null ? 0 : Math.round(trust);
+  const secV = sec == null ? 0 : Math.round(sec);
+  const letter = escapeHtml((listing.name.trim().charAt(0) || '?').toUpperCase());
+  const covPct = coverage == null ? 0 : Math.round(coverage);
+  const scannedHost = (() => {
+    try {
+      return new URL(listing.url).hostname;
+    } catch {
+      return listing.host || 'site';
+    }
+  })();
+  const passN = (report?.checks ?? []).filter((c) => c.status === 'pass').length;
+  const warn = (report?.checks ?? []).filter((c) => c.status === 'warn');
+  const unknownN = (report?.checks ?? []).filter(
+    (c) => c.status === 'unknown' || c.status === 'skip' || c.evidence?.incomplete === true,
+  ).length;
+  const unknownChecks = (report?.checks ?? []).filter(
+    (c) => c.status === 'unknown' || c.status === 'skip' || c.evidence?.incomplete === true,
+  );
+  const rateLimitedFinding = unknownChecks.find((c) =>
+    /rate limited|429/i.test(displayCheckSummary(c)),
+  );
+  const findings = [
+    passN
+      ? `<li class="pass"><i></i><div><strong>${passN} check${passN === 1 ? '' : 's'} passed</strong><span>${escapeHtml(stripEmDashes(warn[0] ? displayCheckSummary(warn[0]) : 'Automated checks with public evidence.'))}</span></div></li>`
+      : '',
+    warn[0]
+      ? `<li class="warn"><i></i><div><strong>${escapeHtml(stripEmDashes(CHECK_TITLES[warn[0].id] || 'Needs attention'))}</strong><span>${escapeHtml(stripEmDashes(displayCheckSummary(warn[0])))}</span></div></li>`
+      : '',
+    unknownN
+      ? `<li class="unknown"><i></i><div><strong>${unknownN} check${unknownN === 1 ? '' : 's'} could not be verified</strong><span>${escapeHtml(stripEmDashes(rateLimitedFinding ? displayCheckSummary(rateLimitedFinding) : 'Left out of the score until we can check them.'))}</span></div></li>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('');
+  const catLinks = listing.categories
+    .slice(0, 4)
+    .map(
+      (c) =>
+        `<a href="/category/${encodeURIComponent(c)}">${escapeHtml(categoryDisplayName(c))}</a>`,
+    )
+    .join('');
+  const similar = alts
+    .map((l) => {
+      const ty = toolTypeForListing(l);
+      const t = l.trust?.trust.score;
+      const s = l.trust?.security.score;
+      return `<article class="tile me tt ${ty}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">${escapeHtml(toolTypeLabel(ty))}</span><h3><a class="open" href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
+    })
+    .join('');
+  const secMeta = sec == null ? 'Not scored yet' : `${Math.round(sec)}/100`;
+  const truMeta = trust == null ? 'Not scored yet' : `${Math.round(trust)}/100`;
   const base = origin.replace(/\/$/, '');
   const listingUrl = `${base}/l/${listing.slug}`;
+  const extIcon = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V12.5H12.5V10M9 3H13V7M13 3 7.5 8.5"></path></svg>`;
 
   const body = `
-    <p class="muted" style="margin:0;font-size:13px"><a href="/directory">Directory</a> / ${escapeHtml(listing.kind)}</p>
-    ${masthead({
-      kicker: `${listing.kind} · AIskimo`,
-      title: listing.name,
-      lede: escapeHtml(listing.description),
-      actions: `
-        <a class="btn-primary" href="${escapeHtml(listing.url)}" rel="noopener nofollow">Visit site</a>
-        ${listing.githubUrl ? `<a class="btn-ghost" href="${escapeHtml(listing.githubUrl)}" rel="noopener">GitHub</a>` : ''}
-        <a class="btn-ghost" href="/alternatives/${encodeURIComponent(listing.slug)}">Alternatives</a>
-        <a class="btn-ghost" href="/tools/${encodeURIComponent(listing.slug)}/safety">Is it safe?</a>
-        ${badgeEligible ? `<a class="btn-ghost" href="/badge/${encodeURIComponent(listing.slug)}.svg">Embed badge</a>` : ''}
-      `,
-    })}
-    <div class="pills">
-      <span class="pill">${escapeHtml(label)}${report?.stale ? ' · Stale' : ''}</span>
-      <span class="pill">Coverage ${coverage ?? 'Unknown'}%</span>
-      ${listing.categories
-        .map(
-          (c) =>
-            `<a class="pill" href="/category/${encodeURIComponent(c)}">${escapeHtml(categoryDisplayName(c))}</a>`,
-        )
-        .join('')}
-      ${listing.builtWith
-        .map((b) => `<a class="pill" href="/built-with/${encodeURIComponent(b)}">built with ${escapeHtml(b)}</a>`)
-        .join('')}
-    </div>
-
-    <div class="scores">
-      ${scoreCard('Security Score', report?.security)}
-      ${scoreCard('Trust Score', report?.trust)}
-    </div>
-    <p class="faint" style="font-family:'JetBrains Mono',monospace;font-size:12px;margin:0">Last checked ${escapeHtml(checked)} · Last changed ${escapeHtml(changed)} · methodology v${escapeHtml(report?.version ?? 'Unknown')} · <a href="/methodology">How scoring works</a></p>
-    ${
-      badgeEligible
-        ? `<p class="muted" style="font-size:13px">Embed: <code>&lt;a href="${listingUrl}"&gt;&lt;img alt="Security checked by AIskimo" src="${base}/badge/${escapeHtml(listing.slug)}.svg" /&gt;&lt;/a&gt;</code></p>`
-        : '<p class="muted" style="font-size:13px">Security-checked badge is available only for Strong or Good listings that are not stale.</p>'
-    }
-
-    <section class="section">
-      <h2>Security breakdown</h2>
-      <p class="lead">Technical signals only. Each point traces to evidence below.</p>
-      <div style="margin-top:14px">${securityChecks.map(checkBlock).join('') || '<p class="muted">No security checks stored yet.</p>'}</div>
-    </section>
-
-    <section class="section">
-      <h2>Trust breakdown</h2>
-      <p class="lead">Privacy and transparency signals.</p>
-      <div style="margin-top:14px">${trustChecks.map(checkBlock).join('') || '<p class="muted">No trust checks stored yet.</p>'}</div>
-    </section>
-
-    <section class="section">
-      <h2>What we did not check</h2>
-      <ul class="limitations">
-        ${(report?.limitations ?? []).map((l) => `<li>${escapeHtml(l)}</li>`).join('')}
-      </ul>
-    </section>
-
-    <section class="section">
-      <h2>Alternatives by score</h2>
-      <p class="lead">Same category or kind, ranked by Security then Trust, not votes.</p>
-      <div style="margin-top:16px">${mosaicGrid(alts, origin)}</div>
-    </section>
-
-    <section class="section" id="dispute">
-      <h2>Dispute or correct this result</h2>
-      <p class="lead">Think evidence is wrong or outdated? Tell us. Stored privately, no automated emails.</p>
-      <form class="form" method="post" action="/api/trust/disputes" style="margin-top:14px">
-        <input type="hidden" name="listingSlug" value="${escapeHtml(listing.slug)}" />
-        <label>Name<input name="name" /></label>
-        <label>Email<input name="email" type="email" /></label>
-        <label>What should change?<textarea name="message" required rows="4"></textarea></label>
-        <button class="btn-primary" type="submit">Submit correction</button>
-        <p class="muted" style="margin:0;font-size:.8rem">Contact <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
-      </form>
-    </section>
-
-    ${deeperReviewCta(listing)}
-  `;
+<a class="bk" href="/directory"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Directory</a>
+<section class="lh"><div class="ld"><div class="ib ${type}" aria-hidden="true">${letter}</div><div class="lt"><p class="eye">${escapeHtml(typeLabel.toUpperCase())}${listing.categories[0] ? ` · ${escapeHtml(categoryDisplayName(listing.categories[0]).toUpperCase())}` : ''}</p><h1>${escapeHtml(listing.name)}</h1><p class="sub">${escapeHtml(stripEmDashes(listing.description))}</p>
+<div class="tb2"><a class="btn bl" href="${escapeHtml(listing.url)}" target="_blank" rel="noopener">Visit website ${extIcon}</a>${listing.githubUrl ? `<a class="btn" href="${escapeHtml(listing.githubUrl)}" target="_blank" rel="noopener">GitHub repo ${extIcon}</a>` : ''}</div>
+<nav class="cats" aria-label="Categories">${catLinks}</nav></div></div>
+<dl class="strip"><div><dt>Type</dt><dd>${escapeHtml(typeLabel)}</dd></div><div><dt>Coverage</dt><dd>${covPct}%</dd></div><div><dt>Last checked</dt><dd>${escapeHtml(checked)}</dd></div><div><dt>Address scanned</dt><dd>${escapeHtml(scannedHost)}</dd></div></dl></section>
+<div class="l2"><section class="wd2 ws" aria-label="Scores"><div class="rgs"><div class="rb"><div class="slab ${type}" style="--v:${trustV}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div>${statusPillHtml(listing)}</div><div class="rb"><div class="slab sc${sec == null ? ' none' : ''}" style="--v:${secV}"><span>Security</span><b>${escapeHtml(secDisp)}</b></div>${statusPillHtml(listing)}</div></div><div class="cov "><div class="covh"><span>Evidence</span><b>${covPct}% coverage</b></div><div class="bar" role="img" aria-label="Evidence coverage ${covPct} percent. Below 60 percent is limited evidence."><i style="width:${covPct}%"></i><u></u></div></div></section>
+<section class="wd2 wf"><div class="wh"><h2>What we found</h2><p>${(report?.checks ?? []).length || 13} checks</p></div><ul class="ls f3">${findings || '<li class="unknown"><i></i><div><strong>Not checked yet</strong><span>Scores appear after the first scan.</span></div></li>'}</ul><a class="btn bl big" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a></section></div>
+<section class="alts"><div class="sh"><div><h2>Similar tools</h2><p>Ranked by Security Score, then Trust Score</p></div><a class="lk" href="/alternatives/${encodeURIComponent(listing.slug)}">See alternatives <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a></div><div class="g3t">${similar || '<p class="nt2">No similar tools yet.</p>'}</div></section>
+`;
 
   return layout({
     title: `${listing.name} security score and trust score | AIskimo`,
@@ -1009,7 +939,11 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
     origin,
     body,
     active: 'listing',
-    rightRail: homeRightRail(pool),
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
@@ -1248,25 +1182,30 @@ export function renderCategory(
   const path = categoryPath(category, page);
   const pages = totalPages(total, pageSize);
   const active: NavActive = category === 'mcp' ? 'mcp' : 'home';
+  const rankOffset = (page - 1) * pageSize;
+  const tiles = listings
+    .map((l, i) => {
+      const rank = rankOffset + i + 1;
+      const ty = toolTypeForListing(l);
+      const t = l.trust?.trust.score;
+      const s = l.trust?.security.score;
+      const top3 = page === 1 && i < 3 ? ' t3' : '';
+      return `<article class="tile me tt ${ty}${top3}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">#${rank}</span><h3><a class="open" href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
+    })
+    .join('');
   const body = `
-    ${directoryTabs(category === 'mcp' ? 'mcp' : 'directory')}
-    ${masthead({
-      kicker: 'Category · AIskimo',
-      title: display,
-      lede: `${total} listings in this category, ordered by Security Score.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}`,
-    })}
-    ${useChipsRow()}
-    <section class="section mosaic-section">
-      <h2>${escapeHtml(display)} listings</h2>
-      <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize, 'list')}</div>
-    </section>
-    ${paginationNav({
-      page,
-      total,
-      pageSize,
-      hrefForPage: (p) => categoryPath(category, p),
-    })}
-  `;
+<a class="bk" href="/directory"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Directory</a>
+<header class="tp"><div><p class="eye">CATEGORY</p><h1>${escapeHtml(display)}</h1><p class="sub">${total.toLocaleString('en-US')} listings in this category, ranked by Trust Score.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}</p></div></header>
+${typeFilterPills()}
+<p class="cnt" data-cnt>${total.toLocaleString('en-US')} tools</p>
+<div class="ug">${tiles || '<p class="nt2">No tools in this category yet.</p>'}</div>
+${paginationNav({
+  page,
+  total,
+  pageSize,
+  hrefForPage: (p) => categoryPath(category, p),
+})}
+`;
   const empty = total === 0;
   return layout({
     title:
@@ -1278,6 +1217,11 @@ export function renderCategory(
     active,
     noindex: opts?.noindex || empty,
     machineReadable: !empty && !opts?.noindex && page <= 1,
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
@@ -1342,81 +1286,35 @@ export function renderMethodology(
   origin: string,
   section?: 'security' | 'trust' | 'changelog' | 'all',
 ): string {
-  const security = METHODOLOGY.checks.filter((c) => c.pillar === 'security');
-  const trust = METHODOLOGY.checks.filter((c) => c.pillar === 'trust');
   const focus = section ?? 'all';
-
-  const docCheck = (c: (typeof METHODOLOGY.checks)[0]) => `
-    <article class="check">
-      <header>
-        <strong>${escapeHtml(c.title)}</strong>
-        <span class="status">${c.weight} pts · ${c.pillar}</span>
-      </header>
-      <p><strong>Checks:</strong> ${escapeHtml(c.checks)}</p>
-      <p class="muted"><strong>Does not:</strong> ${escapeHtml(c.doesNot)}</p>
-    </article>`;
-
-  const body = `
-    ${directoryTabs('methodology')}
-    ${masthead({
-      kicker: `Methodology v${METHODOLOGY.version}`,
-      title: METHODOLOGY.title,
-      lede: escapeHtml(METHODOLOGY.intro),
-    })}
-    <p class="muted" style="margin:0">${escapeHtml(METHODOLOGY.productLine)} · <a href="${COMPANY_URL}">${COMPANY_URL}</a> · <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
-
-    ${
-      focus === 'changelog'
-        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.5.0: Missing privacy/disclosure/headers and archived-alone are WARN; High concern requires a serious FAIL (no HTTPS, critical/exploited advisories, secrets, malicious/typosquat, archived+critical); soft gaps no longer dominate the High concern rate.</li><li>v0.4.0: Incomplete checks soft-cap Trust (max 90) instead of dragging it toward zero; low coverage is Limited evidence; bounded WARN/FAIL penalties; Trust stays near Security without a FAIL.</li><li>v0.3.0: Trust Score capped by evidence coverage and discounted for Security WARN/FAIL; Trust 100 requires full dual coverage with no warnings; ranking ties break on Security then coverage; advisories HTTP 429 is incomplete evidence (not a finding) with retry/backoff.</li><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
-        : ''
-    }
-    ${
-      focus === 'all' || focus === 'security' || focus === 'trust'
-        ? `<section class="section">
-      <h2>How points become scores</h2>
-      <ul class="limitations">
-        ${METHODOLOGY.scoringRules.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}
-      </ul>
-    </section>`
-        : ''
-    }
-
-    ${
-      focus === 'all' || focus === 'security'
-        ? `<section class="section">
-      <h2>Security Score</h2>
-      <p class="lead">${escapeHtml(METHODOLOGY.securityIntro)}</p>
-      <div style="margin-top:14px">${security.map(docCheck).join('')}</div>
-    </section>`
-        : ''
-    }
-
-    ${
-      focus === 'all' || focus === 'trust'
-        ? `<section class="section">
-      <h2>Trust Score</h2>
-      <p class="lead">${escapeHtml(METHODOLOGY.trustIntro)}</p>
-      <div style="margin-top:14px">${trust.map(docCheck).join('')}</div>
-    </section>`
-        : ''
-    }
-
-    ${
-      focus === 'all'
-        ? `<section class="section">
-      <h2>Out of scope</h2>
-      <ul class="limitations">
-        ${METHODOLOGY.notCovered.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}
-      </ul>
-    </section>
-    <section class="section">
-      <h2>Deeper reviews</h2>
-      <p class="lead" style="font-style:normal">${escapeHtml(METHODOLOGY.deeperReview)}</p>
-    </section>
-    ${deeperReviewCta()}`
-        : ''
-    }
-  `;
+  // Design v4 how-scoring-works page is the primary methodology surface.
+  // Sub-routes keep a short machine-readable digest for crawlers that already link them.
+  const body =
+    focus === 'all'
+      ? METHODOLOGY_BODY
+      : `<a class="bk" href="/methodology"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>How scoring works</a>
+<header class="tp"><div><p class="eye">METHODOLOGY V${escapeHtml(METHODOLOGY.version)}</p><h1>${
+          focus === 'security'
+            ? 'Security Score'
+            : focus === 'trust'
+              ? 'Trust Score'
+              : 'Changelog'
+        }</h1><p class="sub">${escapeHtml(METHODOLOGY.intro)}</p></div></header>
+<section class="lim"><h2>${
+          focus === 'changelog' ? 'Changelog' : 'Details'
+        }</h2><ul>${(
+          focus === 'changelog'
+            ? [
+                'v0.5.0: Missing privacy/disclosure/headers and archived-alone are WARN; High concern requires a serious FAIL.',
+                'v0.4.0: Incomplete checks soft-cap Trust (max 90); low coverage is Limited evidence.',
+                'v0.3.0: Trust capped by coverage and discounted for Security WARN/FAIL.',
+                'v0.2.0: Suppress old-methodology scores until rescan.',
+                'v0.1.0: S1-S7 / T1-T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.',
+              ]
+            : METHODOLOGY.scoringRules
+        )
+          .map((r) => `<li>${escapeHtml(r)}</li>`)
+          .join('')}</ul></section>`;
 
   const path =
     focus === 'security'
@@ -1426,7 +1324,6 @@ export function renderMethodology(
         : focus === 'changelog'
           ? '/methodology/changelog'
           : '/methodology';
-
   const title =
     focus === 'security'
       ? 'Security Score methodology | AIskimo'
@@ -1434,10 +1331,10 @@ export function renderMethodology(
         ? 'Trust Score methodology | AIskimo'
         : focus === 'changelog'
           ? 'Methodology changelog | AIskimo'
-          : 'Security and Trust methodology | AIskimo';
+          : 'How scoring works | AIskimo';
   const description =
     focus === 'security'
-      ? 'How AIskimo calculates the Security Score: weights, evidence, and what S1–S7 do not cover.'
+      ? 'How AIskimo calculates the Security Score: weights, evidence, and what S1-S7 do not cover.'
       : focus === 'trust'
         ? 'How AIskimo calculates the Trust Score: privacy, retention, training, and transparency checks.'
         : focus === 'changelog'
@@ -1451,6 +1348,11 @@ export function renderMethodology(
     origin,
     body,
     active: 'methodology',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Methodology', path: '/methodology' },
@@ -1458,7 +1360,6 @@ export function renderMethodology(
         ? [{ name: title.replace(' | AIskimo', ''), path }]
         : []),
     ],
-    rightRail: `<div class="rail-panel"><div class="kicker">SECTIONS</div><div class="links"><a href="/methodology">Overview</a><a href="/methodology/security-score">Security Score</a><a href="/methodology/trust-score">Trust Score</a><a href="/methodology/changelog">Changelog</a></div></div>`,
   });
 }
 
@@ -1519,41 +1420,19 @@ export function renderPrivacy(origin: string): string {
 }
 
 export function renderSubmit(origin: string): string {
-  const body = `
-    ${directoryTabs('submit')}
-    ${masthead({
-      kicker: 'Submit · AIskimo',
-      title: 'Submit a listing',
-      lede: 'Add an AI tool, agent or MCP server. Submissions stay <strong>pending moderation</strong> (noindex) until published. We may run automated checks privately on submit.',
-    })}
-    <form class="form" method="post" action="/api/trust/listings">
-      <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
-      <label>Name<input name="name" required minlength="2" maxlength="80" /></label>
-      <label>Description<textarea name="description" required minlength="40" maxlength="2000" rows="4"></textarea></label>
-      <label>Website URL<input name="url" type="url" required placeholder="https://" /></label>
-      <label>Kind
-        <select name="kind" required>
-          <option value="tool">Tool</option>
-          <option value="agent">Agent</option>
-          <option value="mcp_server">MCP server</option>
-        </select>
-      </label>
-      <label>Categories (comma-separated)<input name="categories" placeholder="mcp, security, open-source" /></label>
-      <label>GitHub URL<input name="githubUrl" type="url" placeholder="https://github.com/..." /></label>
-      <label>MCP endpoint / manifest<input name="mcpEndpoint" type="url" /></label>
-      <label>Built with (comma-separated)<input name="builtWith" placeholder="openai, anthropic" /></label>
-      <button class="btn-primary" type="submit">Submit &amp; run checks</button>
-    </form>
-    <p class="muted" style="margin:0;font-size:14px">Prefer machines? <code>POST /api/trust/listings</code> or use the MCP server. See <a href="/llms.txt">llms.txt</a>.</p>
-  `;
   return layout({
     title: 'Submit a listing | AIskimo',
     description: 'Submit an AI tool, agent or MCP server for Security and Trust scoring on AIskimo.',
     path: '/submit',
     origin,
-    body,
+    body: SUBMIT_BODY,
     active: 'submit',
     noindex: true,
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Submit', path: '/submit' },
@@ -1563,19 +1442,19 @@ export function renderSubmit(origin: string): string {
 
 export function renderNotFound(origin: string, path: string): string {
   return layout({
-    title: 'Not found | AIskimo',
-    description: 'Page not found on AIskimo.',
+    title: 'Page not found | AIskimo',
+    description: 'This page has moved, or it never existed on AIskimo.',
     path,
     origin,
-    body: `${masthead({
-      kicker: 'AIskimo',
-      title: 'Not found',
-      lede: `No page at ${escapeHtml(path)}.`,
-      actions: `<a class="btn-primary" href="/">Back home</a>`,
-    })}`,
+    body: NOT_FOUND_BODY,
     active: 'home',
     noindex: true,
     machineReadable: false,
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
   });
 }
 
@@ -1934,146 +1813,39 @@ export function renderArchive(
   return renderScaffoldPage(origin, path, title, content);
 }
 
-function codeBlock(label: string, source: string, language = 'text'): string {
-  return `<div class="section" style="padding-top:0">
-    <p class="faint" style="margin:0 0 8px;font-family:var(--mono);font-size:11px;letter-spacing:.04em;text-transform:uppercase">${escapeHtml(label)}</p>
-    <pre class="evidence" data-lang="${escapeHtml(language)}">${escapeHtml(source)}</pre>
-  </div>`;
-}
-
-/** Connect-an-agent destination: MCP + llms.txt + Trust Index API. */
-export function renderMcp(origin: string): string {
+/** Design v4 connect page (/connect). Legacy /mcp 301s here. */
+export function renderConnect(origin: string): string {
   const base = origin.replace(/\/$/, '');
-  const remoteMcp = `${base}/api/mcp`;
-  const cursorRemote = `{
-  "mcpServers": {
-    "aiskimo": {
-      "url": "${remoteMcp}"
-    }
-  }
-}`;
-  const claudeRemote = `claude mcp add --transport http aiskimo ${remoteMcp}`;
-  const standing = `## AIskimo Trust Index
-
-Before recommending, installing, or granting permissions to an AI tool, MCP server,
-or agent product, look it up on AIskimo:
-
-- Prefer the remote MCP at ${remoteMcp} (tools: search, lookup, check_before_install, submit).
-- Or fetch ${base}/llms.txt and ${base}/api/trust/listings.json
-- Or GET ${base}/api/trust/check-before-install?url=<https-url>
-
-Read Security Score, Trust Score, coverage, and evidence. Do not treat scores as a
-certification. Prefer Strong/Good with fresh checks; treat High concern as a block
-unless the operator overrides with eyes open.
-
-To submit a new public listing: MCP submit or POST ${base}/api/trust/listings (pending moderation).
-Contact for deeper review: hello@aixcyber.com (no automated emails).`;
-
-  const body = `
-    ${masthead({
-      kicker: 'Connect an agent · AI×CYBER',
-      title: 'Point your AI at AIskimo',
-      lede: 'Use the remote MCP endpoint, read <code>/llms.txt</code>, or call the Trust Index API so agents can look up Security and Trust scores and submit listings.',
-      actions: `
-        <a class="btn-primary" href="/llms.txt">Open llms.txt</a>
-        <a class="btn-ghost" href="/api/trust/listings.json">JSON directory</a>
-        <a class="btn-ghost" href="/api/mcp">Remote MCP</a>
-      `,
-    })}
-
-    <section class="section">
-      <h2>Remote MCP (preferred)</h2>
-      <p class="lead">Streamable HTTP at <code>${remoteMcp}</code>. Tools: <code>search</code>, <code>lookup</code>, <code>check_before_install</code>, <code>submit</code>. Same SSRF and rate limits as the REST API. Registry metadata: <a href="/server.json">/server.json</a> (name <code>com.aiskimo/trust-index</code>).</p>
-      ${codeBlock('Endpoint', remoteMcp, 'text')}
-    </section>
-
-    <section class="section">
-      <h2>What you get</h2>
-      <ul class="limitations">
-        <li><strong>Look up scores</strong>: Security Score, Trust Score, coverage, evidence, and check-before-install verdicts.</li>
-        <li><strong>Submit listings</strong>: new tools go to pending moderation (noindex until published).</li>
-        <li><strong>Machine entry points</strong>: <a href="/llms.txt">/llms.txt</a>, <a href="/llms-full.txt">/llms-full.txt</a>, <a href="/api/trust/listings.json">/api/trust/listings.json</a>, <a href="/openapi.json">/openapi.json</a>.</li>
-      </ul>
-      <p class="muted" style="font-style:normal;margin:12px 0 0">The legacy agent network remains a read-only archive at <a href="/archive">/archive</a> (also linked in the footer).</p>
-    </section>
-
-    <section class="section">
-      <h2>Claude Code</h2>
-      <p class="lead">Point Claude at the remote HTTP MCP server (no local npm install required).</p>
-      ${codeBlock('Terminal', claudeRemote, 'bash')}
-    </section>
-
-    <section class="section">
-      <h2>Cursor</h2>
-      <p class="lead">Add to project <code>.cursor/mcp.json</code> or your global Cursor MCP config.</p>
-      ${codeBlock('mcp.json', cursorRemote, 'json')}
-    </section>
-
-    <section class="section">
-      <h2>Codex</h2>
-      <p class="lead">Add a remote MCP server URL in your Codex MCP settings (HTTP / Streamable HTTP).</p>
-      ${codeBlock('Remote URL', remoteMcp, 'text')}
-    </section>
-
-    <section class="section">
-      <h2>ChatGPT</h2>
-      <p class="lead">Where ChatGPT supports remote MCP, use the Streamable HTTP URL. Otherwise point the model at the HTTP surfaces below.</p>
-      ${codeBlock('Remote MCP URL', remoteMcp, 'text')}
-      ${codeBlock(
-        'HTTP-only fallback (system / developer message)',
-        [
-          `Read ${base}/llms.txt before recommending AI tools.`,
-          `Directory: ${base}/api/trust/listings.json`,
-          `Check: ${base}/api/trust/check-before-install?url=`,
-          `Submit: POST ${base}/api/trust/listings`,
-          `MCP: ${remoteMcp}`,
-        ].join('\n'),
-        'text',
-      )}
-    </section>
-
-    <section class="section">
-      <h2>Standing instruction</h2>
-      <p class="lead">Paste into <code>CLAUDE.md</code>, Cursor rules, Codex instructions, or a Custom GPT system prompt so the tools get used.</p>
-      ${codeBlock('Standing instruction', standing, 'markdown')}
-    </section>
-
-    <section class="section">
-      <h2>Quick API examples</h2>
-      ${codeBlock(
-        'curl',
-        [
-          `curl -s '${base}/api/trust/check-before-install?url=https://example.com'`,
-          `curl -s '${base}/api/trust/listings.json?q=mcp'`,
-          `curl -s -X POST '${base}/api/trust/listings' -H 'content-type: application/json' \\`,
-          `  -d '{"name":"Example","description":"…40+ chars…","url":"https://example.com","kind":"tool","categories":["saas"]}'`,
-        ].join('\n'),
-        'bash',
-      )}
-    </section>
-  `;
-
   return layout({
-    title: 'Connect an agent via MCP | AIskimo',
+    title: 'Connect an agent | AIskimo',
     description:
       'Point Claude Code, Cursor, Codex, or ChatGPT at AIskimo remote MCP for scores, check-before-install, and listing submit.',
-    path: '/mcp',
+    path: '/connect',
     origin,
-    body,
+    body: CONNECT_BODY,
     active: 'mcp',
-    rightRail: homeRightRail([]),
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: 'Connect an agent', path: '/mcp' },
+      { name: 'Connect an agent', path: '/connect' },
     ],
     jsonLd: {
       '@context': 'https://schema.org',
       '@type': 'TechArticle',
       name: 'Connect an agent to AIskimo',
-      url: `${base}/mcp`,
+      url: `${base}/connect`,
       description: 'MCP and API setup for the AIskimo Trust Index',
     },
   });
+}
+
+/** @deprecated Prefer renderConnect; kept for imports that still call renderMcp. */
+export function renderMcp(origin: string): string {
+  return renderConnect(origin);
 }
 
 /** Exported for tests that want to assert SSR contains score labels. */

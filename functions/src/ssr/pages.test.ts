@@ -61,24 +61,23 @@ describe('SSR pages', () => {
     expect(html).toContain('class="pg"');
   });
 
-  it('listing page separates security and trust breakdowns with evidence', () => {
+  it('listing page shows dual scores, findings, and safety report CTA', () => {
     const listing = sampleListing();
     const html = renderListing('https://aiskimo.com', listing, [listing]);
-    expect(html).toContain('Security breakdown');
-    expect(html).toContain('Trust breakdown');
-    expect(html).toContain('Transport security');
+    expect(html).toContain('>Security</span>');
+    expect(html).toContain('>Trust</span>');
+    expect(html).toContain('What we found');
     expect(html).toContain('Privacy policy');
-    expect(html).toContain('Request a deeper security review');
-    expect(html).toContain('/methodology');
-    expect(html).toContain('reachable');
+    expect(html).toContain('View safety report');
+    expect(html).toContain(`/tools/${listing.slug}/safety`);
   });
 
   it('methodology documents weights and limits', () => {
     const html = renderMethodology('https://aiskimo.com');
-    expect(html).toContain('Methodology');
-    expect(html).toContain('Transport security');
-    expect(html).toContain('Privacy policy');
-    expect(html).toContain('Out of scope');
+    expect(html).toContain('How scoring works');
+    expect(html).toContain('Transport');
+    expect(html).toContain('Privacy');
+    expect(html).toContain('What a score cannot tell you');
     expect(html).toContain('aixcyber.com');
   });
 
