@@ -30,36 +30,41 @@ const baseInput: ListingSubmission = {
   submittedBy: 'human',
 };
 
+function existingRow(status: string): Record<string, unknown> {
+  return {
+    id: 'lst_secret',
+    slug: 'secret-pending',
+    name: 'Should Not Leak',
+    description: 'private pending description',
+    url: 'https://example.com/dup-tool',
+    kind: 'tool',
+    categories: '{saas}',
+    github_url: null,
+    mcp_endpoint: null,
+    logo_url: null,
+    built_with: '{}',
+    submitted_by: 'human',
+    status,
+    host: 'example.com',
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    security_score: null,
+    trust_score: null,
+    last_checked_at: null,
+    latest_scan_id: null,
+    coverage: null,
+    combined_label: null,
+    stale: false,
+  };
+}
+
 describe('submitListing duplicate privacy', () => {
   it('returns a generic pending message with no listing fields', async () => {
     setDefaultDnsLookup(async () => ['93.184.216.34']);
-    const sql = mockSql({
-      id: 'lst_secret',
-      slug: 'secret-pending',
-      name: 'Should Not Leak',
-      description: 'private pending description',
-      url: 'https://example.com/dup-tool',
-      kind: 'tool',
-      categories: '{saas}',
-      github_url: null,
-      mcp_endpoint: null,
-      logo_url: null,
-      built_with: '{}',
-      submitted_by: 'human',
-      status: 'pending',
-      host: 'example.com',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      security_score: null,
-      trust_score: null,
-      last_checked_at: null,
-      latest_scan_id: null,
-      coverage: null,
-      combined_label: null,
-      stale: false,
+    const result = await submitListing(mockSql(existingRow('pending')), baseInput, {
+      ip: '203.0.113.9',
+      runChecks: false,
     });
-
-    const result = await submitListing(sql, baseInput, { ip: '203.0.113.9', runChecks: false });
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.status).toBe(409);
@@ -70,5 +75,19 @@ describe('submitListing duplicate privacy', () => {
     expect(JSON.stringify(err)).not.toContain('Should Not Leak');
     expect(JSON.stringify(err)).not.toContain('secret-pending');
     expect(JSON.stringify(err)).not.toContain('private pending');
+  });
+
+  it('returns already listed for a published duplicate, with no listing fields', async () => {
+    setDefaultDnsLookup(async () => ['93.184.216.34']);
+    const result = await submitListing(mockSql(existingRow('published')), baseInput, {
+      ip: '203.0.113.9',
+      runChecks: false,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const err = result.error as Record<string, unknown>;
+    expect(err.message).toBe('already listed');
+    expect(err).not.toHaveProperty('listing');
+    expect(JSON.stringify(err)).not.toContain('Should Not Leak');
   });
 });

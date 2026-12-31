@@ -1016,7 +1016,7 @@ Contact for deeper review: hello@aixcyber.com (no automated emails).`;
 
     <section class="section">
       <h2>Remote MCP (preferred)</h2>
-      <p class="lead">Streamable HTTP at <code>${remoteMcp}</code>. Tools: <code>search</code>, <code>lookup</code>, <code>check_before_install</code>, <code>submit</code>. Same SSRF and rate limits as the REST API. Registry metadata: <a href="/server.json">/server.json</a> (name <code>com.aiskimo/trust-index</code>). Legacy SSE clients can use <code>${base}/mcp/sse</code>.</p>
+      <p class="lead">Streamable HTTP at <code>${remoteMcp}</code>. Tools: <code>search</code>, <code>lookup</code>, <code>check_before_install</code>, <code>submit</code>. Same SSRF and rate limits as the REST API. Registry metadata: <a href="/server.json">/server.json</a> (name <code>com.aiskimo/trust-index</code>).</p>
       ${codeBlock('Endpoint', remoteMcp, 'text')}
     </section>
 

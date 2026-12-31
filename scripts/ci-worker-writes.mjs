@@ -189,29 +189,21 @@ try {
     throw new Error(`mcp tools mismatch: ${JSON.stringify(toolNames)}`);
   }
   const mcpSse = await worker.fetch('/mcp/sse');
-  if (mcpSse.status !== 200) {
-    throw new Error(`mcp/sse expected 200, got ${mcpSse.status}`);
+  if (mcpSse.status !== 410) {
+    throw new Error(`mcp/sse expected 410 Gone, got ${mcpSse.status}`);
   }
-  // Official legacy SSE clients read an endpoint event, then POST to that URL.
-  // Do not drain the whole stream (it stays open); read the first chunk.
-  const sseReader = mcpSse.body?.getReader?.();
-  let sseChunk = '';
-  if (sseReader) {
-    const { value } = await sseReader.read();
-    sseChunk = new TextDecoder().decode(value || new Uint8Array());
-    // Leave the stream open for the session; cancel to clean up this CI check.
-    await sseReader.cancel().catch(() => undefined);
-  } else {
-    sseChunk = await mcpSse.text();
-  }
-  if (!sseChunk.includes('event: endpoint') || !sseChunk.includes('/mcp/sse/message')) {
-    throw new Error(`mcp/sse missing endpoint event, got: ${sseChunk.slice(0, 200)}`);
+  const mcpSseBody = await mcpSse.json();
+  if (!String(mcpSseBody.error?.mcp || '').includes('/api/mcp')) {
+    throw new Error(`mcp/sse 410 should point at /api/mcp: ${JSON.stringify(mcpSseBody)}`);
   }
   const serverJson = await worker.fetch('/server.json');
   if (serverJson.status !== 200) throw new Error(`server.json expected 200, got ${serverJson.status}`);
   const serverBody = await serverJson.json();
   if (serverBody.name !== 'com.aiskimo/trust-index') {
     throw new Error(`server.json name expected com.aiskimo/trust-index, got ${serverBody.name}`);
+  }
+  if ((serverBody.remotes || []).some((r) => r.type === 'sse')) {
+    throw new Error('server.json must not advertise SSE remotes');
   }
   const authLine = await worker.fetch('/.well-known/mcp-registry-auth');
   const authText = (await authLine.text()).trim();
@@ -368,6 +360,27 @@ try {
     throw new Error(`expected published, got ${afterPub.rows[0]?.status}`);
   }
   console.log('moderator publish ok');
+
+  const dupPublished = await worker.fetch('/api/trust/listings', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'cf-connecting-ip': `203.0.113.${Math.floor(Math.random() * 200) + 1}`,
+    },
+    body: JSON.stringify(submitPayload),
+  });
+  if (dupPublished.status !== 409) {
+    throw new Error(`published duplicate expected 409, got ${dupPublished.status}`);
+  }
+  const dupPublishedBody = await dupPublished.json();
+  const dupPublishedText = JSON.stringify(dupPublishedBody);
+  if (!/already listed/i.test(dupPublishedText) || /pending review/i.test(dupPublishedText)) {
+    throw new Error(`published duplicate message wrong: ${dupPublishedText}`);
+  }
+  if (dupPublishedBody.error?.listing || dupPublishedText.includes(slug)) {
+    throw new Error(`published duplicate leaked listing fields: ${dupPublishedText}`);
+  }
+  console.log('published duplicate privacy ok');
 
   const leadRes = await worker.fetch('/api/trust/review-leads', {
     method: 'POST',

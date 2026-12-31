@@ -15,10 +15,6 @@
     {
       "type": "streamable-http",
       "url": "https://aiskimo.com/api/mcp"
-    },
-    {
-      "type": "sse",
-      "url": "https://aiskimo.com/mcp/sse"
     }
   ]
 }

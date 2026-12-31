@@ -135,7 +135,7 @@ const DOCS: Record<string, StaticPageDoc> = {
       {
         heading: 'Endpoints',
         paragraphs: [
-          `MCP: /api/mcp (Streamable HTTP). Legacy SSE: /mcp/sse. Registry: /server.json (${MCP_REGISTRY_NAME}). REST: /api/trust/listings.json and /api/trust/check-before-install.`,
+          `MCP: /api/mcp (Streamable HTTP). Registry: /server.json (${MCP_REGISTRY_NAME}). REST: /api/trust/listings.json and /api/trust/check-before-install.`,
         ],
       },
     ],

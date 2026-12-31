@@ -127,7 +127,7 @@ function leftRail(active: NavActive | undefined): string {
 
 /** Strip tags for meta / Open Graph / Twitter descriptions (never put raw HTML in meta). */
 export function stripHtmlToText(html: string, max = 280): string {
-  return html
+  const plain = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
@@ -138,8 +138,13 @@ export function stripHtmlToText(html: string, max = 280): string {
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, max);
+    .trim();
+  if (plain.length <= max) return plain;
+  const budget = Math.max(1, max - 1);
+  const clipped = plain.slice(0, budget);
+  const lastSpace = clipped.lastIndexOf(' ');
+  const atWord = lastSpace > Math.floor(budget * 0.6) ? clipped.slice(0, lastSpace) : clipped;
+  return `${atWord.replace(/[.,;:!?-]+$/u, '').trimEnd()}…`;
 }
 
 export function layout(opts: {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { handleMcpPost, legacySseEndpointEvent, MCP_SERVER_INFO } from './streamableHttp';
+import { handleMcpPost, MCP_SERVER_INFO } from './streamableHttp';
 import type { Sql } from '@/db/sql';
 import { MCP_REGISTRY_NAME } from '@/domain/mcp/registryMeta';
 
@@ -97,15 +97,6 @@ describe('handleMcpPost', () => {
     const text = (res.body as { result: { content: Array<{ text: string }> } }).result.content[0]
       .text;
     expect(text).toContain('demo');
-  });
-
-  it('legacy SSE endpoint event points at message URL', () => {
-    expect(legacySseEndpointEvent('https://aiskimo.com/mcp/sse/message?sessionId=1')).toContain(
-      '/mcp/sse/message',
-    );
-    expect(legacySseEndpointEvent('https://aiskimo.com/mcp/sse/message?sessionId=1')).toContain(
-      'event: endpoint',
-    );
   });
 
 });

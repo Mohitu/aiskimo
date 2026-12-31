@@ -34,8 +34,6 @@ import { cloudflareDohLookup } from '../../src/domain/ssrf/publicUrl';
 import {
   checkBeforeInstallVerdict,
   handleMcpPost,
-  legacySseEndpointEvent,
-  legacySseMessageEvent,
   MCP_PROTOCOL_VERSION,
 } from '../../src/domain/mcp/streamableHttp';
 import {
@@ -237,13 +235,6 @@ async function logRequest(env: Env, req: Request, path: string, status: number, 
   });
 }
 
-/** In-memory SSE sessions for the legacy HTTP+SSE transport (per isolate). */
-type SseSession = {
-  controller: ReadableStreamDefaultController<Uint8Array>;
-  encoder: TextEncoder;
-};
-const sseSessions = new Map<string, SseSession>();
-
 function mcpOriginForbidden(): Response {
   return Response.json(
     { jsonrpc: '2.0', error: { code: -32000, message: 'Invalid Origin' }, id: null },
@@ -389,7 +380,6 @@ export default {
       const needsDb =
         path.startsWith('/api/trust') ||
         path.startsWith('/api/mcp') ||
-        path === '/mcp/sse' ||
         path.startsWith('/api/admin/listings') ||
         path.startsWith('/api/v1/archive') ||
         path === '/' ||
@@ -420,16 +410,30 @@ export default {
 
       if (needsDb) sql = createSql(env);
 
-      // ----- Remote MCP (Streamable HTTP + legacy SSE) -----
-      if (path === '/api/mcp' || path === '/mcp/sse' || path.startsWith('/mcp/sse/')) {
+      // Legacy SSE transport is retired (Workers cancels long-lived streams). Point clients at Streamable HTTP.
+      if (path === '/mcp/sse' || path.startsWith('/mcp/sse/')) {
+        const res = Response.json(
+          {
+            error: {
+              code: 'gone',
+              message:
+                'Legacy MCP SSE transport is no longer available. Use Streamable HTTP at /api/mcp.',
+              mcp: `${pub}/api/mcp`,
+            },
+          },
+          { status: 410, headers: { allow: 'POST' } },
+        );
+        await logRequest(env, req, path, 410, 'mcp');
+        return withSecurity(res);
+      }
+
+      // ----- Remote MCP (Streamable HTTP) -----
+      if (path === '/api/mcp') {
         if (!isAllowedMcpOrigin(req.headers.get('origin'), pub)) {
           const res = mcpOriginForbidden();
           await logRequest(env, req, path, 403, 'mcp');
           return withSecurity(res);
         }
-      }
-
-      if (path === '/api/mcp') {
         const protocolHeader = req.headers.get('mcp-protocol-version');
         if (protocolHeader && !isSupportedMcpProtocolVersion(protocolHeader)) {
           const res = mcpBadProtocolVersion();
@@ -489,66 +493,6 @@ export default {
           await logRequest(env, req, path, result.status, 'mcp');
           return withSecurity(res);
         }
-      }
-
-      // Legacy HTTP+SSE transport (2024-11-05): GET opens SSE; POST messages to /mcp/sse/message.
-      if (path === '/mcp/sse' && method === 'GET') {
-        const sessionId = crypto.randomUUID();
-        const encoder = new TextEncoder();
-        const messageUrl = `${pub}/mcp/sse/message?sessionId=${encodeURIComponent(sessionId)}`;
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            sseSessions.set(sessionId, { controller, encoder });
-            controller.enqueue(encoder.encode(legacySseEndpointEvent(messageUrl)));
-          },
-          cancel() {
-            sseSessions.delete(sessionId);
-          },
-        });
-        const res = new Response(stream, {
-          headers: {
-            'content-type': 'text/event-stream; charset=utf-8',
-            'cache-control': 'no-cache, no-transform',
-            connection: 'keep-alive',
-            'mcp-protocol-version': '2024-11-05',
-          },
-        });
-        await logRequest(env, req, path, 200, 'mcp');
-        return withSecurity(res);
-      }
-
-      if (path === '/mcp/sse/message' && method === 'POST') {
-        const sessionId = url.searchParams.get('sessionId') || '';
-        const session = sseSessions.get(sessionId);
-        let body: unknown;
-        try {
-          body = await req.json();
-        } catch {
-          const res = Response.json(
-            { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
-            { status: 400 },
-          );
-          await logRequest(env, req, path, 400, 'mcp');
-          return withSecurity(res);
-        }
-        const result = await handleMcpPost(sql!, body, {
-          ip: req.headers.get('cf-connecting-ip') ?? undefined,
-          userAgent: req.headers.get('user-agent') ?? undefined,
-        });
-        if (session && result.body != null) {
-          try {
-            session.controller.enqueue(session.encoder.encode(legacySseMessageEvent(result.body)));
-          } catch {
-            sseSessions.delete(sessionId);
-          }
-        }
-        // Official SSE clients expect 202; response body travels on the SSE stream.
-        const res = new Response(null, {
-          status: 202,
-          headers: { 'mcp-protocol-version': result.protocolVersion || '2024-11-05' },
-        });
-        await logRequest(env, req, path, 202, 'mcp');
-        return withSecurity(res);
       }
 
       // ----- Trust API -----

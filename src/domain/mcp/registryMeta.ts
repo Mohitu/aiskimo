@@ -55,10 +55,7 @@ export function buildMcpServerJson(origin: string): McpServerJson {
         mimeType: 'image/png',
       },
     ],
-    remotes: [
-      { type: 'streamable-http', url: `${base}/api/mcp` },
-      { type: 'sse', url: `${base}/mcp/sse` },
-    ],
+    remotes: [{ type: 'streamable-http', url: `${base}/api/mcp` }],
   };
 }
 

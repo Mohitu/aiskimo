@@ -76,11 +76,8 @@ binding = "AISKIMO_AE"
 dataset = "aiskimo_requests"
 
 # Cloudflare Hyperdrive → Hexdiv Postgres (db.hexdiv.com:6432, TLS / sslmode=require).
-# Production: replace PLACEHOLDER_HEXDIV_HYPERDRIVE_ID below with the real Hyperdrive config UUID
-# that targets: postgresql://hx_…:…@db.hexdiv.com:6432/hx_…?sslmode=require
-# Local/CI: `localConnectionString` (or DATABASE_URL secret) is used; the UUID is unused locally.
+# Config name: aiskimo-hexdiv. Local/CI uses `localConnectionString` (or DATABASE_URL).
 [[hyperdrive]]
 binding = "HYPERDRIVE"
-# PLACEHOLDER_HEXDIV_HYPERDRIVE_ID — Mohit fills this at deploy (must be a real Hyperdrive UUID).
-id = "00000000-0000-4000-8000-ffffffffffff"
+id = "7085f2251ccc49ed901fe2572e33b318"
 localConnectionString = "postgresql://aiskimo:aiskimo@127.0.0.1:5432/aiskimo?sslmode=disable"

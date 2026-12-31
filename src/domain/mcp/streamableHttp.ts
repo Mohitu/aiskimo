@@ -332,11 +332,3 @@ export async function handleMcpPost(
   return { status: 200, body: out, protocolVersion: negotiated };
 }
 
-/** Legacy HTTP+SSE: first event announces the message POST URL for this session. */
-export function legacySseEndpointEvent(messageUrl: string): string {
-  return `event: endpoint\ndata: ${messageUrl}\n\n`;
-}
-
-export function legacySseMessageEvent(payload: unknown): string {
-  return `event: message\ndata: ${JSON.stringify(payload)}\n\n`;
-}

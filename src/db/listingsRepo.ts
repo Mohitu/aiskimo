@@ -394,12 +394,16 @@ export async function submitListing(
   ]);
   if (existing.rows[0]) {
     // Never leak pending (or any) listing fields to unauthenticated submitters.
+    const status = existing.rows[0].status;
     return {
       ok: false,
       status: 409,
       error: {
         code: 'duplicate',
-        message: 'already submitted, pending review',
+        message:
+          status === 'published'
+            ? 'already listed'
+            : 'already submitted, pending review',
       },
     };
   }

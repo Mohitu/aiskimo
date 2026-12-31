@@ -8,9 +8,11 @@ import {
 } from './registryMeta';
 
 describe('MCP registry metadata', () => {
-  it('uses com.aiskimo/trust-index', () => {
+  it('uses com.aiskimo/trust-index and Streamable HTTP only', () => {
     expect(MCP_REGISTRY_NAME).toBe('com.aiskimo/trust-index');
-    expect(buildMcpServerJson('https://aiskimo.com').name).toBe(MCP_REGISTRY_NAME);
+    const doc = buildMcpServerJson('https://aiskimo.com');
+    expect(doc.name).toBe(MCP_REGISTRY_NAME);
+    expect(doc.remotes.map((r) => r.type)).toEqual(['streamable-http']);
   });
 
   it('publishes the Ed25519 domain-verification line', () => {

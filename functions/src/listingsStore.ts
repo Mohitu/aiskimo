@@ -170,10 +170,17 @@ export async function submitListing(
     .get();
   if (!existing.empty) {
     // Never leak pending (or any) listing fields to unauthenticated submitters.
+    const listing = existing.docs[0].data() as Listing;
     return {
       ok: false,
       status: 409,
-      error: { code: 'duplicate', message: 'already submitted, pending review' },
+      error: {
+        code: 'duplicate',
+        message:
+          listing.status === 'published'
+            ? 'already listed'
+            : 'already submitted, pending review',
+      },
     };
   }
 
