@@ -25,6 +25,9 @@ export interface ListingRow {
   submitted_by: SubmitterKind;
   status: ListingStatus;
   host: string;
+  import_source?: string | null;
+  import_ref?: string | null;
+  license?: string | null;
   created_at: string | Date;
   updated_at: string | Date;
   security_score: number | null;
@@ -129,6 +132,9 @@ export function rowToListing(row: ListingRow, report?: DualTrustReport): Listing
     submittedBy: row.submitted_by,
     status: row.status,
     host: row.host,
+    importSource: row.import_source ?? undefined,
+    importRef: row.import_ref ?? undefined,
+    license: row.license ?? undefined,
     createdAt: iso(row.created_at) || new Date(0).toISOString(),
     updatedAt: iso(row.updated_at) || new Date(0).toISOString(),
     trust,

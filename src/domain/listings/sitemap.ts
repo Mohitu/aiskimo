@@ -11,7 +11,7 @@ import {
   DIRECTORY_PAGE_SIZE,
   useTagPagePath,
 } from './pagination';
-import { indexableAlternativesSlugs, isSafetyIndexable } from './seoIndexability';
+import { indexableAlternativesSlugs, isListingIndexable, isSafetyIndexable } from './seoIndexability';
 import {
   USE_TAGS,
   isUseTagPageIndexable,
@@ -153,12 +153,15 @@ export function listingSitemapEntries(
 
   for (const listing of published) {
     const lastmod = listingLastmod(listing);
-    urls.push({
-      loc: `${base}/l/${encodeURIComponent(listing.slug)}`,
-      lastmod,
-      changefreq: 'weekly',
-      priority: '0.8',
-    });
+    // Unscanned / insufficient-evidence listings stay out of the sitemap.
+    if (isListingIndexable(listing)) {
+      urls.push({
+        loc: `${base}/l/${encodeURIComponent(listing.slug)}`,
+        lastmod,
+        changefreq: 'weekly',
+        priority: '0.8',
+      });
+    }
     if (isSafetyIndexable(listing)) {
       urls.push({
         loc: `${base}/tools/${encodeURIComponent(listing.slug)}/safety`,

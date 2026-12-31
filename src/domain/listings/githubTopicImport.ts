@@ -34,6 +34,7 @@ type GithubRepo = {
   archived?: boolean;
   fork?: boolean;
   stargazers_count?: number;
+  license?: string | { spdx_id?: string | null; key?: string | null } | null;
 };
 
 export type GithubTopicFetchOpts = {
@@ -145,14 +146,21 @@ export async function fetchGithubTopicCandidates(
         const name = (repo.name || repo.full_name || '').trim();
         if (!name) continue;
         const topicsList = repo.topics ?? [topic];
-        const description =
-          (repo.description || '').trim() ||
-          `${name} — GitHub repository tagged ${topic}.`;
+        const description = (repo.description || '').trim();
+        if (!description) continue;
         const kind = kindForTopics(topicsList);
-        const categories = categorizeImportText(`${name} ${description} ${topicsList.join(' ')}`, [
-          kind === 'mcp_server' ? 'mcp' : kind === 'agent' ? 'agent' : 'open-source',
-          'open-source',
-        ]);
+        const license =
+          typeof repo.license === 'object' && repo.license && 'spdx_id' in repo.license
+            ? String((repo.license as { spdx_id?: string }).spdx_id || '')
+            : typeof repo.license === 'string'
+              ? repo.license
+              : undefined;
+        const baseCats =
+          kind === 'mcp_server' ? ['mcp'] : kind === 'agent' ? ['agent'] : [];
+        const categories = categorizeImportText(
+          `${name} ${description} ${topicsList.join(' ')}`,
+          baseCats,
+        );
         entries.push({
           name: name.slice(0, 80),
           url: homepageOrRepo(repo, githubUrl),
@@ -163,6 +171,7 @@ export async function fetchGithubTopicCandidates(
           builtWith: kind === 'mcp_server' ? ['mcp'] : [],
           sourceId: 'github-topic',
           sourceRef: topic,
+          license: license || undefined,
         });
         if (entries.length >= limit) break;
       }

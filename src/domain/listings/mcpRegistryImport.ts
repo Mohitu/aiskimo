@@ -81,10 +81,14 @@ export async function fetchMcpRegistryCandidates(
       const remote = s.remotes?.find((r: { url?: string }) => r.url?.startsWith('https://'))?.url;
       const repoRaw = s.repository?.url?.startsWith('https://') ? s.repository.url : undefined;
       const githubUrl = normalizeGithubRepoUrl(repoRaw) || undefined;
-      const site = website || remote || githubUrl;
+      const site = website || remote || repoRaw || githubUrl;
       if (!site?.startsWith('https://')) continue;
-      const description =
-        (s.description || '').trim() || `${name} — listed in the official MCP Registry.`;
+      const description = (s.description || '').trim();
+      if (!description) continue;
+      const license =
+        typeof (s as { license?: string }).license === 'string'
+          ? (s as { license?: string }).license
+          : undefined;
       entries.push({
         name: name.slice(0, 80),
         url: site,
@@ -92,10 +96,11 @@ export async function fetchMcpRegistryCandidates(
         mcpEndpoint: remote,
         description: description.slice(0, 2000),
         kind: 'mcp_server',
-        categories: categorizeImportText(`${name} ${description}`, ['mcp', 'open-source']),
+        categories: categorizeImportText(`${name} ${description}`, ['mcp']),
         builtWith: ['mcp'],
         sourceId: 'mcp-registry',
         sourceRef: s.name,
+        license,
       });
       if (entries.length >= limit) break;
     }

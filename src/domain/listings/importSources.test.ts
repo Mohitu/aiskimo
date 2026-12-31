@@ -59,6 +59,72 @@ describe('import dedupe', () => {
     expect(out[0].mcpEndpoint).toBe('https://other.example/mcp');
   });
 
+  it('keeps distinct monorepo subfolder MCP servers', () => {
+    const a = {
+      name: 'Pkg A',
+      url: 'https://github.com/acme/mono/tree/main/packages/a',
+      githubUrl: 'https://github.com/acme/mono',
+      description: 'Package A MCP server in the monorepo with a long enough blurb.',
+      kind: 'mcp_server' as const,
+      categories: ['mcp'],
+      builtWith: ['mcp'],
+      sourceId: 'mcp-registry' as const,
+      mcpEndpoint: 'https://github.com/acme/mono/tree/main/packages/a',
+    };
+    const b = {
+      ...a,
+      name: 'Pkg B',
+      url: 'https://github.com/acme/mono/tree/main/packages/b',
+      mcpEndpoint: 'https://github.com/acme/mono/tree/main/packages/b',
+      description: 'Package B MCP server in the monorepo with a long enough blurb.',
+    };
+    expect(importDedupeKey(a)).not.toBe(importDedupeKey(b));
+    expect(dedupeImportCandidates([a, b])).toHaveLength(2);
+  });
+
+  it('keeps distinct MCP registry packages that share a monorepo root', () => {
+    const a = {
+      name: 'Server A',
+      url: 'https://github.com/acme/mono',
+      githubUrl: 'https://github.com/acme/mono',
+      description: 'MCP server A hosted from the shared monorepo root listing.',
+      kind: 'mcp_server' as const,
+      categories: ['mcp'],
+      builtWith: ['mcp'],
+      sourceId: 'mcp-registry' as const,
+      sourceRef: 'acme/server-a',
+    };
+    const b = {
+      ...a,
+      name: 'Server B',
+      sourceRef: 'acme/server-b',
+      description: 'MCP server B hosted from the shared monorepo root listing.',
+    };
+    expect(importDedupeKey(a)).not.toBe(importDedupeKey(b));
+    expect(dedupeImportCandidates([a, b])).toHaveLength(2);
+  });
+
+  it('merges a website-only candidate with the matching GitHub repo listing', () => {
+    const withRepo = {
+      name: 'Tool',
+      url: 'https://tool.example',
+      githubUrl: 'https://github.com/acme/tool',
+      description: 'GitHub-backed tool listing with enough description text here.',
+      kind: 'tool' as const,
+      categories: ['coding'],
+      builtWith: [],
+      sourceId: 'github-topic' as const,
+    };
+    const websiteOnly = {
+      ...withRepo,
+      name: 'Tool Site',
+      githubUrl: undefined,
+      sourceId: 'mcp-registry' as const,
+      description: 'Website-only duplicate of the same product with a longer description text.',
+    };
+    expect(dedupeImportCandidates([withRepo, websiteOnly])).toHaveLength(1);
+  });
+
   it('pads short descriptions and maps to seed submissions', () => {
     expect(ensureImportDescription('Short', 'from mcp-registry').length).toBeGreaterThanOrEqual(40);
     const sub = candidateToSubmission({

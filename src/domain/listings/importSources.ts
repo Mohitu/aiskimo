@@ -5,6 +5,8 @@
 
 import type { ListingKind, ListingSubmission } from './types';
 import { LISTING_CATEGORIES } from './types';
+import { validateSubmission } from './validate';
+import { assertPublicHttpsUrl } from '@/domain/ssrf/publicUrl';
 
 export type ImportSourceId = 'mcp-registry' | 'github-topic' | 'well-known-public';
 
@@ -20,6 +22,8 @@ export interface ImportCandidate {
   sourceId: ImportSourceId;
   /** Optional topic / registry name for debugging. */
   sourceRef?: string;
+  /** SPDX-ish licence when the source exposes one. */
+  license?: string;
 }
 
 /** Normalize a GitHub repo URL to https://github.com/owner/repo (no .git, no trailing slash). */
@@ -45,33 +49,120 @@ export function normalizeGithubRepoUrl(raw: string | undefined | null): string |
   }
 }
 
-/** Primary dedupe key: GitHub repo when present, else listing URL host+pathname. */
-export function importDedupeKey(candidate: Pick<ImportCandidate, 'url' | 'githubUrl'>): string {
-  const repo = normalizeGithubRepoUrl(candidate.githubUrl) || normalizeGithubRepoUrl(candidate.url);
-  if (repo) return `repo:${repo}`;
+/** Subpath under a GitHub repo (monorepo package), empty when the URL is the repo root. */
+export function githubRepoSubpath(raw: string | undefined | null): string {
+  if (!raw) return '';
   try {
-    const u = new URL(candidate.url);
+    let value = raw.trim();
+    if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
+    const u = new URL(value);
+    if (!/(^|\.)github\.com$/i.test(u.hostname)) return '';
+    const parts = u.pathname.replace(/\.git$/i, '').split('/').filter(Boolean);
+    if (parts.length <= 2) return '';
+    // Drop GitHub UI prefixes; keep package / folder identity.
+    const rest = parts.slice(2);
+    if (rest[0] === 'tree' || rest[0] === 'blob') {
+      return rest.slice(2).join('/').toLowerCase();
+    }
+    return rest.join('/').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+export function normalizeListingUrlKey(raw: string): string {
+  try {
+    const u = new URL(raw);
     const host = u.hostname.replace(/^www\./, '').toLowerCase();
     const path = u.pathname.replace(/\/+$/, '') || '/';
-    return `url:${host}${path}`;
+    return `${host}${path}`.toLowerCase();
   } catch {
-    return `url:${candidate.url.trim().toLowerCase()}`;
+    return raw.trim().toLowerCase();
   }
+}
+
+/**
+ * Primary dedupe key. Monorepo subfolders stay distinct.
+ * Repo-root GitHub URLs collapse with matching website URLs via secondary keys.
+ */
+export function importDedupeKey(
+  candidate: Pick<ImportCandidate, 'url' | 'githubUrl' | 'mcpEndpoint' | 'sourceRef' | 'kind'>,
+): string {
+  const repo = normalizeGithubRepoUrl(candidate.githubUrl) || normalizeGithubRepoUrl(candidate.url);
+  if (repo) {
+    const sub =
+      githubRepoSubpath(candidate.githubUrl) ||
+      githubRepoSubpath(candidate.url) ||
+      githubRepoSubpath(candidate.mcpEndpoint);
+    if (sub) return `repo:${repo}#${sub}`;
+    // Distinct MCP Registry packages that share one monorepo root.
+    if (candidate.kind === 'mcp_server' && candidate.sourceRef?.trim()) {
+      return `repo:${repo}#pkg:${candidate.sourceRef.trim().toLowerCase()}`;
+    }
+    return `repo:${repo}`;
+  }
+  if (candidate.mcpEndpoint) {
+    try {
+      return `mcp:${normalizeListingUrlKey(candidate.mcpEndpoint)}`;
+    } catch {
+      /* fall through */
+    }
+  }
+  return `url:${normalizeListingUrlKey(candidate.url)}`;
+}
+
+function candidateScore(x: ImportCandidate): number {
+  return (x.description?.length || 0) + (x.categories?.length || 0) * 10 + (x.mcpEndpoint ? 20 : 0);
+}
+
+/** Distinct monorepo packages must not collapse just because they share a homepage URL. */
+export function importKeysCompatible(a: string, b: string): boolean {
+  if (a === b) return true;
+  const aSpec = a.includes('#');
+  const bSpec = b.includes('#');
+  if (aSpec && bSpec) return false;
+  if (aSpec || bSpec) {
+    const specific = aSpec ? a : b;
+    const other = aSpec ? b : a;
+    // repo:owner/repo may merge with a website key, but not with a different package key.
+    return other.startsWith('url:') || other.startsWith('mcp:') || specific.startsWith(other);
+  }
+  return true;
 }
 
 export function dedupeImportCandidates(entries: ImportCandidate[]): ImportCandidate[] {
   const map = new Map<string, ImportCandidate>();
-  for (const e of entries) {
-    const key = importDedupeKey(e);
+  const alias = new Map<string, string>(); // secondary key → primary key
+
+  const remember = (key: string, e: ImportCandidate) => {
     const prev = map.get(key);
-    if (!prev) {
-      map.set(key, e);
-      continue;
+    if (!prev || candidateScore(e) > candidateScore(prev)) map.set(key, e);
+  };
+
+  const resolveAlias = (secondary: string, primary: string): string | undefined => {
+    const hit = alias.get(secondary);
+    if (!hit) return undefined;
+    return importKeysCompatible(hit, primary) ? hit : undefined;
+  };
+
+  for (const e of entries) {
+    const primary = importDedupeKey(e);
+    const urlKey = `url:${normalizeListingUrlKey(e.url)}`;
+    const mcpKey = e.mcpEndpoint ? `mcp:${normalizeListingUrlKey(e.mcpEndpoint)}` : '';
+    const existingPrimary =
+      (map.has(primary) && primary) ||
+      resolveAlias(urlKey, primary) ||
+      (mcpKey ? resolveAlias(mcpKey, primary) : undefined) ||
+      primary;
+
+    remember(existingPrimary, e);
+    if (!alias.has(urlKey) || importKeysCompatible(alias.get(urlKey)!, existingPrimary)) {
+      alias.set(urlKey, existingPrimary);
     }
-    // Prefer the richer description / more categories when colliding.
-    const score = (x: ImportCandidate) =>
-      (x.description?.length || 0) + (x.categories?.length || 0) * 10 + (x.mcpEndpoint ? 20 : 0);
-    if (score(e) > score(prev)) map.set(key, e);
+    if (mcpKey && (!alias.has(mcpKey) || importKeysCompatible(alias.get(mcpKey)!, existingPrimary))) {
+      alias.set(mcpKey, existingPrimary);
+    }
+    alias.set(primary, existingPrimary);
   }
   return [...map.values()];
 }
@@ -106,23 +197,103 @@ export function ensureImportDescription(text: string, fallback: string): string 
   return `${padded} Public listing imported for AIskimo Trust Index scoring.`.slice(0, 2000);
 }
 
+/** OSI-ish licences that may keep an open-source category label. */
+const OPEN_SOURCE_LICENCES = new Set(
+  [
+    'mit',
+    'apache-2.0',
+    'apache 2.0',
+    'bsd-2-clause',
+    'bsd-3-clause',
+    'isc',
+    'mpl-2.0',
+    'gpl-2.0',
+    'gpl-3.0',
+    'agpl-3.0',
+    'lgpl-2.1',
+    'lgpl-3.0',
+    'unlicense',
+    '0bsd',
+    'cc0-1.0',
+  ].map((s) => s.toLowerCase()),
+);
+
+export function isOpenSourceLicence(license: string | undefined | null): boolean {
+  if (!license) return false;
+  const key = license.trim().toLowerCase();
+  if (OPEN_SOURCE_LICENCES.has(key)) return true;
+  return /^(mit|apache|bsd|mpl|gpl|agpl|lgpl|isc|unlicense)\b/.test(key);
+}
+
+/** Drop spam, tutorials, empty shells, and other non-product catalogue noise. */
+export function isSpamOrIrrelevantCandidate(candidate: ImportCandidate): boolean {
+  const name = (candidate.name || '').trim();
+  const description = (candidate.description || '').trim();
+  const blob = `${name} ${description} ${candidate.url} ${candidate.githubUrl || ''}`.toLowerCase();
+  if (!name || name.length < 2) return true;
+  if (description.length < 20 && !candidate.mcpEndpoint) return true;
+  if (
+    /awesome[- ]?list|tutorial|cheat.?sheet|course\b|boilerplate|hello.?world|example.?repo|sample.?project|my-first|learning[- ]?path/.test(
+      blob,
+    )
+  ) {
+    return true;
+  }
+  if (/^test\b|^demo\b|lorem ipsum/.test(blob)) return true;
+  return false;
+}
+
+/** Strip open-source unless a known licence is present; keep other categories. */
+export function categoriesForImport(
+  categories: string[],
+  license: string | undefined,
+): string[] {
+  const next = [...new Set(categories.filter((c) => CATEGORY_SET.has(c)))];
+  if (!isOpenSourceLicence(license)) {
+    return next.filter((c) => c !== 'open-source');
+  }
+  if (!next.includes('open-source')) next.push('open-source');
+  return next;
+}
+
 export function candidateToSubmission(candidate: ImportCandidate): ListingSubmission {
   const githubUrl = normalizeGithubRepoUrl(candidate.githubUrl) || undefined;
-  const description = ensureImportDescription(
-    candidate.description,
-    `Listed via ${candidate.sourceId}${candidate.sourceRef ? ` (${candidate.sourceRef})` : ''}.`,
-  );
+  const attribution = `Listed via ${candidate.sourceId}${candidate.sourceRef ? ` (${candidate.sourceRef})` : ''}.`;
+  const description = ensureImportDescription(candidate.description, attribution);
+  const license = (candidate as ImportCandidate & { license?: string }).license?.trim();
   return {
     name: candidate.name.trim().slice(0, 80),
     description,
     url: candidate.url.trim(),
     kind: candidate.kind,
-    categories: candidate.categories,
+    categories: categoriesForImport(candidate.categories, license),
     githubUrl,
     mcpEndpoint: candidate.mcpEndpoint,
     builtWith: candidate.builtWith,
     submittedBy: 'seed',
+    importSource: candidate.sourceId,
+    importRef: candidate.sourceRef,
+    license,
   };
+}
+
+/** Filter + map candidates for insert (spam out, attribution in, validation). */
+export function prepareImportCandidates(entries: ImportCandidate[]): ListingSubmission[] {
+  const out: ListingSubmission[] = [];
+  for (const e of dedupeImportCandidates(entries)) {
+    if (isSpamOrIrrelevantCandidate(e)) continue;
+    const submission = candidateToSubmission(e);
+    if (validateSubmission(submission).length) continue;
+    try {
+      assertPublicHttpsUrl(submission.url, 'url');
+      if (submission.githubUrl) assertPublicHttpsUrl(submission.githubUrl, 'githubUrl');
+      if (submission.mcpEndpoint) assertPublicHttpsUrl(submission.mcpEndpoint, 'mcpEndpoint');
+    } catch {
+      continue;
+    }
+    out.push(submission);
+  }
+  return out;
 }
 
 export async function sleep(ms: number): Promise<void> {

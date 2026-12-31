@@ -15,8 +15,7 @@
 import { createPgSql } from '../src/db/pgClient';
 import { upsertSeedListing } from '../src/db/listingsRepo';
 import {
-  candidateToSubmission,
-  dedupeImportCandidates,
+  prepareImportCandidates,
   type ImportCandidate,
 } from '../src/domain/listings/importSources';
 import { fetchGithubTopicCandidates } from '../src/domain/listings/githubTopicImport';
@@ -77,12 +76,17 @@ async function main() {
     collected.push(...gh);
   }
 
-  const unique = dedupeImportCandidates(collected).slice(0, args.limit);
-  console.log(`Deduped to ${unique.length} (cap ${args.limit})`);
+  const prepared = prepareImportCandidates(collected).slice(0, args.limit);
+  const unique = prepared;
+  console.log(
+    `Prepared ${prepared.length} validated candidates (cap ${args.limit}) from ${collected.length} raw`,
+  );
 
   if (args.dryRun) {
     for (const e of unique.slice(0, 30)) {
-      console.log(`  - [${e.sourceId}] ${e.name} → ${e.url}${e.githubUrl ? ` (${e.githubUrl})` : ''}`);
+      console.log(
+        `  - [${e.importSource || 'import'}] ${e.name} → ${e.url}${e.githubUrl ? ` (${e.githubUrl})` : ''}`,
+      );
     }
     if (unique.length > 30) console.log(`  … ${unique.length - 30} more`);
     return;
@@ -93,16 +97,15 @@ async function main() {
   let updated = 0;
   let failed = 0;
   try {
-    for (const e of unique) {
-      const submission = candidateToSubmission(e);
+    for (const submission of unique) {
       try {
-        const before = e.githubUrl
+        const before = submission.githubUrl
           ? await sql.query<{ id: string }>(
               `SELECT id FROM listings WHERE lower(regexp_replace(coalesce(github_url,''), '/+$', '')) = $1 LIMIT 1`,
-              [e.githubUrl.toLowerCase()],
+              [submission.githubUrl.toLowerCase()],
             )
           : await sql.query<{ id: string }>('SELECT id FROM listings WHERE url = $1 LIMIT 1', [
-              e.url,
+              submission.url,
             ]);
         const listing = await upsertSeedListing(sql, submission, { runChecks: args.runChecks });
         if (before.rows[0]) updated += 1;
@@ -112,7 +115,7 @@ async function main() {
         }
       } catch (err) {
         failed += 1;
-        console.warn(`  ✗ ${e.name}`, err instanceof Error ? err.message : err);
+        console.warn(`  ✗ ${submission.name}`, err instanceof Error ? err.message : err);
       }
     }
   } finally {

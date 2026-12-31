@@ -21,6 +21,14 @@ export function isSafetyIndexable(listing: Listing): boolean {
   return listing.status === 'published' && hasIndexableScan(listing);
 }
 
+/**
+ * Indexable /l/<slug> pages require a completed, current scan with product evidence.
+ * Unscanned, pending, rejected, and insufficient-evidence listings stay noindex.
+ */
+export function isListingIndexable(listing: Listing): boolean {
+  return listing.status === 'published' && hasIndexableScan(listing);
+}
+
 /** Alternatives actually shown on the alternatives page (shared across HTML/md/json/sitemap). */
 export function displayedAlternatives(
   listing: Listing,
@@ -31,9 +39,8 @@ export function displayedAlternatives(
 }
 
 /**
- * Index alternatives pages only when at least `min` of the displayed alternatives
- * have an indexable scan. Insufficient-evidence subjects are never indexable, and
- * insufficient-evidence peers do not count toward the scanned minimum.
+ * Index alternatives pages only when the subject itself has an indexable scan and
+ * at least `min` of the displayed alternatives also have an indexable scan.
  */
 export function isAlternativesIndexable(
   listing: Listing,
@@ -41,11 +48,8 @@ export function isAlternativesIndexable(
   min = 3,
   limit = ALTERNATIVES_DISPLAY_LIMIT,
 ): boolean {
-  if (listing.status !== 'published') return false;
-  // Insufficient-evidence subjects never get an indexable alternatives page.
-  if (listing.trust?.label === 'insufficient_evidence') return false;
+  if (!isListingIndexable(listing)) return false;
   const displayed = displayedAlternatives(listing, pool, limit);
-  // Peers with insufficient_evidence do not count (hasIndexableScan is false for them).
   return displayed.filter(hasIndexableScan).length >= min;
 }
 
@@ -124,8 +128,7 @@ export function indexableAlternativesSlugs(
 
   const out = new Set<string>();
   for (const listing of published) {
-    if (listing.status !== 'published') continue;
-    if (listing.trust?.label === 'insufficient_evidence') continue;
+    if (!isListingIndexable(listing)) continue;
 
     const cats = listing.categories;
     // Fast path: one category — peers already sorted by security/trust/name;
