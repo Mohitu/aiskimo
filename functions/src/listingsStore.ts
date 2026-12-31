@@ -169,8 +169,12 @@ export async function submitListing(
     .limit(1)
     .get();
   if (!existing.empty) {
-    const listing = existing.docs[0].data() as Listing;
-    return { ok: false, status: 409, error: { code: 'duplicate', listing } };
+    // Never leak pending (or any) listing fields to unauthenticated submitters.
+    return {
+      ok: false,
+      status: 409,
+      error: { code: 'duplicate', message: 'already submitted, pending review' },
+    };
   }
 
   const slug = nextSlug(input.name, await takenSlugs());

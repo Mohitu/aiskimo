@@ -119,7 +119,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('/api/trust/listings.json');
     expect(html).toContain('/agents');
     expect(html).toContain('/api/mcp');
-    expect(html).toContain('com.aiskimo/aiskimo');
+    expect(html).toContain('com.aiskimo/trust-index');
     expect(html).not.toContain('npx -y aiskimo-mcp');
     expect(html).toContain('Listed on:');
     expect(html).toContain('fazier.com');

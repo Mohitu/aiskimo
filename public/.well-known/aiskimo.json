@@ -15,12 +15,12 @@
   "terms": "https://aiskimo.com/terms",
 
   "mcp": {
-    "registryName": "com.aiskimo/aiskimo",
+    "registryName": "com.aiskimo/trust-index",
     "serverJson": "https://aiskimo.com/server.json",
     "setup": "https://aiskimo.com/mcp",
     "transport": "streamable-http",
     "url": "https://aiskimo.com/api/mcp",
-    "sseBridge": "https://aiskimo.com/mcp/sse",
+    "sse": "https://aiskimo.com/mcp/sse",
     "domainVerification": "https://aiskimo.com/.well-known/mcp-registry-auth",
     "tools": [
       {

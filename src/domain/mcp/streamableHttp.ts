@@ -12,10 +12,15 @@ import {
   submitListing,
 } from '@/db/listingsRepo';
 import type { Listing, ListingSubmission } from '@/domain/listings/types';
+import {
+  MCP_PREFERRED_PROTOCOL_VERSION,
+  MCP_REGISTRY_NAME,
+  negotiateMcpProtocolVersion,
+} from '@/domain/mcp/registryMeta';
 
-export const MCP_PROTOCOL_VERSION = '2024-11-05';
+export const MCP_PROTOCOL_VERSION = MCP_PREFERRED_PROTOCOL_VERSION;
 export const MCP_SERVER_INFO = {
-  name: 'aiskimo',
+  name: MCP_REGISTRY_NAME,
   version: '1.0.0',
   title: 'AIskimo Trust Index',
 };
@@ -204,6 +209,10 @@ async function callTool(
         runChecks: true,
       });
       if (!result.ok) {
+        const err = result.error as { code?: string; message?: string };
+        if (err?.code === 'duplicate') {
+          return errResult(err.message || 'already submitted, pending review');
+        }
         return errResult(JSON.stringify(result.error));
       }
       return textResult({
@@ -240,8 +249,10 @@ async function handleOne(
   }
 
   if (method === 'initialize') {
+    const params = (msg.params || {}) as { protocolVersion?: string };
+    const protocolVersion = negotiateMcpProtocolVersion(params.protocolVersion);
     return rpcResult(id, {
-      protocolVersion: MCP_PROTOCOL_VERSION,
+      protocolVersion,
       capabilities: { tools: { listChanged: false } },
       serverInfo: MCP_SERVER_INFO,
       instructions:
@@ -281,7 +292,7 @@ export async function handleMcpPost(
   sql: Sql,
   body: unknown,
   meta: { ip?: string; userAgent?: string },
-): Promise<{ status: number; body: unknown | null }> {
+): Promise<{ status: number; body: unknown | null; protocolVersion?: string }> {
   if (body == null) {
     return { status: 400, body: rpcError(null, -32700, 'Parse error') };
   }
@@ -295,27 +306,37 @@ export async function handleMcpPost(
     (m) => m && typeof m === 'object' && (m as JsonRpcReq).id === undefined,
   );
 
+  let negotiated: string | undefined;
   const out: JsonRpcRes[] = [];
   for (const raw of messages) {
     if (!raw || typeof raw !== 'object') {
       out.push(rpcError(null, -32600, 'Invalid Request'));
       continue;
     }
-    const res = await handleOne(sql, raw as JsonRpcReq, meta);
+    const msg = raw as JsonRpcReq;
+    if (msg.method === 'initialize') {
+      const params = (msg.params || {}) as { protocolVersion?: string };
+      negotiated = negotiateMcpProtocolVersion(params.protocolVersion);
+    }
+    const res = await handleOne(sql, msg, meta);
     if (res) out.push(res);
   }
 
   if (onlyNotifications) {
-    return { status: 202, body: null };
+    return { status: 202, body: null, protocolVersion: negotiated };
   }
 
   if (!Array.isArray(body) && out.length === 1) {
-    return { status: 200, body: out[0] };
+    return { status: 200, body: out[0], protocolVersion: negotiated };
   }
-  return { status: 200, body: out };
+  return { status: 200, body: out, protocolVersion: negotiated };
 }
 
-/** Legacy HTTP+SSE bridge: GET returns an endpoint event pointing at Streamable HTTP. */
-export function legacySseEndpointEvent(mcpUrl: string): string {
-  return `event: endpoint\ndata: ${mcpUrl}\n\n`;
+/** Legacy HTTP+SSE: first event announces the message POST URL for this session. */
+export function legacySseEndpointEvent(messageUrl: string): string {
+  return `event: endpoint\ndata: ${messageUrl}\n\n`;
+}
+
+export function legacySseMessageEvent(payload: unknown): string {
+  return `event: message\ndata: ${JSON.stringify(payload)}\n\n`;
 }

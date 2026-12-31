@@ -22,7 +22,7 @@ export function renderLlmsTxt(origin: string, listings: Listing[]): string {
     `- Request a deeper AI×CYBER review: POST ${base}/api/trust/review-leads (follow-up from hello@aixcyber.com; no automated emails)`,
     `- Connect an agent (MCP setup): ${base}/mcp`,
     `- Remote MCP (Streamable HTTP): ${base}/api/mcp`,
-    `- MCP registry metadata: ${base}/server.json (com.aiskimo/aiskimo)`,
+    `- MCP registry metadata: ${base}/server.json (com.aiskimo/trust-index)`,
     `- Methodology: ${base}/methodology`,
     `- Privacy: ${base}/privacy`,
     `- Sitemap index: ${base}/sitemap.xml`,

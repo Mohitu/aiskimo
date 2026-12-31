@@ -433,6 +433,7 @@ export function renderCategory(
     })}
     <div class="list">${sorted.map((l) => listingRow(l, origin)).join('') || '<p class="muted">Nothing in this category yet.</p>'}</div>
   `;
+  const empty = sorted.length === 0;
   return layout({
     title: `${category} — AI Trust Index · AIskimo`,
     description: `AIskimo directory category ${category}: AI tools with Security and Trust scores.`,
@@ -441,12 +442,15 @@ export function renderCategory(
     body,
     active,
     rightRail: homeRightRail(sorted),
-    noindex: opts?.noindex || sorted.length === 0,
+    noindex: opts?.noindex || empty,
+    // Empty / 404 category pages must not advertise .md/.json alternates.
+    machineReadable: !empty && !opts?.noindex,
   });
 }
 
 export function renderBuiltWith(origin: string, tool: string, pool: Listing[]): string {
   const listings = listingsBuiltWith(tool, pool);
+  const empty = listings.length === 0;
   const body = `
     ${masthead({
       kicker: 'Built with · Aiskimo',
@@ -462,6 +466,8 @@ export function renderBuiltWith(origin: string, tool: string, pool: Listing[]): 
     origin,
     body,
     active: 'home',
+    noindex: empty,
+    machineReadable: !empty,
   });
 }
 
@@ -1010,7 +1016,7 @@ Contact for deeper review: hello@aixcyber.com (no automated emails).`;
 
     <section class="section">
       <h2>Remote MCP (preferred)</h2>
-      <p class="lead">Streamable HTTP at <code>${remoteMcp}</code>. Tools: <code>search</code>, <code>lookup</code>, <code>check_before_install</code>, <code>submit</code>. Same SSRF and rate limits as the REST API. Registry metadata: <a href="/server.json">/server.json</a> (namespace <code>com.aiskimo/aiskimo</code>). Legacy SSE bridge: <code>${base}/mcp/sse</code>.</p>
+      <p class="lead">Streamable HTTP at <code>${remoteMcp}</code>. Tools: <code>search</code>, <code>lookup</code>, <code>check_before_install</code>, <code>submit</code>. Same SSRF and rate limits as the REST API. Registry metadata: <a href="/server.json">/server.json</a> (name <code>com.aiskimo/trust-index</code>). Legacy SSE clients can use <code>${base}/mcp/sse</code>.</p>
       ${codeBlock('Endpoint', remoteMcp, 'text')}
     </section>
 

@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { handleMcpPost, legacySseEndpointEvent, MCP_SERVER_INFO } from './streamableHttp';
 import type { Sql } from '@/db/sql';
+import { MCP_REGISTRY_NAME } from '@/domain/mcp/registryMeta';
 
 function mockSql(handlers: Record<string, unknown[]> = {}): Sql {
   return {
@@ -25,6 +26,7 @@ describe('handleMcpPost', () => {
     expect((init.body as { result: { serverInfo: unknown } }).result.serverInfo).toEqual(
       MCP_SERVER_INFO,
     );
+    expect(MCP_SERVER_INFO.name).toBe(MCP_REGISTRY_NAME);
 
     const listed = await handleMcpPost(
       sql,
@@ -97,13 +99,13 @@ describe('handleMcpPost', () => {
     expect(text).toContain('demo');
   });
 
-  it('legacy SSE endpoint event points at streamable URL', () => {
-    expect(legacySseEndpointEvent('https://aiskimo.com/api/mcp')).toContain(
-      'https://aiskimo.com/api/mcp',
+  it('legacy SSE endpoint event points at message URL', () => {
+    expect(legacySseEndpointEvent('https://aiskimo.com/mcp/sse/message?sessionId=1')).toContain(
+      '/mcp/sse/message',
     );
-    expect(legacySseEndpointEvent('https://aiskimo.com/api/mcp')).toContain('event: endpoint');
+    expect(legacySseEndpointEvent('https://aiskimo.com/mcp/sse/message?sessionId=1')).toContain(
+      'event: endpoint',
+    );
   });
-});
 
-// Silence unused vi import if tree-shaken oddly
-void vi;
+});

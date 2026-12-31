@@ -70,6 +70,7 @@ jobs:
         run: npm --prefix worker run typecheck
 
       - name: Worker write paths via unstable_dev (submit, recheck, publish, scans)
+        timeout-minutes: 5
         run: node scripts/ci-worker-writes.mjs
 
       - name: Worker SSR smoke (wrangler)

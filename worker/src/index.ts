@@ -35,7 +35,20 @@ import {
   checkBeforeInstallVerdict,
   handleMcpPost,
   legacySseEndpointEvent,
+  legacySseMessageEvent,
+  MCP_PROTOCOL_VERSION,
 } from '../../src/domain/mcp/streamableHttp';
+import {
+  buildMcpServerJson,
+  isAllowedMcpOrigin,
+  isSupportedMcpProtocolVersion,
+  MCP_PREFERRED_PROTOCOL_VERSION,
+  MCP_REGISTRY_AUTH_BODY,
+} from '../../src/domain/mcp/registryMeta';
+import {
+  analyticsSampleRate,
+  shouldSampleAnalytics,
+} from '../../src/domain/analytics/sampleRate';
 import {
   archiveAgentByKey,
   archiveFeedEvent,
@@ -189,19 +202,6 @@ async function hashIpForLog(env: Env, req: Request): Promise<string | undefined>
   return (await sha256Hex(`${salt}|${ip}`)).slice(0, 16);
 }
 
-/**
- * Analytics Engine free allowance: ~100,000 writes/day.
- * Always record API traffic and non-2xx; randomly sample ~10% of successful HTML/SEO/archive hits.
- * Rate is stored on each sampled point (doubles[1]) for dashboards.
- */
-export const AE_SUCCESS_SAMPLE_RATE = 0.1;
-
-function shouldSampleAnalytics(status: number, kind: string): boolean {
-  if (status >= 400) return true;
-  if (kind === 'api' || kind === 'error' || kind === 'mcp') return true;
-  return Math.random() < AE_SUCCESS_SAMPLE_RATE;
-}
-
 function writeAnalyticsPoint(
   env: Env,
   data: { blobs?: string[]; doubles?: number[]; indexes?: string[] },
@@ -232,9 +232,34 @@ async function logRequest(env: Env, req: Request, path: string, status: number, 
   if (!shouldSampleAnalytics(status, kind)) return;
   writeAnalyticsPoint(env, {
     blobs: [path, kind, audience, req.method, ipHash || ''],
-    doubles: [status, AE_SUCCESS_SAMPLE_RATE],
+    doubles: [status, analyticsSampleRate(status, kind)],
     indexes: [audience],
   });
+}
+
+/** In-memory SSE sessions for the legacy HTTP+SSE transport (per isolate). */
+type SseSession = {
+  controller: ReadableStreamDefaultController<Uint8Array>;
+  encoder: TextEncoder;
+};
+const sseSessions = new Map<string, SseSession>();
+
+function mcpOriginForbidden(): Response {
+  return Response.json(
+    { jsonrpc: '2.0', error: { code: -32000, message: 'Invalid Origin' }, id: null },
+    { status: 403 },
+  );
+}
+
+function mcpBadProtocolVersion(): Response {
+  return Response.json(
+    {
+      jsonrpc: '2.0',
+      error: { code: -32600, message: 'Unsupported MCP-Protocol-Version' },
+      id: null,
+    },
+    { status: 400 },
+  );
 }
 
 async function readJson(req: Request): Promise<Record<string, unknown>> {
@@ -395,13 +420,27 @@ export default {
 
       if (needsDb) sql = createSql(env);
 
-      // ----- Remote MCP (Streamable HTTP) -----
+      // ----- Remote MCP (Streamable HTTP + legacy SSE) -----
+      if (path === '/api/mcp' || path === '/mcp/sse' || path.startsWith('/mcp/sse/')) {
+        if (!isAllowedMcpOrigin(req.headers.get('origin'), pub)) {
+          const res = mcpOriginForbidden();
+          await logRequest(env, req, path, 403, 'mcp');
+          return withSecurity(res);
+        }
+      }
+
       if (path === '/api/mcp') {
+        const protocolHeader = req.headers.get('mcp-protocol-version');
+        if (protocolHeader && !isSupportedMcpProtocolVersion(protocolHeader)) {
+          const res = mcpBadProtocolVersion();
+          await logRequest(env, req, path, 400, 'mcp');
+          return withSecurity(res);
+        }
         if (method === 'GET') {
-          // Optional GET SSE stream (idle); clients primarily use POST.
+          // Streamable HTTP GET is optional for server→client streams; we accept POST.
           const res = new Response('', {
             status: 405,
-            headers: { allow: 'POST, DELETE', 'content-type': 'text/plain; charset=utf-8' },
+            headers: { allow: 'POST', 'content-type': 'text/plain; charset=utf-8' },
           });
           await logRequest(env, req, path, 405, 'mcp');
           return withSecurity(res);
@@ -427,8 +466,16 @@ export default {
             ip: req.headers.get('cf-connecting-ip') ?? undefined,
             userAgent: req.headers.get('user-agent') ?? undefined,
           });
+          const version =
+            result.protocolVersion ||
+            protocolHeader ||
+            MCP_PREFERRED_PROTOCOL_VERSION ||
+            MCP_PROTOCOL_VERSION;
           if (result.status === 202) {
-            const res = new Response(null, { status: 202 });
+            const res = new Response(null, {
+              status: 202,
+              headers: { 'mcp-protocol-version': version },
+            });
             await logRequest(env, req, path, 202, 'mcp');
             return withSecurity(res);
           }
@@ -436,7 +483,7 @@ export default {
             status: result.status,
             headers: {
               'content-type': 'application/json; charset=utf-8',
-              'mcp-protocol-version': '2024-11-05',
+              'mcp-protocol-version': version,
             },
           });
           await logRequest(env, req, path, result.status, 'mcp');
@@ -444,16 +491,63 @@ export default {
         }
       }
 
+      // Legacy HTTP+SSE transport (2024-11-05): GET opens SSE; POST messages to /mcp/sse/message.
       if (path === '/mcp/sse' && method === 'GET') {
-        const mcpUrl = `${pub}/api/mcp`;
-        const res = new Response(legacySseEndpointEvent(mcpUrl), {
+        const sessionId = crypto.randomUUID();
+        const encoder = new TextEncoder();
+        const messageUrl = `${pub}/mcp/sse/message?sessionId=${encodeURIComponent(sessionId)}`;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            sseSessions.set(sessionId, { controller, encoder });
+            controller.enqueue(encoder.encode(legacySseEndpointEvent(messageUrl)));
+          },
+          cancel() {
+            sseSessions.delete(sessionId);
+          },
+        });
+        const res = new Response(stream, {
           headers: {
             'content-type': 'text/event-stream; charset=utf-8',
-            'cache-control': 'no-cache',
+            'cache-control': 'no-cache, no-transform',
             connection: 'keep-alive',
+            'mcp-protocol-version': '2024-11-05',
           },
         });
         await logRequest(env, req, path, 200, 'mcp');
+        return withSecurity(res);
+      }
+
+      if (path === '/mcp/sse/message' && method === 'POST') {
+        const sessionId = url.searchParams.get('sessionId') || '';
+        const session = sseSessions.get(sessionId);
+        let body: unknown;
+        try {
+          body = await req.json();
+        } catch {
+          const res = Response.json(
+            { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
+            { status: 400 },
+          );
+          await logRequest(env, req, path, 400, 'mcp');
+          return withSecurity(res);
+        }
+        const result = await handleMcpPost(sql!, body, {
+          ip: req.headers.get('cf-connecting-ip') ?? undefined,
+          userAgent: req.headers.get('user-agent') ?? undefined,
+        });
+        if (session && result.body != null) {
+          try {
+            session.controller.enqueue(session.encoder.encode(legacySseMessageEvent(result.body)));
+          } catch {
+            sseSessions.delete(sessionId);
+          }
+        }
+        // Official SSE clients expect 202; response body travels on the SSE stream.
+        const res = new Response(null, {
+          status: 202,
+          headers: { 'mcp-protocol-version': result.protocolVersion || '2024-11-05' },
+        });
+        await logRequest(env, req, path, 202, 'mcp');
         return withSecurity(res);
       }
 
@@ -882,6 +976,30 @@ export default {
         }
         const res = Response.json({ error: 'not_found' }, { status: 404 });
         await logRequest(env, req, path, 404, 'well_known');
+        return withSecurity(res);
+      }
+
+      // Must run before generic /.json SEO twins (otherwise /server.json → 404).
+      if ((path === '/server.json' || path === '/.well-known/mcp/server.json') && method === 'GET') {
+        const body = buildMcpServerJson(pub);
+        const res = Response.json(body, {
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'public, max-age=300',
+          },
+        });
+        await logRequest(env, req, path, 200, 'well_known');
+        return withSecurity(res);
+      }
+
+      if (path === '/.well-known/mcp-registry-auth' && method === 'GET') {
+        const res = new Response(MCP_REGISTRY_AUTH_BODY + '\n', {
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'public, max-age=300',
+          },
+        });
+        await logRequest(env, req, path, 200, 'well_known');
         return withSecurity(res);
       }
 
@@ -1782,55 +1900,6 @@ export default {
         );
       }
 
-      if (path === '/.well-known/mcp/server.json' || path === '/server.json') {
-        const asset = await env.ASSETS.fetch(new Request(new URL('/server.json', req.url)));
-        if (asset.status === 200) {
-          await logRequest(env, req, path, 200, 'well_known');
-          return withSecurity(
-            new Response(asset.body, {
-              status: 200,
-              headers: {
-                'content-type': 'application/json; charset=utf-8',
-                'cache-control': 'public, max-age=300',
-              },
-            }),
-          );
-        }
-        // Fallback if assets not built yet (tests / dry-run)
-        return withSecurity(
-          Response.json({
-            $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
-            name: 'com.aiskimo/aiskimo',
-            title: 'AIskimo Trust Index',
-            description:
-              'Search, look up, check-before-install, and submit AI tools with Security and Trust scores.',
-            version: '1.0.0',
-            websiteUrl: `${pub}/mcp`,
-            remotes: [
-              { type: 'streamable-http', url: `${pub}/api/mcp` },
-              { type: 'sse', url: `${pub}/mcp/sse` },
-            ],
-          }),
-        );
-      }
-
-      if (path === '/.well-known/mcp-registry-auth' && method === 'GET') {
-        const asset = await env.ASSETS.fetch(
-          new Request(new URL('/.well-known/mcp-registry-auth', req.url)),
-        );
-        if (asset.status === 200) {
-          await logRequest(env, req, path, 200, 'well_known');
-          return withSecurity(
-            new Response(asset.body, {
-              status: 200,
-              headers: {
-                'content-type': 'text/plain; charset=utf-8',
-                'cache-control': 'public, max-age=300',
-              },
-            }),
-          );
-        }
-      }
 
       if (path.startsWith('/api/admin') || path.startsWith('/api/metrics')) {
         if (env.FUNCTIONS_ORIGIN) {

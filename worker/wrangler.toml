@@ -33,6 +33,7 @@ run_worker_first = [
   "/submit",
   "/mcp",
   "/mcp/sse",
+  "/mcp/sse/*",
   "/archive",
   "/archive/*",
   "/agent-security",

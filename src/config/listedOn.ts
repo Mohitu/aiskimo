@@ -16,8 +16,8 @@ export const LISTED_ON_LINKS: ListedOnLink[] = [
   {
     id: 'glama',
     label: 'Glama',
-    // Expected connector URL once published under com.aiskimo / aiskimo.
-    href: 'https://glama.ai/mcp/connectors/com.aiskimo/aiskimo',
+    // Expected connector URL once published under com.aiskimo / trust-index.
+    href: 'https://glama.ai/mcp/connectors/com.aiskimo/trust-index',
     enabled: false,
   },
   {

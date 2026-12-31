@@ -393,15 +393,13 @@ export async function submitListing(
     input.url.trim(),
   ]);
   if (existing.rows[0]) {
+    // Never leak pending (or any) listing fields to unauthenticated submitters.
     return {
       ok: false,
       status: 409,
       error: {
         code: 'duplicate',
-        listing: rowToListing(
-          existing.rows[0],
-          await loadReport(sql, existing.rows[0].latest_scan_id),
-        ),
+        message: 'already submitted, pending review',
       },
     };
   }

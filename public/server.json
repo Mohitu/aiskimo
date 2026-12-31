@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "com.aiskimo/aiskimo",
+  "name": "com.aiskimo/trust-index",
   "title": "AIskimo Trust Index",
   "description": "Search, look up, check-before-install, and submit AI tools with Security and Trust scores.",
   "version": "1.0.0",

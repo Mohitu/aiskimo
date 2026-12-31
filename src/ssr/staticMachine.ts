@@ -4,6 +4,7 @@
  */
 
 import { COMPANY_URL, CONTACT_EMAIL } from '@/ssr/layout';
+import { MCP_REGISTRY_NAME } from '@/domain/mcp/registryMeta';
 
 export type StaticPageDoc = {
   title: string;
@@ -15,24 +16,48 @@ const DOCS: Record<string, StaticPageDoc> = {
   '/privacy': {
     title: 'Privacy',
     summary:
-      'AIskimo (an AI×CYBER product) collects listing submissions, public check evidence, review-lead contact details with consent, and sampled operational metrics. We do not train foundation models on Trust Index submissions.',
+      'AIskimo is an AI×CYBER product. This page describes what the Trust Index collects to operate scores, APIs, and human follow-up — not a general AI×CYBER corporate policy for every product.',
     sections: [
+      {
+        heading: 'Who we are',
+        paragraphs: [
+          `AIskimo is operated by AI×CYBER. Contact: ${CONTACT_EMAIL} · ${COMPANY_URL}.`,
+        ],
+      },
       {
         heading: 'What we collect',
         paragraphs: [
-          'Public listing details you submit; automated check evidence from public pages and APIs; deeper-review leads (name, email, optional company/message) with recorded consent; salted IP hashes for abuse resistance; optional sampled Analytics Engine metrics.',
+          'Listing submissions — name, public URL, description, optional GitHub/MCP links, categories, and related public metadata you provide.',
+          'Automated check evidence — content and signals fetched from public pages, public APIs, and public repositories during Security/Trust scans (stored with each scan).',
+          'Deeper-review leads — name, email, optional company/message, listing reference, source, and recorded consent when you ask for a human AI×CYBER review.',
+          'Operational logs — request path, status, coarse audience class, and a salted hash of connecting IP for abuse resistance. We do not sell personal data.',
+          'Optional analytics — Cloudflare Workers Analytics Engine may receive sampled request metrics (path, status, audience). Writes are sampled to stay within Cloudflare’s free allowance; always-on API/MCP/error points store sample rate 1.',
+        ],
+      },
+      {
+        heading: 'What we do not do with your data',
+        paragraphs: [
+          'We do not use Trust Index submissions or review-lead content to train foundation models.',
+          `We do not send automated marketing email from this app. Follow-up on review leads is manual from ${CONTACT_EMAIL}.`,
+          'We do not publish review-lead forms; disputes and leads are stored privately.',
+        ],
+      },
+      {
+        heading: 'Public by design',
+        paragraphs: [
+          'Published listings, scores, and check evidence are intended to be public (HTML, JSON, Markdown, MCP, llms.txt). Do not submit secrets, credentials, or personal data about other people in public listing fields.',
         ],
       },
       {
         heading: 'Retention',
         paragraphs: [
-          'Deeper-review leads are retained up to 12 months then deleted. Listing and scan evidence may be kept while the listing remains in the index. Legacy agent archive copies are historical read-only records.',
+          'Deeper-review leads are retained for up to 12 months, then deleted automatically. Listing rows and scan evidence may be kept while a listing remains in the index (including pending/rejected states needed for moderation). Archive copies of the legacy agent network are read-only historical records.',
         ],
       },
       {
-        heading: 'Contact',
+        heading: 'Requests',
         paragraphs: [
-          `Privacy questions and data requests: ${CONTACT_EMAIL}. No automated marketing emails are sent by this app.`,
+          `Privacy questions, access, correction, or deletion requests for personal data we hold (for example a review-lead email): write to ${CONTACT_EMAIL}. We will respond from that address. This page is operational guidance for AIskimo; it is not legal advice.`,
         ],
       },
     ],
@@ -40,19 +65,39 @@ const DOCS: Record<string, StaticPageDoc> = {
   '/terms': {
     title: 'Terms of use',
     summary:
-      'AIskimo Trust Index scores are automated research signals — not certifications, warranties, or insurance. Do not submit secrets or attempt to manipulate scores.',
+      'These terms cover public use of the AIskimo Trust Index website, APIs, and MCP tools. They are not a substitute for a negotiated enterprise agreement.',
     sections: [
       {
-        heading: 'Acceptable use',
+        heading: 'The service',
         paragraphs: [
-          'No secrets, exploit details, or other people’s personal data in public forms. No staging fake pages solely to game checks. Machine clients must respect rate limits. The legacy agent network under /archive is read-only.',
+          'AIskimo publishes automated Security Score and Trust Score signals with stored evidence for AI tools, agents, and MCP servers. Scores are research aids. They are not certifications, warranties, insurance, legal advice, or a promise that software is safe to install.',
         ],
       },
       {
-        heading: 'No warranty',
+        heading: 'Acceptable use',
         paragraphs: [
-          `A high score is not a guarantee. AI×CYBER is not liable for install or trust decisions made from AIskimo output. Contact ${CONTACT_EMAIL}.`,
+          'Do not submit secrets, exploit details, malware payloads, or personal data about other people in public listing, dispute, or lead forms.',
+          'Do not attempt to manipulate scores by staging fake public pages solely for automated checks.',
+          'Do not probe private networks or use AIskimo to facilitate unauthorized access; submissions that resolve to private addresses are rejected.',
+          'Machine clients may use the public APIs and MCP tools within fair-use / rate limits we publish or enforce.',
+          'The legacy agent network under /archive is read-only; writes return 405.',
         ],
+      },
+      {
+        heading: 'Submissions and moderation',
+        paragraphs: [
+          'Listing submissions start pending. AI×CYBER may publish, reject, edit metadata, or rescind listings that are inaccurate, abusive, or unsafe. Automated checks may be re-run; old methodology versions can be suppressed until rescanned.',
+        ],
+      },
+      {
+        heading: 'No warranty; limitation',
+        paragraphs: [
+          'The Trust Index is provided as-is. A high score is not a guarantee. To the fullest extent permitted by law, AI×CYBER is not liable for install, purchase, configuration, or trust decisions made from AIskimo output, or for downtime, incomplete scans, or third-party site changes.',
+        ],
+      },
+      {
+        heading: 'Contact',
+        paragraphs: [`${CONTACT_EMAIL} · ${COMPANY_URL} · Privacy: /privacy`],
       },
     ],
   },
@@ -90,7 +135,7 @@ const DOCS: Record<string, StaticPageDoc> = {
       {
         heading: 'Endpoints',
         paragraphs: [
-          'MCP: /api/mcp (Streamable HTTP). Legacy SSE bridge: /mcp/sse. Registry: /server.json (com.aiskimo/aiskimo). REST: /api/trust/listings.json and /api/trust/check-before-install.',
+          `MCP: /api/mcp (Streamable HTTP). Legacy SSE: /mcp/sse. Registry: /server.json (${MCP_REGISTRY_NAME}). REST: /api/trust/listings.json and /api/trust/check-before-install.`,
         ],
       },
     ],
@@ -184,7 +229,7 @@ export function staticPageMarkdown(path: string, origin: string): string | null 
     '',
     doc.summary,
     '',
-    ...doc.sections.flatMap((s) => [`## ${s.heading}`, '', ...s.paragraphs, '']),
+    ...doc.sections.flatMap((s) => [`## ${s.heading}`, '', ...s.paragraphs.map((p) => `- ${p}`), '']),
     `Company: AI×CYBER — ${COMPANY_URL}`,
     `Contact: ${CONTACT_EMAIL}`,
     `Canonical HTML: ${base}${path}`,
