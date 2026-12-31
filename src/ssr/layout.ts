@@ -10,6 +10,9 @@ import { enabledListedOnLinks } from '@/config/listedOn';
 import { color as tokenColor, font as tokenFont, radius, shadow } from '@/theme/tokens';
 import { clipTitle } from '@/ssr/title';
 import { DESIGN_CSS } from '@/ssr/designCss';
+import { stripEmDashes } from '@/ssr/textClip';
+
+export { stripEmDashes };
 
 const ICON_SEARCH = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path></svg>`;
 
@@ -50,7 +53,7 @@ function listedOnStrip(): string {
 }
 
 export function escapeHtml(value: string): string {
-  return value
+  return stripEmDashes(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -139,7 +142,7 @@ function leftRail(active: NavActive | undefined): string {
 
 /** Strip tags for meta / Open Graph / Twitter descriptions (never put raw HTML in meta). */
 export function stripHtmlToText(html: string, max = 280): string {
-  const plain = html
+  const plain = stripEmDashes(html)
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
@@ -230,6 +233,13 @@ export function layout(opts: {
 .mos.list{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));grid-auto-rows:auto}
 .mos.list .tile{grid-column:auto!important;grid-row:auto!important}
 a.b,a.b:hover,a.b:focus-visible,a.b:visited,a.open,a.open:hover,a.open:focus-visible,a.open:visited{text-decoration:none!important;color:inherit}
+a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-index:1;text-decoration:none;color:inherit}
+.key a[data-type]{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:99px;border:0;background:none;box-shadow:none;font-size:14px;font-weight:500;color:#22303D;cursor:pointer;text-decoration:none;flex:1 0 auto;justify-content:center}
+.key a[data-type]:hover{background:rgba(255,255,255,.5);color:#22303D}
+.key a[data-type][aria-pressed="true"]{background:#fff;color:#16181D;font-weight:600;box-shadow:0 1px 3px rgba(16,38,72,.16),0 4px 12px -4px rgba(16,38,72,.2)}
+.band .sh h1{font-size:40px;line-height:44px;font-weight:700;letter-spacing:-.04em;color:#16181D;margin:0}
+@media (max-width:760px){.band .sh h1{font-size:32px;line-height:36px}.key a[data-type],.key a[data-type]:hover{flex:none;background:#fff;box-shadow:0 0 0 1px rgba(16,38,72,.08)}.key a[data-type][aria-pressed="true"]{background:#16181D;color:#fff;box-shadow:none}}
+.tile .ft .lk{position:relative;z-index:1;min-height:28px;font-size:14px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 `;
   const fontPreload = `

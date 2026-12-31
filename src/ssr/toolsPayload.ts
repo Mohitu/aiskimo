@@ -1,6 +1,9 @@
 /**
  * Build the TOOLS map consumed by design v2 script.js (window.__AISKIMO_TOOLS__).
  * Shape matches /design/v2/script.js sample data; values come from persisted listings.
+ *
+ * HTML embeds a lite map (scores + search fields, no check summaries). Full check
+ * details lazy-load from /api/trust/tools-ui.json on modal open.
  */
 
 import type { Listing } from '@/domain/listings/types';
@@ -9,7 +12,7 @@ import { categoryDisplayName } from '@/domain/listings/categoryLabels';
 import { toolTypeForListing } from '@/domain/listings/toolTypes';
 import { CHECK_TITLES, type CheckId, type CheckResult, type CheckStatus } from '@/domain/trust/types';
 import { EMAP_CHECKS } from '@/ssr/designComponents';
-import { clipAtWord, MODAL_DESCRIPTION_MAX } from '@/ssr/textClip';
+import { clipAtWord, MODAL_DESCRIPTION_MAX, stripEmDashes } from '@/ssr/textClip';
 
 export type ToolCheckTuple = [status: string, summary: string];
 
@@ -25,6 +28,11 @@ export type ToolPayload = {
   cov?: number;
   checked?: string;
   c?: Record<string, ToolCheckTuple>;
+};
+
+export type ToolsPayloadOpts = {
+  /** Omit check summaries (and optionally statuses) to keep HTML small. */
+  lite?: boolean;
 };
 
 function checkStatus(c: CheckResult | undefined): CheckStatus | 'unknown' {
@@ -56,19 +64,24 @@ function useSearchBlob(listing: Listing): string {
 }
 
 /** Convert one listing into a v2 TOOLS entry. Key = slug. */
-export function listingToToolPayload(listing: Listing, rank?: number): ToolPayload {
+export function listingToToolPayload(
+  listing: Listing,
+  rank?: number,
+  opts?: ToolsPayloadOpts,
+): ToolPayload {
   const type = toolTypeForListing(listing);
   const trust = listing.trust?.trust.score;
   const sec = listing.trust?.security.score;
   const cov = listing.trust?.coverage;
   const byId = new Map((listing.trust?.checks ?? []).map((c) => [c.id, c]));
   const hasChecks = (listing.trust?.checks?.length ?? 0) > 0;
+  const lite = opts?.lite === true;
 
   const tool: ToolPayload = {
-    n: listing.name,
+    n: stripEmDashes(listing.name),
     s: trust == null ? 0 : Math.round(trust),
     ty: type,
-    d: clipAtWord(listing.description ?? '', MODAL_DESCRIPTION_MAX),
+    d: clipAtWord(stripEmDashes(listing.description ?? ''), MODAL_DESCRIPTION_MAX),
     u: useSearchBlob(listing),
     slug: listing.slug,
     sec: sec == null ? 'n/a' : Math.round(sec),
@@ -78,7 +91,7 @@ export function listingToToolPayload(listing: Listing, rank?: number): ToolPaylo
   const checked = formatChecked(listing.trust?.checkedAt);
   if (checked) tool.checked = checked;
 
-  if (hasChecks) {
+  if (hasChecks && !lite) {
     const c: Record<string, ToolCheckTuple> = {};
     for (const row of EMAP_CHECKS) {
       const result = byId.get(row.id as CheckId);
@@ -105,20 +118,36 @@ export function listingToToolPayload(listing: Listing, rank?: number): ToolPaylo
 }
 
 /** Build TOOLS map keyed by slug for all provided listings (rank by trust order). */
-export function toolsPayloadFromListings(listings: Listing[]): Record<string, ToolPayload> {
+export function toolsPayloadFromListings(
+  listings: Listing[],
+  opts?: ToolsPayloadOpts,
+): Record<string, ToolPayload> {
   const published = listings.filter((l) => l.status === 'published');
   const ranked = [...published].sort(
     (a, b) => (b.trust?.trust.score ?? -1) - (a.trust?.trust.score ?? -1),
   );
   const out: Record<string, ToolPayload> = {};
   ranked.forEach((l, i) => {
-    out[l.slug] = listingToToolPayload(l, i + 1);
+    out[l.slug] = listingToToolPayload(l, i + 1, opts);
   });
   return out;
 }
 
+export type ToolsBootstrapOpts = {
+  /** Slugs to lazy-load full check details for from /api/trust/tools-ui.json. */
+  lazySlugs?: string[];
+};
+
 /** Inline script tag that sets window.__AISKIMO_TOOLS__ before aiskimo-ui.js runs. */
-export function toolsBootstrapScript(tools: Record<string, ToolPayload>): string {
+export function toolsBootstrapScript(
+  tools: Record<string, ToolPayload>,
+  opts?: ToolsBootstrapOpts,
+): string {
   const json = JSON.stringify(tools).replace(/</g, '\\u003c');
-  return `<script>window.__AISKIMO_TOOLS__=${json};</script>`;
+  const slugs = (opts?.lazySlugs ?? Object.keys(tools)).filter(Boolean).slice(0, 150);
+  const src =
+    slugs.length > 0
+      ? `window.__AISKIMO_TOOLS_SRC__=${JSON.stringify(`/api/trust/tools-ui.json?slugs=${encodeURIComponent(slugs.join(','))}`)};`
+      : '';
+  return `<script>window.__AISKIMO_TOOLS__=${json};${src}</script>`;
 }

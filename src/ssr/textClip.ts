@@ -15,6 +15,11 @@ const WEAK_CLIP_TAIL =
  */
 export const MODAL_DESCRIPTION_MAX = 90;
 
+/** Replace em dashes in rendered/product copy (U+2014). */
+export function stripEmDashes(value: string): string {
+  return value.replace(/\s*\u2014\s*/g, ' - ');
+}
+
 /** Clip prose on a word boundary so mosaic descriptions never end mid-word. */
 export function clipAtWord(text: string, max: number): string {
   const t = text.trim().replace(/\s+/g, ' ');

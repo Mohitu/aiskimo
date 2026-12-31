@@ -41,6 +41,7 @@ import {
   color,
   escapeHtml,
   layout,
+  stripEmDashes,
   type NavActive,
 } from '@/ssr/layout';
 import {
@@ -681,7 +682,8 @@ export function renderHome(
   `;
 
   const base = origin.replace(/\/$/, '');
-  const tools = toolsPayloadFromListings(wallSource.length ? wallSource : published);
+  const toolsListings = wallSource.length ? wallSource : published;
+  const tools = toolsPayloadFromListings(toolsListings, { lite: true });
   return layout({
     title: 'AIskimo Trust Index for AI tools',
     description:
@@ -692,7 +694,7 @@ export function renderHome(
     active: 'home',
     noindex: opts?.noindex,
     shell: 'home',
-    toolsBootstrap: toolsBootstrapScript(tools),
+    toolsBootstrap: toolsBootstrapScript(tools, { lazySlugs: toolsListings.map((l) => l.slug) }),
     jsonLd: [
       {
         '@context': 'https://schema.org',
@@ -725,7 +727,7 @@ export function renderDirectory(
   const body = `
     <section class="band wrap" id="featured">
       <div class="sh">
-        <div><h2>Browse the directory</h2><p>${opts.total.toLocaleString('en-US')} published listings, ranked by Trust Score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.</p></div>
+        <div><h1>Browse the directory</h1><p>${opts.total.toLocaleString('en-US')} published listings, ranked by Trust Score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.</p></div>
       </div>
       ${heroSearch({ inputId: 'hero-q-directory' })}
       ${useChipsRow()}
@@ -739,18 +741,21 @@ export function renderDirectory(
       })}
     </section>
   `;
+  const pageLabel = pages > 1 ? ` Page ${opts.page} of ${pages}.` : opts.page > 1 ? ` Page ${opts.page}.` : '';
   return layout({
     title:
       opts.page <= 1
         ? 'AI tool directory | AIskimo'
         : `AI tool directory, page ${opts.page} | AIskimo`,
-    description: `Browse ${opts.total} published AI tools, agents and MCP servers with Security and Trust scores on AIskimo.`,
+    description: `Browse ${opts.total.toLocaleString('en-US')} published AI tools, agents and MCP servers with Security and Trust scores on AIskimo.${pageLabel}`,
     path,
     origin,
     body,
     active: 'directory',
     shell: 'home',
-    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(listings)),
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(listings, { lite: true }), {
+      lazySlugs: listings.map((l) => l.slug),
+    }),
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
@@ -761,6 +766,9 @@ export function renderDirectory(
   });
 }
 
+/** Cap HTML mosaic on /search so the document stays lean; full set is still queryable via refine. */
+export const SEARCH_RENDER_LIMIT = 48;
+
 export function renderSearch(
   origin: string,
   listings: Listing[],
@@ -768,20 +776,23 @@ export function renderSearch(
 ): string {
   const q = opts.query.trim();
   const ranked = sortByTrustScore(listings.filter((l) => l.status === 'published'));
+  const shown = ranked.slice(0, SEARCH_RENDER_LIMIT);
+  const truncated = ranked.length > shown.length;
   const body = `
     ${directoryTabs('directory')}
     ${masthead({
       kicker: 'Search · AIskimo',
       title: q ? `Results for “${q}”` : 'Search the Trust Index',
       lede: q
-        ? `${ranked.length} matching listing(s), ranked by trust score.`
+        ? `${ranked.length} matching listing(s), ranked by trust score.${truncated ? ` Showing the top ${shown.length}.` : ''}`
         : 'Search by name, description, category, or use-case tag.',
     })}
     ${heroSearch({ query: q, inputId: 'hero-q-search' })}
     ${useChipsRow()}
     <section class="section mosaic-section">
       <h2>${q ? 'Matches' : 'Browse'}</h2>
-      <div style="margin-top:16px">${mosaicGrid(ranked, origin, 0, 'list')}</div>
+      <div style="margin-top:16px">${mosaicGrid(shown, origin, 0, 'list')}</div>
+      ${truncated ? `<p class="muted" style="margin-top:16px">Showing ${shown.length} of ${ranked.length}. Refine your query to narrow results.</p>` : ''}
     </section>
   `;
   return layout({
@@ -795,11 +806,17 @@ export function renderSearch(
     active: 'home',
     noindex: true,
     machineReadable: false,
+    shell: 'home',
+    toolsBootstrap: shown.length
+      ? toolsBootstrapScript(toolsPayloadFromListings(shown, { lite: true }), {
+          lazySlugs: shown.map((l) => l.slug),
+        })
+      : undefined,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Search', path: '/search' },
     ],
-    jsonLd: itemListJsonLd(origin, q ? `Search: ${q}` : 'Search', '/search', ranked),
+    jsonLd: itemListJsonLd(origin, q ? `Search: ${q}` : 'Search', '/search', shown),
   });
 }
 
@@ -1004,7 +1021,7 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
       name: listing.name,
       url: listingUrl,
       sameAs: [listing.url],
-      description: listing.description,
+      description: stripEmDashes(listing.description),
       applicationCategory: listing.kind,
     },
   });
@@ -1123,7 +1140,9 @@ export function renderDesignComponentsSheet(origin: string, listings: Listing[])
     body,
     active: 'home',
     shell: 'home',
-    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(sorted)),
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(sorted, { lite: true }), {
+      lazySlugs: sorted.map((l) => l.slug),
+    }),
     noindex: true,
     machineReadable: false,
   });
@@ -1135,6 +1154,9 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
   const indexable = isSafetyIndexable(listing);
   const alts = findAlternatives(listing, pool, 8).filter(isSafetyIndexable);
   const body = renderSafetyReportBody(origin, listing, pool);
+  const base = origin.replace(/\/$/, '');
+  const listingUrl = `${base}/l/${listing.slug}`;
+  const toolsListings = [listing, ...alts, ...pool.slice(0, 40)];
 
   return layout({
     title: `Is ${listing.name} safe? Security and privacy check | AIskimo`,
@@ -1147,21 +1169,34 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
     pgClass: 'pg sr',
     mainClass: 'wrap',
     extraCss: SAFETY_REPORT_CSS,
-    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings([listing, ...alts, ...pool.slice(0, 40)])),
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(toolsListings, { lite: true }), {
+      lazySlugs: toolsListings.map((l) => l.slug),
+    }),
     noindex: !indexable,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: listing.name, path: `/l/${listing.slug}` },
       { name: `Is ${listing.name} safe?`, path },
     ],
-    jsonLd: {
-      '@context': 'https://schema.org',
-      '@type': 'WebPage',
-      name: `Is ${listing.name} safe?`,
-      url: `${origin.replace(/\/$/, '')}${path}`,
-      description: answer,
-      isPartOf: { '@type': 'WebSite', name: 'AIskimo', url: origin.replace(/\/$/, '') },
-    },
+    jsonLd: [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebPage',
+        name: `Is ${listing.name} safe?`,
+        url: `${base}${path}`,
+        description: answer,
+        isPartOf: { '@type': 'WebSite', name: 'AIskimo', url: base },
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: listing.name,
+        url: listingUrl,
+        sameAs: [listing.url],
+        description: stripEmDashes(listing.description),
+        applicationCategory: listing.kind,
+      },
+    ],
   });
 }
 

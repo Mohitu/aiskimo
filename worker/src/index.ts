@@ -81,6 +81,7 @@ import {
   listByBuiltWithPage,
   listByIdsOrdered,
   listPublished,
+  listPublishedBySlugs,
   listPublishedPage,
   listSuggestIndex,
   publishListing,
@@ -126,6 +127,7 @@ import {
   archiveThread,
 } from '../../src/domain/archive/queries';
 import { staticPageJson, staticPageMarkdown } from '../../src/ssr/staticMachine';
+import { toolsPayloadFromListings } from '../../src/ssr/toolsPayload';
 import {
   listingsMarkdown,
   renderAlternatives,
@@ -720,6 +722,37 @@ export default {
       }
 
       // ----- Trust API -----
+      if (path === '/api/trust/tools-ui.json' && method === 'GET') {
+        const slugsParam = url.searchParams.get('slugs') || '';
+        const slugOne = url.searchParams.get('slug') || '';
+        const slugs = [
+          ...slugsParam.split(','),
+          slugOne,
+        ]
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 150);
+        if (!slugs.length) {
+          const res = Response.json(
+            {},
+            { headers: { 'cache-control': 'public, max-age=60', 'content-type': 'application/json; charset=utf-8' } },
+          );
+          await logRequest(env, req, path, 200, 'api');
+          return secure(res);
+        }
+        const listings = await listPublishedBySlugs(sql!, slugs);
+        const body = JSON.stringify(toolsPayloadFromListings(listings));
+        const res = new Response(body, {
+          status: 200,
+          headers: {
+            'cache-control': 'public, max-age=60',
+            'content-type': 'application/json; charset=utf-8',
+          },
+        });
+        await logRequest(env, req, path, 200, 'api');
+        return secure(res);
+      }
+
       if (path === '/api/trust/suggest.json' && method === 'GET') {
         const cache = edgeCache();
         const cacheKey = `api:suggest:v2:${mosaicCacheBucket()}`;

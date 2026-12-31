@@ -236,6 +236,20 @@ export async function getBySlug(sql: Sql, slug: string): Promise<Listing | null>
   return rowToListing(rows[0], decodeScanReport(rows[0].report));
 }
 
+/** Published listings for a slug set (modal TOOLS lazy-load). Caps at 150. */
+export async function listPublishedBySlugs(sql: Sql, slugs: string[]): Promise<Listing[]> {
+  const unique = [...new Set(slugs.map((s) => s.trim()).filter(Boolean))].slice(0, 150);
+  if (!unique.length) return [];
+  const { rows } = await sql.query<ListingRow>(
+    `SELECT l.*, s.report, s.version AS scan_version
+     FROM listings l
+     ${LATEST_SCAN_JOIN}
+     WHERE l.status = 'published' AND l.slug = ANY($1::text[])`,
+    [unique],
+  );
+  return rows.map((r) => rowToListing(r, decodeScanReport(r.report)));
+}
+
 export async function listByCategory(sql: Sql, category: string, limit = 200): Promise<Listing[]> {
   const { rows } = await sql.query<ListingRow>(
     `SELECT ${CATALOGUE_COLUMNS}

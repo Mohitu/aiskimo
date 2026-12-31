@@ -15,7 +15,7 @@ import {
   renderUseTag,
 } from '@/ssr/pages';
 import { AISKIMO_UI_JS } from '@/ssr/clientUi';
-import { listingToToolPayload } from '@/ssr/toolsPayload';
+import { listingToToolPayload, toolsPayloadFromListings } from '@/ssr/toolsPayload';
 import { MODAL_DESCRIPTION_MAX } from '@/ssr/textClip';
 import { toolTypeForListing, TOOL_TYPES, toolTypeDepth } from './toolTypes';
 import type { Listing } from './types';
@@ -321,6 +321,7 @@ describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright modal discla
       description: long,
     };
     const html = renderHome('https://aiskimo.com', [listing], { totalPublished: 1 });
+    const fullTools = JSON.stringify(toolsPayloadFromListings([listing]));
     const { chromium } = await import('playwright');
     const browser = await chromium.launch({
       executablePath: chromeExecutablePath()!,
@@ -336,6 +337,13 @@ describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright modal discla
             status: 200,
             contentType: 'application/javascript',
             body: AISKIMO_UI_JS,
+          });
+        }
+        if (url.includes('/api/trust/tools-ui.json')) {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: fullTools,
           });
         }
         if (url.includes('/fonts/')) {
@@ -358,7 +366,11 @@ describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright modal discla
 
       await page.goto('https://aiskimo.com/', { waitUntil: 'domcontentloaded' });
       await page.locator('[data-open]').first().click({ noWaitAfter: true });
-      await page.waitForTimeout(400);
+      await page.waitForFunction(`() => {
+        const fold = document.querySelector('.fold');
+        return Boolean(fold && fold.querySelector('.pn.r') && fold.querySelector('.pn .mf p'));
+      }`);
+      await page.waitForTimeout(200);
       const report = (await page.evaluate(`(() => {
         const fold = document.querySelector('.fold');
         const de = document.querySelector('.mt .de');

@@ -539,7 +539,7 @@ export function renderSafetyReportBody(
   ];
   const limItems = (
     report?.limitations?.length
-      ? report.limitations.map((l) => l.replace(/\u2014/g, ','))
+      ? report.limitations.map((l) => l.replace(/\s*\u2014\s*/g, ' - '))
       : designDefaults
   ).slice(0, 4);
   const limHtml = limItems

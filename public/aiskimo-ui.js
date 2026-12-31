@@ -10,14 +10,30 @@
   const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+  let toolsLoad = null;
+  function loadTools() {
+    if (toolsLoad) return toolsLoad;
+    const src = window.__AISKIMO_TOOLS_SRC__;
+    if (!src) { toolsLoad = Promise.resolve(); return toolsLoad; }
+    toolsLoad = fetch(src, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((data) => { if (data && typeof data === 'object') Object.assign(TOOLS, data); })
+      .catch(() => {});
+    return toolsLoad;
+  }
+  if (window.__AISKIMO_TOOLS_SRC__) {
+    if ('requestIdleCallback' in window) requestIdleCallback(() => { loadTools(); }, { timeout: 2500 });
+    else setTimeout(() => { loadTools(); }, 1);
+  }
+
   const ov = $('.ov');
   const box = $('.fold');
   if (!ov || !box) return;
   let back = null;
 
-  function show(id) {
+  function paint(id) {
     const t = TOOLS[id];
-    if (!t) return;
+    if (!t) return false;
     back = document.activeElement;
     const slug = t.slug || String(t.n || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const url = '/tools/' + encodeURIComponent(slug) + '/safety';
@@ -42,6 +58,12 @@
     box.scrollTop = 0;
     box.focus();
     document.body.style.overflow = 'hidden';
+    return true;
+  }
+
+  function show(id) {
+    if (paint(id) && TOOLS[id] && TOOLS[id].c) return;
+    loadTools().then(() => { paint(id); });
   }
 
   function hide() {
@@ -88,7 +110,7 @@
   }
 
   // Header search: keep native GET; hero search form submits to /search.
-  // Contact form posts to /api/trust/review-leads — do not preventDefault.
+  // Contact form posts to /api/trust/review-leads - do not preventDefault.
 
   const moreBtn = $('.use .more');
   if (moreBtn) {
@@ -101,11 +123,12 @@
 
   const w = $('.w2');
   if (w) {
-    $$('.key button').forEach((b) => {
-      b.addEventListener('click', () => {
+    $$('.key [data-type]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        if (b.tagName === 'A') e.preventDefault();
         const on = b.getAttribute('aria-pressed') === 'true' && b.dataset.type !== 'all';
         const t = on ? 'all' : b.dataset.type;
-        $$('.key button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.type === t ? 'true' : 'false'));
+        $$('.key [data-type]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.type === t ? 'true' : 'false'));
         w.className = 'w2 on-' + t + (w.classList.contains('in') ? ' in' : '');
       });
     });

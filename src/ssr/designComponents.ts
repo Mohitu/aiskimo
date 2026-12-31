@@ -5,16 +5,35 @@
 import type { Listing } from '@/domain/listings/types';
 import {
   TOOL_TYPES,
+  type ToolType,
   interleaveByToolType,
   toolTypeDepth,
   toolTypeForListing,
   toolTypeLabel,
 } from '@/domain/listings/toolTypes';
-import { listingUseTags, USE_TAG_LABELS } from '@/domain/listings/useTags';
+import { listingUseTags, USE_TAG_LABELS, useTagPath } from '@/domain/listings/useTags';
 import { categoryDisplayName } from '@/domain/listings/categoryLabels';
+import { categoryPath } from '@/domain/listings/pagination';
 import { type CheckId, type CheckResult, type CheckStatus } from '@/domain/trust/types';
 import { escapeHtml } from '@/ssr/layout';
 import { clipAtWord, MODAL_DESCRIPTION_MAX, topFindings } from '@/ssr/textClip';
+
+/** Type filter → category page when one exists (crawlable href; JS still fades the wall). */
+const TOOL_TYPE_CATEGORY: Partial<Record<ToolType, string>> = {
+  plat: 'llm',
+  code: 'coding',
+  agent: 'agent',
+  mcp: 'mcp',
+  sec: 'security',
+  media: 'voice',
+  data: 'data',
+  prod: 'productivity',
+};
+
+export function toolTypeCategoryHref(type: ToolType): string | null {
+  const cat = TOOL_TYPE_CATEGORY[type];
+  return cat ? categoryPath(cat, 1) : null;
+}
 
 const ICON_ARROW = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg>`;
 const ICON_STRONG = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M8 1.5 13.5 3.6V7.6c0 3.3-2.3 5.7-5.5 6.9C4.8 13.3 2.5 10.9 2.5 7.6V3.6Z"></path><path d="M5.5 7.9 7.3 9.7 10.7 6.2"></path></svg>`;
@@ -142,34 +161,49 @@ export function findingsListHtml(listing: Listing, limit = 2): string {
   return `<ul class="fs-l">${items}</ul>`;
 }
 
-function chipLabels(listing: Listing, max = 3): string[] {
+function chipItems(listing: Listing, max = 3): Array<{ label: string; href: string }> {
   const type = toolTypeForListing(listing);
-  const out: string[] = [];
+  const out: Array<{ label: string; href: string }> = [];
   const seen = new Set<string>();
-  const push = (label: string) => {
+  const push = (label: string, href: string) => {
     const key = label.trim().toLowerCase();
     if (!key || seen.has(key)) return;
     seen.add(key);
-    out.push(label);
+    out.push({ label, href });
   };
-  if (listing.categories[0]) push(categoryDisplayName(listing.categories[0]));
-  else push(toolTypeLabel(type));
+  if (listing.categories[0]) {
+    push(categoryDisplayName(listing.categories[0]), categoryPath(listing.categories[0], 1));
+  } else {
+    const href = toolTypeCategoryHref(type) ?? '/directory';
+    push(toolTypeLabel(type), href);
+  }
   for (const tag of listingUseTags(listing)) {
-    push(USE_TAG_LABELS[tag]);
+    push(USE_TAG_LABELS[tag], useTagPath(tag));
     if (out.length >= max) break;
   }
   return out.slice(0, max);
 }
 
 function chipsHtml(listing: Listing, max = 3): string {
-  return `<div class="chips">${chipLabels(listing, max)
-    .map((c) => `<span class="chip">${escapeHtml(c)}</span>`)
+  return `<div class="chips">${chipItems(listing, max)
+    .map(
+      (c) =>
+        `<a class="chip" href="${escapeHtml(c.href)}">${escapeHtml(c.label)}</a>`,
+    )
     .join('')}</div>`;
 }
 
 function safetyHref(origin: string, slug: string): string {
   const base = origin.replace(/\/$/, '');
   return `${base}/tools/${encodeURIComponent(slug)}/safety`;
+}
+
+function listingHref(slug: string): string {
+  return `/l/${encodeURIComponent(slug)}`;
+}
+
+function fullListingLink(listing: Listing): string {
+  return `<a class="lk" href="${listingHref(listing.slug)}">Full listing</a>`;
 }
 
 function numsHtml(listing: Listing): string {
@@ -218,7 +252,7 @@ export function designTileHtml(
   const head = `<div class="top"><div class="hd"><span class="rk">#${rank}</span><h3>${openButton(listing, origin)}</h3></div>${slabHtml(listing, trustDisp)}</div>`;
 
   if (kind === 'sm') {
-    return `<article class="tile sm ${type}${pos}">${head}${chipsHtml(listing, 2)}</article>`;
+    return `<article class="tile sm ${type}${pos}">${head}${chipsHtml(listing, 2)}<div class="ft">${fullListingLink(listing)}${reportLink(origin, listing)}</div></article>`;
   }
 
   const desc = clipAtWord(listing.description, kind === 'xl' ? 220 : 140);
@@ -231,7 +265,7 @@ export function designTileHtml(
     return `<article class="tile ${sizeClass}${pos}">
 ${head}
 ${desc ? `<p class="ds">${escapeHtml(desc)}</p>` : ''}
-<div class="btm">${cov}${numsHtml(listing)}<div class="ft">${chipsHtml(listing, 2)}${statusPillHtml(listing)}</div></div>
+<div class="btm">${cov}${numsHtml(listing)}<div class="ft">${chipsHtml(listing, 2)}${statusPillHtml(listing)}${fullListingLink(listing)}${reportLink(origin, listing)}</div></div>
 </article>`;
   }
 
@@ -241,7 +275,7 @@ ${desc ? `<p class="ds">${escapeHtml(desc)}</p>` : ''}
 <div class="row">${numsHtml(listing)}${coverageBarHtml(listing)}</div>
 ${kind === 'xl' ? designEvidenceMapHtml(listing) : ''}
 ${findingsListHtml(listing, 2)}
-<div class="ft">${chipsHtml(listing, 3)}${statusPillHtml(listing)}${reportLink(origin, listing)}</div>
+<div class="ft">${chipsHtml(listing, 3)}${statusPillHtml(listing)}${fullListingLink(listing)}${reportLink(origin, listing)}</div>
 </article>`;
 }
 
@@ -261,10 +295,14 @@ export function designTagBrick(
 
 export function typeFilterHtml(): string {
   const all = `<button type="button" data-type="all" aria-pressed="true">All types</button>`;
-  const rest = TOOL_TYPES.map(
-    (t) =>
-      `<button type="button" class="${t}" data-type="${t}" aria-pressed="false"><i></i>${escapeHtml(toolTypeLabel(t))}</button>`,
-  ).join('');
+  const rest = TOOL_TYPES.map((t) => {
+    const href = toolTypeCategoryHref(t);
+    const label = escapeHtml(toolTypeLabel(t));
+    if (href) {
+      return `<a class="${t}" href="${escapeHtml(href)}" data-type="${t}" aria-pressed="false"><i></i>${label}</a>`;
+    }
+    return `<button type="button" class="${t}" data-type="${t}" aria-pressed="false"><i></i>${label}</button>`;
+  }).join('');
   return `<div class="key" role="group" aria-label="Highlight a type">${all}${rest}</div>`;
 }
 
