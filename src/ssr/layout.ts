@@ -119,7 +119,7 @@ function leftRail(active: NavActive | undefined): string {
     ${navItem({ href: '/methodology', label: 'Docs', active: docs, icon: iconDocs(docs ? activeStroke : ghost) })}
     <div class="rail-card">
       <div class="rail-card-kicker">TRUST INDEX</div>
-      <p class="rail-card-body">Evidence-backed Security &amp; Trust scores.</p>
+      <p class="rail-card-body">Scored with public evidence.</p>
       <a class="btn-ink hov-dark" href="/submit" style="margin-top:14px;width:100%">Submit a listing</a>
       <a class="rail-card-link" href="/directory" style="margin-top:12px;text-align:center">Browse the directory</a>
       <a class="rail-card-link" href="/archive" style="margin-top:8px;text-align:center">Agent archive</a>
