@@ -90,6 +90,14 @@ PUBLIC_ORIGIN = "https://aiskimo.com"
 # Optional until agent API moves off Firebase:
 # FUNCTIONS_ORIGIN = "https://us-central1-<project>.cloudfunctions.net/api"
 # RECHECK_TOKEN / ADMIN_TOKEN — set via `wrangler secret put`
+#
+# x402 paid lookups (OFF by default). Prefer Cloudflare Monetization Gateway
+# dashboard rules for HTTP 402 + USDC settle; Worker only exposes paid handlers
+# when X402_ENABLED is set. Secrets: X402_PAY_TO (and optional CDP_* if unused).
+# X402_ENABLED = "1"
+# X402_PRICE_USD = "0.01"
+# X402_NETWORK = "eip155:8453"   # tests: eip155:84532 / base-sepolia
+# X402_PAY_TO — wrangler secret put X402_PAY_TO
 
 # Workers Analytics Engine — dataset is created on first write in production.
 # Local/CI: Miniflare accepts the binding and discards points (no Cloudflare account needed).

@@ -41,6 +41,7 @@ import {
   NOT_FOUND_BODY,
   SUBMIT_BODY,
 } from '@/ssr/designV4Bodies';
+import { x402ConnectPricingHtml } from '@/domain/x402/routes';
 import {
   COMPANY_LINKEDIN,
   COMPANY_URL,
@@ -1956,7 +1957,7 @@ export function renderConnect(origin: string): string {
       'Point Claude Code, Cursor, Codex, or ChatGPT at AIskimo remote MCP for scores, check-before-install, and listing submit.',
     path: '/connect',
     origin,
-    body: CONNECT_BODY,
+    body: CONNECT_BODY + x402ConnectPricingHtml(base),
     active: 'mcp',
     shell: 'home',
     pgClass: 'pg np',
