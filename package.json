@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "db:migrate": "node db/migrate.mjs",
     "seed:trust": "npx tsx scripts/seed-trust-postgres.ts",
+    "import:listings": "npx tsx scripts/import-listings.ts",
     "rescore": "node scripts/rescore-trust.mjs",
     "migrate:firestore": "node scripts/migrate-firestore-to-postgres.mjs",
     "migrate:firestore:check": "node scripts/ci-migrate-firestore-check.mjs",

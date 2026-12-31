@@ -925,27 +925,68 @@ export async function purgeExpiredReviewLeads(sql: Sql): Promise<number> {
   return rowCount ?? 0;
 }
 
+/**
+ * Find an existing listing by normalized GitHub repo URL
+ * (https://github.com/owner/repo), matching listings.github_url or listings.url.
+ */
+export async function findByGithubRepoUrl(
+  sql: Sql,
+  githubUrl: string,
+): Promise<ListingRow | null> {
+  const normalized = githubUrl.replace(/\/+$/, '').toLowerCase();
+  if (!normalized.includes('github.com/')) return null;
+  const { rows } = await sql.query<ListingRow>(
+    `SELECT * FROM listings
+     WHERE lower(regexp_replace(coalesce(github_url, ''), '/+$', '')) = $1
+        OR lower(regexp_replace(url, '/+$', '')) = $1
+     LIMIT 1`,
+    [normalized],
+  );
+  return rows[0] ?? null;
+}
+
 export async function upsertSeedListing(
   sql: Sql,
   input: ListingSubmission & { slug?: string },
   opts: { runChecks: boolean },
 ): Promise<Listing> {
-  // Prefer match by URL so re-seeds and registry duplicates don't trip listings_url_unique.
-  const byUrl = await sql.query<ListingRow>('SELECT * FROM listings WHERE url = $1 LIMIT 1', [
-    input.url,
-  ]);
+  // Dedupe: GitHub repo URL first (importer contract), then listing URL, then slug.
+  let existingRow: ListingRow | undefined;
+  if (input.githubUrl) {
+    existingRow = (await findByGithubRepoUrl(sql, input.githubUrl)) ?? undefined;
+  }
+  if (!existingRow) {
+    const byUrl = await sql.query<ListingRow>('SELECT * FROM listings WHERE url = $1 LIMIT 1', [
+      input.url,
+    ]);
+    existingRow = byUrl.rows[0];
+  }
   const slug =
-    byUrl.rows[0]?.slug || input.slug || nextSlug(input.name, await takenSlugs(sql));
-  const existing = byUrl.rows[0]
-    ? byUrl
+    existingRow?.slug || input.slug || nextSlug(input.name, await takenSlugs(sql));
+  const existing = existingRow
+    ? { rows: [existingRow] }
     : await sql.query<ListingRow>('SELECT * FROM listings WHERE slug = $1 LIMIT 1', [slug]);
 
   let listing: Listing;
   if (existing.rows[0]) {
     const prev = rowToListing(existing.rows[0]);
+    // Keep the existing URL when re-importing by GitHub repo so we never trip
+    // listings_url_unique against a different row.
+    const mergedInput = {
+      ...input,
+      url: prev.url || input.url,
+      githubUrl: input.githubUrl || prev.githubUrl,
+      mcpEndpoint: input.mcpEndpoint || prev.mcpEndpoint,
+      categories: [...new Set([...(input.categories ?? []), ...prev.categories])],
+      builtWith: [...new Set([...(input.builtWith ?? []), ...prev.builtWith])],
+      description:
+        (input.description?.length || 0) >= (prev.description?.length || 0)
+          ? input.description
+          : prev.description,
+    };
     listing = {
       ...buildListing(
-        { ...input },
+        { ...mergedInput },
         {
           id: prev.id,
           slug,
