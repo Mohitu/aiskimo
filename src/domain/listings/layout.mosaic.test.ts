@@ -59,10 +59,11 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toContain('class="mos list"');
     expect(html.indexOf('Alpha')).toBeLessThan(html.indexOf('Beta'));
     expect(html.indexOf('Beta')).toBeLessThan(html.indexOf('Gamma'));
+    expect(html).toContain('class="ov"');
+    expect(html).toContain('class="fold"');
     for (const l of listings) {
       expect(html).toContain(`href="https://aiskimo.com/tools/${l.slug}/safety"`);
-      expect(html).toContain(`data-report-modal`);
-      expect(html).toContain(`data-slug="${l.slug}"`);
+      expect(html).toContain(`data-open="${l.slug}"`);
     }
     const ranked = assignMosaicRanks(sortByTrustScore(listings), 0, 'list');
     expect(ranked[0].slug).toBe('alpha');

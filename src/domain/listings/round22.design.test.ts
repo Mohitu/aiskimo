@@ -2,6 +2,7 @@
  * Round 22: Claude Design homepage export contracts + preview gap closures.
  */
 import { accessSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildDualReport, pointsForStatus } from '@/domain/trust/aggregate';
 import type { CheckResult, CheckId } from '@/domain/trust/types';
@@ -330,7 +331,7 @@ describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright directory gr
             return route.fulfill({
               status: 200,
               contentType: 'font/woff2',
-              body: readFileSync(`/workspace/public/fonts/${name}`),
+              body: readFileSync(resolve(process.cwd(), 'public/fonts', name)),
             });
           } catch {
             return route.fulfill({ status: 404, body: '' });
@@ -424,7 +425,7 @@ describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and ov
         }
         if (url.includes('/fonts/')) {
           const name = url.split('/fonts/')[1]!;
-          const file = `/workspace/public/fonts/${name}`;
+          const file = resolve(process.cwd(), 'public/fonts', name);
           try {
             return route.fulfill({
               status: 200,
