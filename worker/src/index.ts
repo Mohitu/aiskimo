@@ -63,6 +63,8 @@ import {
   CRON_PURGE_RESCAN,
   CRON_SEO_CACHE,
   SCHEDULED_RESCAN_LIMIT,
+  fetchGithubRateLimitRemaining,
+  scheduledRescanLimitFromEnv,
   isGaugeCron,
   isSeoCacheCron,
   runCronStep,
@@ -211,6 +213,8 @@ export interface Env {
   INDEXNOW_KEY?: string;
   /** Set to 1 to allow IndexNow outside production; 0 forces it off. */
   INDEXNOW_ENABLED?: string;
+  /** Scheduled rescan batch size (default 10). */
+  SCHEDULED_RESCAN_LIMIT?: string;
   /** Analytics Engine dataset binding : optional at runtime; missing/broken is a no-op. */
   AISKIMO_AE?: {
     writeDataPoint: (data: { blobs?: string[]; doubles?: number[]; indexes?: string[] }) => void;
@@ -617,13 +621,26 @@ export default {
         const deleted = await purgeExpiredReviewLeads(sql);
         return { deleted };
       });
-      await runCronStep('scheduled_rescan', () =>
-        rescanDueListings(sql, {
-          limit: SCHEDULED_RESCAN_LIMIT,
+      await runCronStep('scheduled_rescan', async () => {
+        const limit = scheduledRescanLimitFromEnv(env.SCHEDULED_RESCAN_LIMIT);
+        const started = Date.now();
+        const result = await rescanDueListings(sql, {
+          limit,
           olderThanDays: 3,
           githubToken: env.GITHUB_TOKEN,
-        }),
-      );
+        });
+        const cpuMs = Date.now() - started;
+        const githubRateLimitRemaining = await fetchGithubRateLimitRemaining({
+          token: env.GITHUB_TOKEN,
+        });
+        return {
+          ...result,
+          limit,
+          defaultLimit: SCHEDULED_RESCAN_LIMIT,
+          cpuMs,
+          githubRateLimitRemaining,
+        };
+      });
       // Rebuild is owned by CRON_SEO_CACHE; do not chain it here (Free-plan CPU).
       console.log(
         JSON.stringify({

@@ -14,6 +14,12 @@ export const INDEXNOW_ENDPOINT = 'https://api.indexnow.org/indexnow';
 export const INDEXNOW_BATCH_LIMIT = 10_000;
 export const INDEXNOW_STATE_KEY = 'indexnow:v1:sent';
 export const INDEXNOW_MAX_RETRIES = 2;
+/** Base delay (ms) for IndexNow batch retry backoff. */
+export const INDEXNOW_RETRY_BASE_MS = 250;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export type IndexNowSentEntry = {
   /** Content fingerprint; empty string means URL presence only. */
@@ -101,7 +107,11 @@ export function scaleUrlsForIndexNow(
     }
   }
   urls.push(`${base}/threat-gauge`);
-  urls.push(`${base}/gauge`);
+  // /gauge stays out of IndexNow while it has no indexable archive days (page is noindex).
+  const hasIndexableGaugeDay =
+    (opts.gaugeSnapshots?.some((snap) => isGaugeArchiveIndexable(snap)) ?? false) ||
+    (opts.gaugeDays?.some((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)) ?? false);
+  if (hasIndexableGaugeDay) urls.push(`${base}/gauge`);
   const unique = [...new Set(urls)];
   if (opts.limit != null && opts.limit >= 0) return unique.slice(0, opts.limit);
   return unique;
@@ -238,6 +248,7 @@ export async function syncIndexNowQueue(opts: {
   fetchImpl?: typeof fetch;
   batchSize?: number;
   maxRetries?: number;
+  retryBaseMs?: number;
   /** When false, desired is a partial update and missing URLs are not treated as removals. */
   removeMissing?: boolean;
 }): Promise<IndexNowSyncResult> {
@@ -285,6 +296,12 @@ export async function syncIndexNowQueue(opts: {
         for (const u of batch) succeeded.add(u);
         break;
       }
+      if (attempt < maxRetries) {
+        const delay =
+          (opts.retryBaseMs ?? INDEXNOW_RETRY_BASE_MS) * 2 ** attempt +
+          Math.floor(Math.random() * 50);
+        await sleepMs(delay);
+      }
     }
     if (!ok) {
       failed += 1;
@@ -298,20 +315,20 @@ export async function syncIndexNowQueue(opts: {
     }
   }
 
-  // Merge: keep prior entries for failed updates; drop successful removals;
-  // write successful new/changed from nextOnSuccess.
+  // Persist only successful sends. Failed new/changed URLs stay unsent so they retry.
   const persisted: Record<string, IndexNowSentEntry> = { ...state.urls };
   for (const loc of removed) {
     if (succeeded.has(loc)) delete persisted[loc];
   }
   for (const [loc, entry] of Object.entries(nextOnSuccess)) {
-    if (succeeded.has(loc) || !toSubmit.includes(loc)) {
+    if (succeeded.has(loc)) {
+      persisted[loc] = entry;
+      continue;
+    }
+    // Unchanged desired URLs were not in toSubmit — keep prior or copy through.
+    if (!toSubmit.includes(loc)) {
       persisted[loc] = entry;
     }
-  }
-  // Unchanged desired URLs already in nextOnSuccess; ensure present.
-  for (const [loc, entry] of Object.entries(nextOnSuccess)) {
-    if (!persisted[loc]) persisted[loc] = entry;
   }
 
   if (opts.kv) {

@@ -138,6 +138,10 @@ describe('IndexNow and host allowlist', () => {
   });
 
   it('builds scale IndexNow URL lists without truncating to 200', async () => {
+    const empty = scaleUrlsForIndexNow('https://aiskimo.com', [], ['saas']);
+    expect(empty).toContain('https://aiskimo.com/threat-gauge');
+    expect(empty).not.toContain('https://aiskimo.com/gauge');
+
     const urls = scaleUrlsForIndexNow('https://aiskimo.com', [], ['saas'], {
       gaugeDays: ['2026-12-31'],
     });

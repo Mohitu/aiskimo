@@ -93,6 +93,8 @@ preview_id = "c7d45dfdfc3d4bc184afd218b0ffc936"
 
 [vars]
 PUBLIC_ORIGIN = "https://aiskimo.com"
+# Raise in steps without a code change (clamped 1..500; default 10 when unset).
+# SCHEDULED_RESCAN_LIMIT = "10"
 # Optional until agent API moves off Firebase:
 # FUNCTIONS_ORIGIN = "https://us-central1-<project>.cloudfunctions.net/api"
 # RECHECK_TOKEN / ADMIN_TOKEN — set via `wrangler secret put`

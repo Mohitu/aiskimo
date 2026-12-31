@@ -4,10 +4,12 @@ import {
   CRON_PURGE_RESCAN,
   CRON_SEO_CACHE,
   SCHEDULED_RESCAN_LIMIT,
+  fetchGithubRateLimitRemaining,
   isGaugeCron,
   isPurgeRescanCron,
   isSeoCacheCron,
   runCronStep,
+  scheduledRescanLimitFromEnv,
 } from './cronSteps';
 
 describe('cron steps (Round 10c)', () => {
@@ -16,12 +18,27 @@ describe('cron steps (Round 10c)', () => {
     expect(CRON_SEO_CACHE).toBe('30 */6 * * *');
     expect(CRON_GAUGE).toBe('5 * * * *');
     expect(SCHEDULED_RESCAN_LIMIT).toBe(10);
+    expect(scheduledRescanLimitFromEnv(undefined)).toBe(10);
+    expect(scheduledRescanLimitFromEnv('25')).toBe(25);
+    expect(scheduledRescanLimitFromEnv('0')).toBe(1);
+    expect(scheduledRescanLimitFromEnv('9999')).toBe(500);
+    expect(scheduledRescanLimitFromEnv('nope')).toBe(10);
     expect(isSeoCacheCron(CRON_SEO_CACHE)).toBe(true);
     expect(isSeoCacheCron(CRON_PURGE_RESCAN)).toBe(false);
     expect(isPurgeRescanCron(CRON_PURGE_RESCAN)).toBe(true);
     expect(isPurgeRescanCron(CRON_SEO_CACHE)).toBe(false);
     expect(isGaugeCron(CRON_GAUGE)).toBe(true);
     expect(isGaugeCron(CRON_SEO_CACHE)).toBe(false);
+  });
+
+  it('reads GitHub rate-limit remaining from the rate_limit endpoint', async () => {
+    const remaining = await fetchGithubRateLimitRemaining({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ resources: { core: { remaining: 4321 } } }), {
+          status: 200,
+        }),
+    });
+    expect(remaining).toBe(4321);
   });
 
   it('isolates step failures so later steps can still run', async () => {

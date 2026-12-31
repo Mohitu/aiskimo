@@ -131,6 +131,42 @@ describe('listing and alternatives gates', () => {
     expect(locs).not.toContain('https://aiskimo.com/alternatives/thin');
   });
 
+  it('indexes Limited evidence /l pages with known checks, but keeps safety/alts noindex', () => {
+    const limited = listing('limited', scored('insufficient_evidence', 40));
+    limited.trust = {
+      ...limited.trust!,
+      coverage: 40,
+      security: { ...limited.trust!.security, coverage: 40, score: null },
+      trust: { ...limited.trust!.trust, coverage: 40, score: null },
+    };
+    const zero = listing('zero', scored('insufficient_evidence', 0));
+    zero.trust = {
+      ...zero.trust!,
+      coverage: 0,
+      checks: [],
+      security: { ...zero.trust!.security, coverage: 0, score: null },
+      trust: { ...zero.trust!.trust, coverage: 0, score: null },
+    };
+    const peers = [1, 2, 3, 4].map((i) => listing(`peer-${i}`, scored('good', 60 + i)));
+
+    expect(isListingIndexable(limited)).toBe(true);
+    expect(isSafetyIndexable(limited)).toBe(false);
+    expect(isAlternativesIndexable(limited, [limited, ...peers])).toBe(false);
+    expect(isListingIndexable(zero)).toBe(false);
+
+    const html = renderListing('https://aiskimo.com', limited, [limited, ...peers]);
+    expect(html).not.toContain('name="robots" content="noindex');
+    const locs = listingSitemapEntries(
+      'https://aiskimo.com',
+      [limited, zero, ...peers],
+      ['mcp'],
+    ).map((u) => u.loc);
+    expect(locs).toContain('https://aiskimo.com/l/limited');
+    expect(locs).not.toContain('https://aiskimo.com/l/zero');
+    expect(locs).not.toContain('https://aiskimo.com/tools/limited/safety');
+    expect(locs).not.toContain('https://aiskimo.com/alternatives/limited');
+  });
+
   it('requires the alternatives subject itself to be scanned', () => {
     const subject = listing('subject');
     const peers = [1, 2, 3, 4].map((i) => listing(`peer-${i}`, scored('good', 60 + i)));
@@ -150,6 +186,7 @@ describe('scale page gates vs sitemap', () => {
     const isSafeHtml = renderIsSafePage('https://aiskimo.com', a, [a, b]);
     expect(isSafeHtml).toContain('noindex');
     expect(isSafeHtml).toContain('/tools/alpha/safety');
+    expect(isSafeHtml).toContain('/compare/alpha-vs-beta');
 
     const scale = scaleSitemapEntries('https://aiskimo.com', [a, b], ['mcp']);
     expect(scale.every((u) => !u.loc.includes('/is-'))).toBe(true);
@@ -162,6 +199,7 @@ describe('scale page gates vs sitemap', () => {
     const parts = sitemapByType('https://aiskimo.com', [a, b], ['mcp']);
     expect(parts.compare.length).toBe(byType.compare.length);
     expect(parts['is-safe']).toHaveLength(0);
+    expect(parts.resources.every((u) => !u.loc.endsWith('/gauge'))).toBe(true);
   });
 
   it('counts only scanned known-evidence listings for permission hubs', () => {
@@ -306,6 +344,32 @@ describe('IndexNow persistence and production guard', () => {
       { updatedAt: '', urls: { 'https://aiskimo.com/threat-gauge': { hash: 'h1', sentAt: 'x' } } },
     );
     expect(toSubmit).toContain('https://aiskimo.com/threat-gauge');
+  });
+
+  it('does not mark failed submissions as sent and retries with backoff', async () => {
+    const kv = createMemoryCacheKv();
+    let calls = 0;
+    const failed = await syncIndexNowQueue({
+      kv,
+      desired: [{ loc: 'https://aiskimo.com/l/new', hash: 'a' }],
+      origin: 'https://aiskimo.com',
+      maxRetries: 2,
+      retryBaseMs: 1,
+      fetchImpl: async () => {
+        calls += 1;
+        return new Response('nope', { status: 500 });
+      },
+    });
+    expect(failed.ok).toBe(false);
+    expect(failed.failed).toBe(1);
+    expect(calls).toBe(3); // initial + 2 retries
+    const retry = await syncIndexNowQueue({
+      kv,
+      desired: [{ loc: 'https://aiskimo.com/l/new', hash: 'a' }],
+      origin: 'https://aiskimo.com',
+      fetchImpl: async () => new Response('', { status: 202 }),
+    });
+    expect(retry.submitted).toBe(1);
   });
 
   it('partial gauge sync does not treat the rest of the queue as removed', async () => {
