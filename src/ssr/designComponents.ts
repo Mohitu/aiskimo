@@ -207,13 +207,13 @@ export function designTileHtml(
   const trustDisp = trust == null ? 'n/a' : String(Math.round(trust));
   const mode = opts?.mode ?? 'featured';
   const featured = mode === 'featured' && rank >= 1 && rank <= 23;
+  // Directory / search / use grids size every card the same (`.mos.list`), so every
+  // list tile uses the medium content model: ring, description, coverage, both scores.
+  // Compact `.sm` is only for featured mosaic positions (and leftover featured ranks).
   let kind: 'xl' | 'lg' | 'me' | 'sm';
-  if (featured) kind = featuredTileKind(rank);
-  else if (rank % 3 === 1) kind = 'me';
-  else kind = 'sm';
-  // list mode: never xl / never pN
-  if (mode === 'list' && kind === 'xl') kind = 'lg';
-  if (mode === 'list' && kind === 'lg') kind = 'me';
+  if (mode === 'list') kind = 'me';
+  else if (featured) kind = featuredTileKind(rank);
+  else kind = rank % 3 === 1 ? 'me' : 'sm';
   const pos = featured ? ` p${rank}` : '';
   const head = `<div class="top"><div class="hd"><span class="rk">#${rank}</span><h3>${openButton(listing, origin)}</h3></div>${slabHtml(listing, trustDisp)}</div>`;
 

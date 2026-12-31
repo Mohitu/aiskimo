@@ -106,10 +106,11 @@ describe('Round 13 mobile overflow CSS contract', () => {
     expect(html).toContain('class="pg"');
   });
 
-  it('renders short tiles for empty-description listings', () => {
+  it('keeps empty-description directory listings as medium tiles', () => {
     expect(html).toContain('Delta');
     expect(html).toContain('Epsilon');
-    expect(html).toContain('class="tile sm');
+    expect(html).toMatch(/class="tile me /);
+    expect(html).not.toMatch(/class="tile sm\b/);
   });
 
   it('home/directory shell uses full-bleed .pg (no 1400px marketing cap)', () => {
