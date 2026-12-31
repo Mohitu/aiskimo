@@ -17,10 +17,13 @@ export interface SitemapUrl {
 export const SITEMAP_URL_SOFT_LIMIT = 45_000;
 export const SITEMAP_BYTES_SOFT_LIMIT = 45 * 1024 * 1024;
 
-/** Prefer scan/change times; never fall back to createdAt alone. */
+/**
+ * Prefer scan/change times only.
+ * Unscanned listings must not emit lastmod from createdAt/updatedAt.
+ */
 function listingLastmod(listing: Listing): string | undefined {
-  const raw =
-    listing.trust?.lastChangedAt || listing.trust?.checkedAt || listing.updatedAt;
+  if (!listing.trust || listing.trust.label === 'not_checked') return undefined;
+  const raw = listing.trust.lastChangedAt || listing.trust.checkedAt;
   if (!raw) return undefined;
   const day = raw.slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined;

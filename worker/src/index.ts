@@ -13,10 +13,12 @@ import {
 } from '../../src/domain/listings/sitemap';
 import { renderLlmsFullTxt, renderLlmsTxt } from '../../src/domain/listings/llmsTxt';
 import {
+  BUILT_WITH_PAGE_SIZE,
   DIRECTORY_PAGE_SIZE,
   isPageInRange,
   parsePageParam,
 } from '../../src/domain/listings/pagination';
+import { getPublishedCatalogue } from '../../src/db/catalogueCache';
 import {
   displayedAlternatives,
   isAlternativesIndexable,
@@ -32,7 +34,7 @@ import {
   getBySlug,
   listByCategory,
   listByCategoryPage,
-  listAllPublished,
+  listByBuiltWithPage,
   listPublished,
   listPublishedPage,
   publishListing,
@@ -136,6 +138,13 @@ function withSecurity(res: Response, requestHost: string): Response {
 
 function relativeRedirect(location: string, status: 301 | 308): Response {
   return new Response(null, { status, headers: { Location: location } });
+}
+
+const SITEMAP_CACHE_CONTROL = 'public, s-maxage=3600, stale-while-revalidate=86400, max-age=60';
+
+function isStaticAssetPath(p: string): boolean {
+  return /\.(js|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|txt|webmanifest)$/i.test(p)
+    || p.startsWith('/assets/');
 }
 
 /** postgres.js result is an array with a non-enumerable `count` (affected rows). */
@@ -376,7 +385,7 @@ export default {
     }
   },
 
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     let path = url.pathname;
     const method = req.method.toUpperCase();
@@ -420,6 +429,15 @@ export default {
       const res = await serveSpa(env, req, { noindex: true });
       await logRequest(env, req, path, res.status, 'spa');
       return secure(res);
+    }
+
+    // Static assets via Worker so workers.dev noindex applies (run_worker_first).
+    if (method === 'GET' || method === 'HEAD') {
+      if (isStaticAssetPath(path)) {
+        const asset = await env.ASSETS.fetch(req);
+        await logRequest(env, req, path, asset.status, 'asset');
+        return secure(asset);
+      }
     }
 
     const page = (body: string, status = 200, cacheSeconds = 60) => html(body, env, status, cacheSeconds);
@@ -902,7 +920,13 @@ export default {
       }
 
       if (path === '/sitemap.xml' && method === 'GET') {
-        const listings = await listPublished(sql!, 50_000);
+        const cacheKey = new Request(new URL(path, req.url).toString(), req);
+        const cached = await caches.default.match(cacheKey).catch(() => undefined);
+        if (cached) {
+          await logRequest(env, req, path, 200, 'seo_cache');
+          return secure(cached);
+        }
+        const listings = await getPublishedCatalogue(sql!);
         const parts = sitemapByType(pub, listings, [...LISTING_CATEGORIES]);
         const childPaths: string[] = [];
         for (const key of ['resources', 'categories', 'listings'] as const) {
@@ -917,9 +941,10 @@ export default {
         const res = new Response(renderSitemapIndex(pub, listings, childPaths), {
           headers: {
             'content-type': 'application/xml; charset=utf-8',
-            'cache-control': 'public, max-age=300',
+            'cache-control': SITEMAP_CACHE_CONTROL,
           },
         });
+        ctx.waitUntil(caches.default.put(cacheKey, res.clone()).catch(() => undefined));
         await logRequest(env, req, path, 200, 'seo');
         return secure(res);
       }
@@ -928,7 +953,13 @@ export default {
         /^\/sitemaps\/(listings|categories|resources)(?:-(\d+))?\.xml$/,
       );
       if (sitemapChild && method === 'GET') {
-        const listings = await listPublished(sql!, 50_000);
+        const cacheKey = new Request(new URL(path, req.url).toString(), req);
+        const cached = await caches.default.match(cacheKey).catch(() => undefined);
+        if (cached) {
+          await logRequest(env, req, path, 200, 'seo_cache');
+          return secure(cached);
+        }
+        const listings = await getPublishedCatalogue(sql!);
         const parts = sitemapByType(pub, listings, [...LISTING_CATEGORIES]);
         const key = sitemapChild[1] as keyof typeof parts;
         const chunks = splitSitemapEntries(parts[key]);
@@ -942,15 +973,16 @@ export default {
         const res = new Response(renderSitemapXml(chunk), {
           headers: {
             'content-type': 'application/xml; charset=utf-8',
-            'cache-control': 'public, max-age=300',
+            'cache-control': SITEMAP_CACHE_CONTROL,
           },
         });
+        ctx.waitUntil(caches.default.put(cacheKey, res.clone()).catch(() => undefined));
         await logRequest(env, req, path, 200, 'seo');
         return secure(res);
       }
 
       if (path === '/llms.txt' && method === 'GET') {
-        const listings = await listPublished(sql!, 50_000);
+        const listings = await getPublishedCatalogue(sql!);
         const res = new Response(renderLlmsTxt(pub, listings), {
           headers: {
             'content-type': 'text/plain; charset=utf-8',
@@ -962,7 +994,7 @@ export default {
       }
 
       if (path === '/llms-full.txt' && method === 'GET') {
-        const listings = await listPublished(sql!, 50_000);
+        const listings = await getPublishedCatalogue(sql!);
         const page = parsePageParam(url.searchParams.get('page')) ?? 1;
         const res = new Response(renderLlmsFullTxt(pub, listings, { page }), {
           headers: {
@@ -1234,7 +1266,7 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const res = page(renderListing(pub, listing, await listAllPublished(sql!)));
+          const res = page(renderListing(pub, listing, await getPublishedCatalogue(sql!)));
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -1247,7 +1279,7 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await listAllPublished(sql!);
+          const pool = await getPublishedCatalogue(sql!);
           const res = page(renderSafetyPage(pub, listing, pool), 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
@@ -1261,7 +1293,7 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await listAllPublished(sql!);
+          const pool = await getPublishedCatalogue(sql!);
           const res = page(
             renderAlternatives(pub, listing, pool, {
               noindex: !isAlternativesIndexable(listing, pool),
@@ -1317,18 +1349,41 @@ export default {
           return secure(res);
         }
 
-        const builtMatch = !isSeoTwinPath ? path.match(/^\/built-with\/([^/]+)$/) : null;
+        const builtMatch = !isSeoTwinPath
+          ? path.match(/^\/built-with\/([^/]+)(?:\/page\/(\d+))?$/)
+          : null;
         if (builtMatch) {
           const tool = decodeURIComponent(builtMatch[1]);
-          const listings = (await listAllPublished(sql!)).filter((l) =>
-            l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
-          );
-          if (listings.length === 0) {
-            const res = page(renderBuiltWith(pub, tool, listings), 404);
+          const pageNum = parsePageParam(builtMatch[2] ?? url.searchParams.get('page'));
+          if (pageNum == null) {
+            const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const res = page(renderBuiltWith(pub, tool, listings), 200, 120);
+          const { listings, total } = await listByBuiltWithPage(
+            sql!,
+            tool,
+            pageNum,
+            BUILT_WITH_PAGE_SIZE,
+          );
+          if (total === 0) {
+            const res = page(
+              renderBuiltWith(pub, tool, listings, { page: 1, total: 0 }),
+              404,
+            );
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          if (!isPageInRange(pageNum, total, BUILT_WITH_PAGE_SIZE) || listings.length === 0) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const res = page(
+            renderBuiltWith(pub, tool, listings, { page: pageNum, total }),
+            200,
+            120,
+          );
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -1481,7 +1536,7 @@ export default {
         }
 
         if (path === '/checked') {
-          const curated = (await listAllPublished(sql!)).filter(
+          const curated = (await getPublishedCatalogue(sql!)).filter(
             (l) =>
               !l.trust?.stale && (l.trust?.label === 'strong' || l.trust?.label === 'good'),
           );
@@ -1617,7 +1672,7 @@ export default {
               await logRequest(env, req, path, 404, 'seo');
               return secure(res);
             }
-            const pool = await listAllPublished(sql!);
+            const pool = await getPublishedCatalogue(sql!);
             let lines: string[];
             let canonical: string;
             if (safetyMd) {
@@ -1682,7 +1737,7 @@ export default {
               '',
               ...listings.map(
                 (l) =>
-                  `- [${l.name}](${pub}/l/${l.slug}) : ${l.trust?.labelText ?? 'Not checked'}`,
+                  `- [${l.name}](${pub}/l/${l.slug}): ${l.trust?.labelText ?? 'Not checked'}`,
               ),
               '',
             ].join('\n');
@@ -1697,10 +1752,8 @@ export default {
           }
           if (builtMd) {
             const tool = decodeURIComponent(builtMd[1]);
-            const listings = (await listAllPublished(sql!)).filter((l) =>
-              l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
-            );
-            if (listings.length === 0) {
+            const { listings, total } = await listByBuiltWithPage(sql!, tool, 1, 10_000);
+            if (total === 0) {
               const res = new Response('Not found\n', { status: 404 });
               await logRequest(env, req, path, 404, 'seo');
               return secure(res);
@@ -1860,7 +1913,7 @@ export default {
               await logRequest(env, req, path, 404, 'seo');
               return secure(res);
             }
-            const pool = await listAllPublished(sql!);
+            const pool = await getPublishedCatalogue(sql!);
             let payload: Record<string, unknown>;
             if (safetyJson) {
               payload = {
@@ -1925,10 +1978,8 @@ export default {
           }
           if (builtJson) {
             const tool = decodeURIComponent(builtJson[1]);
-            const listings = (await listAllPublished(sql!)).filter((l) =>
-              l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
-            );
-            if (listings.length === 0) {
+            const { listings, total } = await listByBuiltWithPage(sql!, tool, 1, 10_000);
+            if (total === 0) {
               const res = Response.json({ error: 'not_found' }, { status: 404 });
               await logRequest(env, req, path, 404, 'seo');
               return secure(res);

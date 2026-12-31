@@ -170,13 +170,13 @@ describe('SEO round 8 host and titles', () => {
     expect(html).toContain('https://aiskimo.com/privacy');
   });
 
-  it('lastmod prefers scan/update times and ignores createdAt alone', () => {
+  it('lastmod prefers scan times and ignores createdAt/updatedAt for unscanned', () => {
     const peers = [2, 3, 4].map((i) => checkedListing(i));
     const onlyCreated: Listing = {
       ...checkedListing(1),
       createdAt: '2025-01-01T00:00:00Z',
-      // No update / scan timestamps → sitemap must omit lastmod (never createdAt).
-      updatedAt: 'not-a-date',
+      // Unscanned: no lastmod from createdAt/updatedAt.
+      updatedAt: '2025-06-01T00:00:00Z',
       trust: undefined,
     };
     const entries = listingSitemapEntries('https://aiskimo.com', [onlyCreated, ...peers], ['saas']);

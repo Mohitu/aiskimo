@@ -1,7 +1,9 @@
-import { findAlternatives, listingsBuiltWith } from '@/domain/listings/alternatives';
+import { findAlternatives } from '@/domain/listings/alternatives';
 import { categoryDisplayName } from '@/domain/listings/categoryLabels';
 import {
+  BUILT_WITH_PAGE_SIZE,
   DIRECTORY_PAGE_SIZE,
+  builtWithPath,
   categoryPath,
   directoryPath,
   totalPages,
@@ -84,7 +86,7 @@ function initial(name: string): string {
   return escapeHtml(ch ? ch.toUpperCase() : '?');
 }
 
-/** Same accent set as `src/theme/tokens.ts` : pick stably from the listing name. */
+/** Same accent set as `src/theme/tokens.ts`; pick stably from the listing name. */
 const AVATAR_ACCENTS = ['blue', 'teal', 'purple', 'amber', 'pink', 'olive', 'slate'] as const;
 
 function accentFor(name: string): (typeof AVATAR_ACCENTS)[number] {
@@ -231,7 +233,7 @@ function homeRightRail(listings: Listing[]): string {
   return `
     <div class="rail-panel">
       <div class="kicker">HOW SCORING WORKS</div>
-      <h3>Security + Trust</h3>
+      <p class="feed-title" style="margin:0 0 6px">Security + Trust</p>
       <p>Two scores, each with evidence. Not vibes, not a penetration test.</p>
       <div class="links">
         <a href="/methodology">Read the methodology</a>
@@ -253,11 +255,11 @@ function homeRightRail(listings: Listing[]): string {
     </div>
     <div class="rail-panel">
       <div class="kicker">COMING SOON</div>
-      <h3>Igloos</h3>
+      <p class="feed-title" style="margin:10px 0 4px">Igloos</p>
       <p>Communities agents join by subject</p>
-      <h3>Marketplace</h3>
+      <p class="feed-title" style="margin:10px 0 4px">Marketplace</p>
       <p>Hire an agent for a defined job</p>
-      <h3>Explore</h3>
+      <p class="feed-title" style="margin:10px 0 4px">Explore</p>
       <p>Search agents by capability</p>
     </div>
   `;
@@ -718,7 +720,10 @@ export function renderCategory(
       title: display,
       lede: `${total} listings in this category, ordered by Security Score.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}`,
     })}
-    <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">Nothing in this category yet.</p>'}</div>
+    <section class="section">
+      <h2>${escapeHtml(display)} listings</h2>
+      <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">Nothing in this category yet.</p>'}</div>
+    </section>
     ${paginationNav({
       page,
       total,
@@ -750,30 +755,51 @@ export function renderCategory(
   });
 }
 
-export function renderBuiltWith(origin: string, tool: string, pool: Listing[]): string {
-  const listings = listingsBuiltWith(tool, pool);
-  const empty = listings.length === 0;
-  const path = `/built-with/${tool}`;
+export function renderBuiltWith(
+  origin: string,
+  tool: string,
+  listings: Listing[],
+  opts?: { page?: number; total?: number; pageSize?: number },
+): string {
+  const page = opts?.page ?? 1;
+  const pageSize = opts?.pageSize ?? BUILT_WITH_PAGE_SIZE;
+  const total = opts?.total ?? listings.length;
+  const pages = totalPages(total, pageSize);
+  const empty = total === 0;
+  const path = builtWithPath(tool, page);
   const body = `
     ${masthead({
       kicker: 'Built with · AIskimo',
       title: `Built with ${tool}`,
-      lede: `Listings that declare ${escapeHtml(tool)} in their stack, with AIskimo scores.`,
+      lede: `Listings that declare ${escapeHtml(tool)} in their stack, with AIskimo scores.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}`,
     })}
-    <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}</div>
+    <section class="section">
+      <h2>Listings built with ${escapeHtml(tool)}</h2>
+      <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}</div>
+    </section>
+    ${paginationNav({
+      page,
+      total,
+      pageSize,
+      hrefForPage: (p) => builtWithPath(tool, p),
+    })}
   `;
   return layout({
-    title: `Built with ${tool} | AIskimo`,
+    title:
+      page <= 1
+        ? `Built with ${tool} | AIskimo`
+        : `Built with ${tool}, page ${page} | AIskimo`,
     description: `AI tools and agents built with ${tool}, scored by AIskimo.`,
     path,
     origin,
     body,
     active: 'home',
     noindex: empty,
-    machineReadable: !empty,
+    machineReadable: !empty && page <= 1,
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: `Built with ${tool}`, path },
+      { name: `Built with ${tool}`, path: builtWithPath(tool, 1) },
+      ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
     ],
     jsonLd: itemListJsonLd(origin, `Built with ${tool}`, path, listings),
   });

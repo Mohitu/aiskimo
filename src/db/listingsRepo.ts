@@ -46,35 +46,67 @@ async function loadReport(sql: Sql, scanId: string | null): Promise<DualTrustRep
 }
 
 /**
+ * Catalogue SELECT: one JOIN for scan version (methodology stale gate).
+ * Scores/coverage/label come from denormalised listing columns — never N+1 report loads.
+ */
+const CATALOGUE_FROM = `
+  FROM listings l
+  LEFT JOIN trust_scans s ON s.id = l.latest_scan_id`;
+
+const CATALOGUE_COLUMNS = `
+  l.id, l.slug, l.name, l.description, l.url, l.kind, l.categories,
+  l.github_url, l.mcp_endpoint, l.logo_url, l.built_with, l.submitted_by,
+  l.status, l.host, l.created_at, l.updated_at,
+  l.security_score, l.trust_score, l.last_checked_at, l.last_changed_at,
+  l.latest_scan_id, l.coverage, l.combined_label, l.stale,
+  s.version AS scan_version`;
+
+function rowsToCatalogue(rows: ListingRow[]): Listing[] {
+  return rows.map((row) => rowToListing(row));
+}
+
+/**
  * Published listings ranked by Security Score.
  * Pass `null` (or omit via listAllPublished) for an uncapped catalogue used by
  * alternatives / built-with / sitemap-adjacent pages.
+ * Always a single set-based query (no per-listing report lookups).
  */
 export async function listPublished(sql: Sql, limit: number | null = 500): Promise<Listing[]> {
   const { rows } =
     limit == null
       ? await sql.query<ListingRow>(
-          `SELECT * FROM listings
-           WHERE status = 'published'
-           ORDER BY security_score DESC NULLS LAST, updated_at DESC`,
+          `SELECT ${CATALOGUE_COLUMNS}
+           ${CATALOGUE_FROM}
+           WHERE l.status = 'published'
+           ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC`,
         )
       : await sql.query<ListingRow>(
-          `SELECT * FROM listings
-           WHERE status = 'published'
-           ORDER BY security_score DESC NULLS LAST, updated_at DESC
+          `SELECT ${CATALOGUE_COLUMNS}
+           ${CATALOGUE_FROM}
+           WHERE l.status = 'published'
+           ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
            LIMIT $1`,
           [limit],
         );
-  const out: Listing[] = [];
-  for (const row of rows) {
-    out.push(rowToListing(row, await loadReport(sql, row.latest_scan_id)));
-  }
-  return out;
+  return rowsToCatalogue(rows);
 }
 
 /** Uncapped published catalogue (alternatives, built-with, safety/listing peers). */
 export async function listAllPublished(sql: Sql): Promise<Listing[]> {
   return listPublished(sql, null);
+}
+
+/** Cheap catalogue version stamp for in-isolate memo keys. */
+export async function catalogueVersionStamp(sql: Sql): Promise<string> {
+  const { rows } = await sql.query<{ stamp: string | null }>(
+    `SELECT COALESCE(
+       EXTRACT(EPOCH FROM MAX(GREATEST(updated_at, COALESCE(last_checked_at, updated_at))))::text,
+       '0'
+     ) AS stamp
+     FROM listings
+     WHERE status = 'published'`,
+  );
+  return rows[0]?.stamp ?? '0';
 }
 
 export async function countPublished(sql: Sql): Promise<number> {
@@ -90,19 +122,18 @@ export async function listPublishedPage(
   page: number,
   pageSize: number,
 ): Promise<{ listings: Listing[]; total: number }> {
-  const total = await countPublished(sql);
   const offset = Math.max(0, (page - 1) * pageSize);
-  const { rows } = await sql.query<ListingRow>(
-    `SELECT * FROM listings
-     WHERE status = 'published'
-     ORDER BY security_score DESC NULLS LAST, updated_at DESC
+  const { rows } = await sql.query<ListingRow & { total_count: string }>(
+    `SELECT ${CATALOGUE_COLUMNS},
+            count(*) OVER()::text AS total_count
+     ${CATALOGUE_FROM}
+     WHERE l.status = 'published'
+     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
      LIMIT $1 OFFSET $2`,
     [pageSize, offset],
   );
-  const listings = await Promise.all(
-    rows.map(async (row) => rowToListing(row, await loadReport(sql, row.latest_scan_id))),
-  );
-  return { listings, total };
+  const total = Number(rows[0]?.total_count ?? 0);
+  return { listings: rowsToCatalogue(rows), total };
 }
 
 export async function searchPublished(
@@ -113,40 +144,46 @@ export async function searchPublished(
   const q = query.trim().toLowerCase();
   if (!q) return listPublished(sql, limit);
   const { rows } = await sql.query<ListingRow>(
-    `SELECT * FROM listings
-     WHERE status = 'published'
+    `SELECT ${CATALOGUE_COLUMNS}
+     ${CATALOGUE_FROM}
+     WHERE l.status = 'published'
        AND (
-         lower(name) LIKE $1
-         OR lower(description) LIKE $1
-         OR lower(host) LIKE $1
-         OR EXISTS (SELECT 1 FROM unnest(categories) c WHERE lower(c) LIKE $1)
+         lower(l.name) LIKE $1
+         OR lower(l.description) LIKE $1
+         OR lower(l.host) LIKE $1
+         OR EXISTS (SELECT 1 FROM unnest(l.categories) c WHERE lower(c) LIKE $1)
        )
-     ORDER BY security_score DESC NULLS LAST, updated_at DESC
+     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
      LIMIT $2`,
     [`%${q}%`, limit],
   );
-  return Promise.all(rows.map(async (row) => rowToListing(row, await loadReport(sql, row.latest_scan_id))));
+  return rowsToCatalogue(rows);
 }
 
+/** One listing with full scan report (single JOIN — no separate report query). */
 export async function getBySlug(sql: Sql, slug: string): Promise<Listing | null> {
-  const { rows } = await sql.query<ListingRow>('SELECT * FROM listings WHERE slug = $1 LIMIT 1', [
-    slug,
-  ]);
+  const { rows } = await sql.query<ListingRow>(
+    `SELECT l.*, s.report, s.version AS scan_version
+     FROM listings l
+     LEFT JOIN trust_scans s ON s.id = l.latest_scan_id
+     WHERE l.slug = $1
+     LIMIT 1`,
+    [slug],
+  );
   if (!rows[0]) return null;
-  return rowToListing(rows[0], await loadReport(sql, rows[0].latest_scan_id));
+  return rowToListing(rows[0], decodeScanReport(rows[0].report));
 }
 
 export async function listByCategory(sql: Sql, category: string, limit = 200): Promise<Listing[]> {
   const { rows } = await sql.query<ListingRow>(
-    `SELECT * FROM listings
-     WHERE status = 'published' AND $1 = ANY(categories)
-     ORDER BY security_score DESC NULLS LAST, updated_at DESC
+    `SELECT ${CATALOGUE_COLUMNS}
+     ${CATALOGUE_FROM}
+     WHERE l.status = 'published' AND $1 = ANY(l.categories)
+     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
      LIMIT $2`,
     [category, limit],
   );
-  return Promise.all(
-    rows.map(async (row) => rowToListing(row, await loadReport(sql, row.latest_scan_id))),
-  );
+  return rowsToCatalogue(rows);
 }
 
 export async function countByCategory(sql: Sql, category: string): Promise<number> {
@@ -164,19 +201,44 @@ export async function listByCategoryPage(
   page: number,
   pageSize: number,
 ): Promise<{ listings: Listing[]; total: number }> {
-  const total = await countByCategory(sql, category);
   const offset = Math.max(0, (page - 1) * pageSize);
-  const { rows } = await sql.query<ListingRow>(
-    `SELECT * FROM listings
-     WHERE status = 'published' AND $1 = ANY(categories)
-     ORDER BY security_score DESC NULLS LAST, updated_at DESC
+  const { rows } = await sql.query<ListingRow & { total_count: string }>(
+    `SELECT ${CATALOGUE_COLUMNS},
+            count(*) OVER()::text AS total_count
+     ${CATALOGUE_FROM}
+     WHERE l.status = 'published' AND $1 = ANY(l.categories)
+     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
      LIMIT $2 OFFSET $3`,
     [category, pageSize, offset],
   );
-  const listings = await Promise.all(
-    rows.map(async (row) => rowToListing(row, await loadReport(sql, row.latest_scan_id))),
+  const total = Number(rows[0]?.total_count ?? 0);
+  return { listings: rowsToCatalogue(rows), total };
+}
+
+/** Paginated built-with listings (set-based; no full-catalogue scan). */
+export async function listByBuiltWithPage(
+  sql: Sql,
+  tool: string,
+  page: number,
+  pageSize: number,
+): Promise<{ listings: Listing[]; total: number }> {
+  const key = tool.trim().toLowerCase();
+  const offset = Math.max(0, (page - 1) * pageSize);
+  const { rows } = await sql.query<ListingRow & { total_count: string }>(
+    `SELECT ${CATALOGUE_COLUMNS},
+            count(*) OVER()::text AS total_count
+     ${CATALOGUE_FROM}
+     WHERE l.status = 'published'
+       AND EXISTS (
+         SELECT 1 FROM unnest(l.built_with) AS bw(val)
+         WHERE lower(bw.val) = $1
+       )
+     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
+     LIMIT $2 OFFSET $3`,
+    [key, pageSize, offset],
   );
-  return { listings, total };
+  const total = Number(rows[0]?.total_count ?? 0);
+  return { listings: rowsToCatalogue(rows), total };
 }
 
 async function takenSlugs(sql: Sql): Promise<Set<string>> {

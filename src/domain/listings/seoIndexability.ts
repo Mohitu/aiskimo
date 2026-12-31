@@ -84,6 +84,7 @@ export function indexableAlternativesSlugs(
     for (const peer of byKind.get(listing.kind) ?? []) {
       if (peer.id !== listing.id) cand.set(peer.id, peer);
     }
+    if (cand.size < min) continue;
     const pool = [...cand.values()];
     if (isAlternativesIndexable(listing, pool, min, limit)) out.add(listing.slug);
   }

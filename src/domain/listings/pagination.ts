@@ -1,5 +1,6 @@
-/** Fixed page size for crawlable directory and category pages. */
+/** Fixed page size for crawlable directory, category, and built-with pages. */
 export const DIRECTORY_PAGE_SIZE = 100;
+export const BUILT_WITH_PAGE_SIZE = 100;
 
 export function totalPages(totalItems: number, pageSize = DIRECTORY_PAGE_SIZE): number {
   if (totalItems <= 0) return 0;
@@ -21,6 +22,11 @@ export function directoryPath(page: number): string {
 
 export function categoryPath(category: string, page: number): string {
   const base = `/category/${encodeURIComponent(category)}`;
+  return page <= 1 ? base : `${base}/page/${page}`;
+}
+
+export function builtWithPath(tool: string, page: number): string {
+  const base = `/built-with/${encodeURIComponent(tool)}`;
   return page <= 1 ? base : `${base}/page/${page}`;
 }
 
