@@ -61,7 +61,7 @@ const TOOLS = [
   {
     name: 'check_before_install',
     description:
-      'Pass/caution/block/unknown verdict for a product URL or listing slug. Advisory only — not a certification. Only published, non-stale listings can return pass or caution.',
+      'Pass/caution/block/unknown verdict for a product URL or listing slug. Advisory only; not a certification. Only published, non-stale listings can return pass or caution.',
     inputSchema: {
       type: 'object',
       properties: {

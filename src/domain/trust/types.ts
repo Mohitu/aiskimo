@@ -117,8 +117,8 @@ export interface DualTrustReport {
   version: string;
 }
 
-/** Bump when check IDs/weights/scoring semantics change — old scans are suppressed until rescan. */
-export const TRUST_CHECK_VERSION = '0.2.0';
+/** Bump when check IDs/weights/scoring semantics change — scores recompute from stored checks. */
+export const TRUST_CHECK_VERSION = '0.5.0';
 
 export const DEFAULT_LIMITATIONS: string[] = [
   'No penetration test, authenticated scan, or source-code audit was performed.',
@@ -156,7 +156,7 @@ export function labelText(label: CombinedLabel): string {
     case 'high_concern':
       return 'High concern';
     case 'insufficient_evidence':
-      return 'Insufficient evidence';
+      return 'Limited evidence';
     case 'strong':
       return 'Strong';
     case 'good':

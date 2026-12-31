@@ -41,6 +41,8 @@ function contentType(file) {
   if (file.endsWith('.xml')) return 'application/xml; charset=utf-8';
   if (file.endsWith('.css')) return 'text/css; charset=utf-8';
   if (file.endsWith('.js')) return 'text/javascript; charset=utf-8';
+  if (file.endsWith('.woff2')) return 'font/woff2';
+  if (file.endsWith('.woff')) return 'font/woff';
   return 'application/octet-stream';
 }
 

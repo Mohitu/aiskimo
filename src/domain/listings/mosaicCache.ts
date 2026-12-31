@@ -1,0 +1,118 @@
+/**
+ * Edge Cache API helpers for SSR page HTML.
+ * Lookups happen *before* DB work so hits skip Postgres entirely.
+ */
+
+/** Edge Cache API TTL for SSR HTML (~10 minutes). */
+export const SSR_CACHE_TTL_SECONDS = 600;
+
+export type MosaicCacheStorage = {
+  match(request: RequestInfo): Promise<Response | undefined>;
+  put(request: RequestInfo, response: Response): Promise<void>;
+};
+
+/** Stable internal URL key for Cache API entries. */
+export function mosaicCacheRequest(key: string): Request {
+  return new Request(`https://aiskimo-ssr-cache.internal/${encodeURIComponent(key)}`);
+}
+
+/** Time-bucket so keys rotate with TTL without needing invalidation writes. */
+export function mosaicCacheBucket(nowMs = Date.now(), ttlSeconds = SSR_CACHE_TTL_SECONDS): number {
+  return Math.floor(nowMs / (ttlSeconds * 1000));
+}
+
+export const MOSAIC_CACHE_TTL_SECONDS = SSR_CACHE_TTL_SECONDS;
+
+/**
+ * Return cached mosaic HTML or build + store for TTL seconds.
+ * Prefer {@link getCachedSsrPage} for full-page caching that skips DB.
+ */
+export async function getCachedMosaicHtml(
+  cache: MosaicCacheStorage | undefined,
+  key: string,
+  build: () => string,
+  ttlSeconds = SSR_CACHE_TTL_SECONDS,
+): Promise<string> {
+  if (!cache) return build();
+  const req = mosaicCacheRequest(key);
+  try {
+    const hit = await cache.match(req);
+    if (hit) {
+      const text = await hit.text();
+      if (text) return text;
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const html = build();
+  try {
+    await cache.put(
+      req,
+      new Response(html, {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': `public, max-age=${ttlSeconds}`,
+        },
+      }),
+    );
+  } catch {
+    /* ignore */
+  }
+  return html;
+}
+
+export type CachedSsrPageResult = {
+  body: string;
+  cacheStatus: 'HIT' | 'MISS';
+};
+
+/**
+ * Full-page SSR cache. On HIT, `build` is never called (caller must not hit DB first).
+ */
+export async function getCachedSsrPage(
+  cache: MosaicCacheStorage | undefined,
+  key: string,
+  build: () => string | Promise<string>,
+  ttlSeconds = SSR_CACHE_TTL_SECONDS,
+): Promise<CachedSsrPageResult> {
+  if (!cache) {
+    return { body: await build(), cacheStatus: 'MISS' };
+  }
+  const req = mosaicCacheRequest(key);
+  try {
+    const hit = await cache.match(req);
+    if (hit) {
+      const text = await hit.text();
+      if (text) return { body: text, cacheStatus: 'HIT' };
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const body = await build();
+  try {
+    await cache.put(
+      req,
+      new Response(body, {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': `public, max-age=${ttlSeconds}`,
+          'x-aiskimo-cache': 'MISS',
+        },
+      }),
+    );
+  } catch {
+    /* ignore */
+  }
+  return { body, cacheStatus: 'MISS' };
+}
+
+export function ssrCacheHeaders(cacheStatus: 'HIT' | 'MISS', cacheSeconds = 60): Record<string, string> {
+  return {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': `public, max-age=${cacheSeconds}`,
+    'x-aiskimo-cache': cacheStatus,
+    'server-timing': `cache;desc=${cacheStatus.toLowerCase()}`,
+  };
+}

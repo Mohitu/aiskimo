@@ -119,6 +119,12 @@ describe('SEO launch blockers 1-5', () => {
       if (!html) continue;
       for (const href of extractHrefPaths(html)) {
         const clean = href.split('?')[0]!;
+        // Round 21 tiles link to /tools/<slug>/safety; listing pages stay at /l/<slug>.
+        const safety = clean.match(/^\/tools\/([^/]+)\/safety$/);
+        if (safety) {
+          listingSlugs.add(decodeURIComponent(safety[1]!));
+          continue;
+        }
         if (clean.startsWith('/l/')) {
           listingSlugs.add(decodeURIComponent(clean.slice(3)));
           continue;

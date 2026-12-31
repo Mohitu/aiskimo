@@ -2,8 +2,24 @@
  * Sitemap generation from published, indexable listings.
  */
 
-import { categoryPath, directoryPath, totalPages, DIRECTORY_PAGE_SIZE } from './pagination';
+import {
+  builtWithPath,
+  categoryPath,
+  directoryPath,
+  paginateSlice,
+  totalPages,
+  DIRECTORY_PAGE_SIZE,
+  useTagPagePath,
+} from './pagination';
 import { indexableAlternativesSlugs, isSafetyIndexable } from './seoIndexability';
+import {
+  USE_TAGS,
+  filterByUseTag,
+  isUseTagPageIndexable,
+  useTagPath,
+} from './useTags';
+import { sortByTrustScore } from './mosaic';
+import { ARCHIVE_PAGE_SIZE } from '@/domain/archive/queries';
 import type { Listing } from './types';
 
 export interface SitemapUrl {
@@ -13,14 +29,28 @@ export interface SitemapUrl {
   priority?: string;
 }
 
+/** Archive row counts used so sitemap only emits pages that exist. */
+export type SitemapArchiveCounts = {
+  agents: number;
+  feed: number;
+};
+
+export type ListingSitemapOptions = {
+  archiveCounts?: SitemapArchiveCounts;
+  archivePageSize?: number;
+};
+
 /** Soft caps before splitting a child sitemap into numbered files. */
 export const SITEMAP_URL_SOFT_LIMIT = 45_000;
 export const SITEMAP_BYTES_SOFT_LIMIT = 45 * 1024 * 1024;
 
-/** Prefer scan/change times; never fall back to createdAt alone. */
+/**
+ * Prefer scan/change times only.
+ * Unscanned listings must not emit lastmod from createdAt/updatedAt.
+ */
 function listingLastmod(listing: Listing): string | undefined {
-  const raw =
-    listing.trust?.lastChangedAt || listing.trust?.checkedAt || listing.updatedAt;
+  if (!listing.trust || listing.trust.label === 'not_checked') return undefined;
+  const raw = listing.trust.lastChangedAt || listing.trust.checkedAt;
   if (!raw) return undefined;
   const day = raw.slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined;
@@ -40,6 +70,7 @@ export function listingSitemapEntries(
   origin: string,
   listings: Listing[],
   categories: string[],
+  opts?: ListingSitemapOptions,
 ): SitemapUrl[] {
   const base = origin.replace(/\/$/, '');
   const published = listings.filter((l) => l.status === 'published');
@@ -55,6 +86,8 @@ export function listingSitemapEntries(
     { loc: `${base}/about`, changefreq: 'yearly', priority: '0.3' },
     { loc: `${base}/mcp`, changefreq: 'monthly', priority: '0.7' },
     { loc: `${base}/archive`, changefreq: 'monthly', priority: '0.4' },
+    { loc: `${base}/archive/agents`, changefreq: 'weekly', priority: '0.4' },
+    { loc: `${base}/archive/feed`, changefreq: 'weekly', priority: '0.4' },
     { loc: `${base}/checked`, changefreq: 'daily', priority: '0.7' },
     { loc: `${base}/agent-security`, changefreq: 'monthly', priority: '0.5' },
     { loc: `${base}/security-skills`, changefreq: 'monthly', priority: '0.5' },
@@ -87,6 +120,24 @@ export function listingSitemapEntries(
     }
   }
 
+  // /use pages: emit only pages that show ≥3 scanned listings with sufficient evidence.
+  for (const tag of USE_TAGS) {
+    const inTag = sortByTrustScore(filterByUseTag(published, tag));
+    if (inTag.length === 0) continue;
+    const lastmod = newestLastmod(inTag);
+    const pages = totalPages(inTag.length, DIRECTORY_PAGE_SIZE);
+    for (let page = 1; page <= pages; page++) {
+      const slice = paginateSlice(inTag, page, DIRECTORY_PAGE_SIZE);
+      if (!isUseTagPageIndexable(slice)) continue;
+      urls.push({
+        loc: `${base}${page <= 1 ? useTagPath(tag) : useTagPagePath(tag, page)}`,
+        changefreq: 'daily',
+        priority: page === 1 ? '0.75' : '0.65',
+        lastmod,
+      });
+    }
+  }
+
   const altSlugs = indexableAlternativesSlugs(published);
 
   for (const listing of published) {
@@ -113,12 +164,40 @@ export function listingSitemapEntries(
         priority: '0.6',
       });
     }
+  }
+
+  // Built-with index pages (including pagination).
+  const builtWithCounts = new Map<string, number>();
+  for (const listing of published) {
     for (const tool of listing.builtWith) {
+      builtWithCounts.set(tool, (builtWithCounts.get(tool) ?? 0) + 1);
+    }
+  }
+  for (const [tool, count] of builtWithCounts) {
+    const pages = totalPages(count, DIRECTORY_PAGE_SIZE);
+    for (let page = 1; page <= pages; page++) {
       urls.push({
-        loc: `${base}/built-with/${encodeURIComponent(tool)}`,
+        loc: `${base}${builtWithPath(tool, page)}`,
         changefreq: 'weekly',
-        priority: '0.5',
+        priority: page === 1 ? '0.5' : '0.4',
       });
+    }
+  }
+
+  // Archive pagination: only pages that exist for the current row counts.
+  const archivePageSize = opts?.archivePageSize ?? ARCHIVE_PAGE_SIZE;
+  const archiveCounts = opts?.archiveCounts;
+  if (archiveCounts) {
+    for (const kind of ['agents', 'feed'] as const) {
+      const total = kind === 'agents' ? archiveCounts.agents : archiveCounts.feed;
+      const pages = totalPages(total, archivePageSize);
+      for (let page = 2; page <= pages; page++) {
+        urls.push({
+          loc: `${base}/archive/${kind}/page/${page}`,
+          changefreq: 'weekly',
+          priority: '0.3',
+        });
+      }
     }
   }
 
@@ -134,8 +213,9 @@ export function sitemapByType(
   origin: string,
   listings: Listing[],
   categories: string[],
+  opts?: ListingSitemapOptions,
 ): { listings: SitemapUrl[]; categories: SitemapUrl[]; resources: SitemapUrl[] } {
-  const all = listingSitemapEntries(origin, listings, categories);
+  const all = listingSitemapEntries(origin, listings, categories, opts);
   const base = origin.replace(/\/$/, '');
   return {
     listings: all.filter(
@@ -146,7 +226,10 @@ export function sitemapByType(
         u.loc.includes('/built-with/'),
     ),
     categories: all.filter(
-      (u) => u.loc.includes(`${base}/category/`) || u.loc.includes(`${base}/directory`),
+      (u) =>
+        u.loc.includes(`${base}/category/`) ||
+        u.loc.includes(`${base}/directory`) ||
+        u.loc.includes(`${base}/use/`),
     ),
     resources: all.filter(
       (u) =>
@@ -155,7 +238,8 @@ export function sitemapByType(
         !u.loc.includes('/alternatives/') &&
         !u.loc.includes('/built-with/') &&
         !u.loc.includes(`${base}/category/`) &&
-        !u.loc.includes(`${base}/directory`),
+        !u.loc.includes(`${base}/directory`) &&
+        !u.loc.includes(`${base}/use/`),
     ),
   };
 }
