@@ -1,17 +1,37 @@
-import { findAlternatives, listingsBuiltWith } from '@/domain/listings/alternatives';
+import { findAlternatives } from '@/domain/listings/alternatives';
 import { categoryDisplayName } from '@/domain/listings/categoryLabels';
 import {
+  assignMosaicRanks,
+  sortByTrustScore,
+  type MosaicMode,
+} from '@/domain/listings/mosaic';
+import {
+  BUILT_WITH_PAGE_SIZE,
   DIRECTORY_PAGE_SIZE,
+  builtWithPath,
   categoryPath,
   directoryPath,
   totalPages,
+  useTagPagePath,
 } from '@/domain/listings/pagination';
 import {
   displayedAlternatives,
   isAlternativesIndexable,
   isSafetyIndexable,
 } from '@/domain/listings/seoIndexability';
-import { LISTING_CATEGORIES, type Listing } from '@/domain/listings/types';
+import {
+  toolTypeForListing,
+  TOOL_TYPE_COLORS,
+} from '@/domain/listings/toolTypes';
+import type { Listing } from '@/domain/listings/types';
+import {
+  USE_TAGS,
+  USE_TAG_LABELS,
+  listingUseTags,
+  type UseTag,
+  useTagPath,
+  useTagTitle,
+} from '@/domain/listings/useTags';
 import { METHODOLOGY } from '@/domain/trust/methodology';
 import type { CheckResult, DualTrustReport, PillarScore } from '@/domain/trust/types';
 import {
@@ -21,8 +41,25 @@ import {
   color,
   escapeHtml,
   layout,
+  stripEmDashes,
   type NavActive,
 } from '@/ssr/layout';
+import {
+  coverageBarHtml,
+  designEvidenceMapHtml,
+  designSafetyFragment,
+  designTagBrick,
+  designTileHtml,
+  findingsListHtml,
+  HERO_WALL_COUNT,
+  heroTagWallHtml,
+  ICON_SEARCH,
+  orderForTagArch,
+  typeFilterHtml,
+} from '@/ssr/designComponents';
+import { toolsBootstrapScript, toolsPayloadFromListings } from '@/ssr/toolsPayload';
+import { SAFETY_REPORT_CSS } from '@/ssr/safetyReportCss';
+import { renderSafetyReportBody } from '@/ssr/safetyReportPage';
 import { CHECK_TITLES, qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
 
 function scoreCard(title: string, pillar: PillarScore | undefined): string {
@@ -41,8 +78,24 @@ function scoreCard(title: string, pillar: PillarScore | undefined): string {
   </div>`;
 }
 
+function isRateLimitEvidence(key: string, value: unknown): boolean {
+  if (/429|rate.?limit/i.test(key)) return true;
+  if (value === 429 || value === '429') return true;
+  if (typeof value === 'string' && /HTTP\s*429|status\s*[:=]?\s*429|rate\s*limit/i.test(value)) return true;
+  if (typeof value === 'number' && value === 429) return true;
+  return false;
+}
+
+function evidenceLooksRateLimited(evidence: Record<string, unknown>): boolean {
+  if (evidence.incomplete === true && (evidence.status === 429 || evidence.status === 503)) return true;
+  return Object.entries(evidence).some(([k, v]) => isRateLimitEvidence(k, v));
+}
+
 function formatEvidence(evidence: Record<string, unknown>): string {
-  const entries = Object.entries(evidence ?? {});
+  const entries = Object.entries(evidence ?? {}).filter(([key, value]) => !isRateLimitEvidence(key, value));
+  if (evidenceLooksRateLimited(evidence ?? {})) {
+    return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">Check not completed (rate limited); will retry.</p>`;
+  }
   if (!entries.length) return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">No extra evidence stored.</p>`;
   const items = entries
     .map(([key, value]) => {
@@ -59,64 +112,328 @@ function formatEvidence(evidence: Record<string, unknown>): string {
       } else {
         shown = JSON.stringify(value);
       }
+      // Never echo raw 429 / rate-limit blobs into the page.
+      if (/429|rate\s*limit/i.test(shown)) return '';
       const label = key.replace(/_/g, ' ');
       return `<li><span class="ev-key">${escapeHtml(label)}</span> <span class="ev-val">${escapeHtml(shown.slice(0, 400))}</span></li>`;
     })
+    .filter(Boolean)
     .join('');
+  if (!items) {
+    return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">Check not completed (rate limited); will retry.</p>`;
+  }
   return `<ul class="evidence-list">${items}</ul>`;
+}
+
+/** Humanize incomplete / rate-limit summaries on listing & safety pages. */
+export function displayCheckSummary(c: CheckResult): string {
+  if (c.evidence?.incomplete === true || evidenceLooksRateLimited(c.evidence ?? {})) {
+    if (evidenceLooksRateLimited(c.evidence ?? {}) || /429|rate\s*limit/i.test(c.summary)) {
+      return 'Check not completed (rate limited); will retry.';
+    }
+    return 'Check not completed.';
+  }
+  if (/HTTP\s*429|status\s*[:=]?\s*429|GitHub API returned\s*429|rate\s*limit|Advisories query returned/i.test(c.summary)) {
+    return 'Check not completed (rate limited); will retry.';
+  }
+  return c.summary;
 }
 
 function checkBlock(c: CheckResult): string {
   const title = CHECK_TITLES[c.id] ?? c.id;
+  const summary = displayCheckSummary(c);
+  const rateLimited = /rate limited/i.test(summary) || evidenceLooksRateLimited(c.evidence ?? {});
+  const statusLabel =
+    c.evidence?.incomplete === true || rateLimited || summary.startsWith('Check not completed')
+      ? 'unknown'
+      : c.status;
   return `<article class="check">
     <header>
       <strong>${escapeHtml(title)}</strong>
-      <span class="status ${c.status}">${c.status} · ${c.points}/${c.maxPoints}</span>
+      <span class="status ${statusLabel}">${statusLabel} · ${c.points}/${c.maxPoints}</span>
     </header>
-    <p style="margin:.4rem 0 0">${escapeHtml(c.summary)}</p>
+    <p style="margin:.4rem 0 0">${escapeHtml(summary)}</p>
     <p class="muted" style="margin:.35rem 0 0;font-size:.85rem">${escapeHtml(c.scoringNote)}</p>
     ${formatEvidence(c.evidence)}
   </article>`;
 }
 
-function initial(name: string): string {
-  const ch = name.trim().charAt(0);
-  return escapeHtml(ch ? ch.toUpperCase() : '?');
+/** Weak trailing words that look broken when an ellipsis follows (e.g. "to…"). */
+const WEAK_CLIP_TAIL =
+  /^(?:a|an|the|and|or|but|to|of|for|in|on|at|by|with|from|as|is|are|be|into|onto|over|under|via|vs|vs\.|its|their|our|your|than|then|that|this|these|those|such|per)$/i;
+
+/** Clip prose on a word boundary so mosaic descriptions never end mid-word. */
+export function clipAtWord(text: string, max: number): string {
+  const t = text.trim().replace(/\s+/g, ' ');
+  if (t.length <= max) return t;
+  const slice = t.slice(0, max + 1);
+  const sp = slice.lastIndexOf(' ');
+  let base = sp >= Math.floor(max * 0.55) ? slice.slice(0, sp) : t.slice(0, max);
+  base = base.replace(/[\s.,;:!?/-]+$/u, '');
+  // Drop dangling function words so ellipsis never lands on "to…" / "and…".
+  for (;;) {
+    const parts = base.split(' ');
+    if (parts.length < 2) break;
+    const last = parts[parts.length - 1]!;
+    if (!WEAK_CLIP_TAIL.test(last)) break;
+    parts.pop();
+    base = parts.join(' ');
+  }
+  if (!base) base = t.slice(0, Math.min(max, t.length)).trim();
+  return `${base}…`;
 }
 
-/** Same accent set as `src/theme/tokens.ts` : pick stably from the listing name. */
-const AVATAR_ACCENTS = ['blue', 'teal', 'purple', 'amber', 'pink', 'olive', 'slate'] as const;
+const FINDING_STATUS_RANK: Record<CheckResult['status'], number> = {
+  fail: 0,
+  warn: 1,
+  unknown: 2,
+  skip: 3,
+  pass: 4,
+};
 
-function accentFor(name: string): (typeof AVATAR_ACCENTS)[number] {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h + name.charCodeAt(i) * (i + 1)) % 997;
-  return AVATAR_ACCENTS[h % AVATAR_ACCENTS.length];
+type MosaicFinding = {
+  status: CheckResult['status'];
+  title: string;
+  summary: string;
+};
+
+function listingHasScan(listing: Listing): boolean {
+  const trust = listing.trust;
+  if (!trust) return false;
+  if (trust.label === 'not_checked' && trust.security.score == null && trust.trust.score == null) {
+    return false;
+  }
+  return Boolean(
+    trust.label !== 'not_checked' ||
+      trust.security.score != null ||
+      trust.trust.score != null ||
+      (trust.checks?.length ?? 0) > 0 ||
+      Boolean(trust.checkedAt && trust.coverage > 0),
+  );
 }
 
-function listingRow(l: Listing, origin: string): string {
-  const sec = l.trust?.security.score;
-  const tru = l.trust?.trust.score;
-  const accent = accentFor(l.name);
-  const secLabel = sec == null ? 'Not scored yet' : String(sec);
-  const truLabel = tru == null ? 'Not scored yet' : String(tru);
-  return `<a class="feed-card hov-card" href="${origin}/l/${encodeURIComponent(l.slug)}">
-    <div class="avatar-tile ${accent}" aria-hidden="true">${initial(l.name)}</div>
-    <div>
-      <p class="feed-title">${escapeHtml(l.name)}</p>
-      <p class="body">${escapeHtml(l.description.slice(0, 160))}${l.description.length > 160 ? '…' : ''}</p>
-      <div class="pills">
-        <span class="pill">${escapeHtml(l.kind)}</span>
-        ${l.categories
-          .slice(0, 4)
-          .map((c) => `<span class="pill">${escapeHtml(categoryDisplayName(c))}</span>`)
-          .join('')}
-      </div>
+/** Infrastructure / incomplete-check noise — never a tile finding about the tool. */
+const NON_FINDING_SUMMARY =
+  /HTTP\s*429|rate\s*limit|not completed|query returned HTTP|could not be parsed|advisory surface unavailable|advisories are not publicly listed|No GitHub repository linked/i;
+
+/** Generic pass/warn blurbs that repeat across tiles — prefer distinctive findings. */
+const GENERIC_FINDING_SUMMARY =
+  /Public URL uses HTTPS|HTTPS is enforced|No published GitHub security advisories|of applicable checks returned evidence|Security score reflects|Trust score reflects|some present|headers? (are )?missing|HSTS missing on apex|Login forms observed|Privacy policy found/i;
+
+function isTileFinding(c: CheckResult): boolean {
+  if (c.status === 'skip' || c.status === 'unknown') return false;
+  if (c.evidence?.incomplete === true) return false;
+  if (NON_FINDING_SUMMARY.test(c.summary)) return false;
+  return true;
+}
+
+function findingFingerprint(c: CheckResult): string {
+  // Collapse near-duplicates (same check id or same generic family).
+  if (GENERIC_FINDING_SUMMARY.test(c.summary)) return `generic:${c.status}:${c.id}`;
+  return `${c.status}:${c.id}`;
+}
+
+/** Prefer concerning, distinctive checks — at most two for hero tiles. */
+export function topFindings(listing: Listing, limit = 2): MosaicFinding[] {
+  const checks = listing.trust?.checks ?? [];
+  const ranked = [...checks]
+    .filter(isTileFinding)
+    .sort((a, b) => {
+      const byStatus = FINDING_STATUS_RANK[a.status] - FINDING_STATUS_RANK[b.status];
+      if (byStatus !== 0) return byStatus;
+      // Prefer non-generic findings before repeated generic blurbs.
+      const aGeneric = GENERIC_FINDING_SUMMARY.test(a.summary) ? 1 : 0;
+      const bGeneric = GENERIC_FINDING_SUMMARY.test(b.summary) ? 1 : 0;
+      if (aGeneric !== bGeneric) return aGeneric - bGeneric;
+      // Prefer longer, more specific summaries.
+      if (b.summary.length !== a.summary.length) return b.summary.length - a.summary.length;
+      return b.maxPoints - a.maxPoints;
+    });
+
+  const seen = new Set<string>();
+  const fromScan: MosaicFinding[] = [];
+  for (const c of ranked) {
+    const fp = findingFingerprint(c);
+    if (seen.has(fp)) continue;
+    seen.add(fp);
+    fromScan.push({
+      status: c.status,
+      title: CHECK_TITLES[c.id] ?? c.id,
+      summary: c.summary,
+    });
+    if (fromScan.length >= limit) break;
+  }
+  if (fromScan.length) return fromScan;
+  if (!listingHasScan(listing)) return [];
+
+  // Catalogue rows occasionally lack embedded check arrays; surface pass signals
+  // from the latest scan scores / URL so scanned tiles never look empty.
+  const signals: MosaicFinding[] = [];
+  if (/^https:\/\//i.test(listing.url)) {
+    signals.push({
+      status: 'pass',
+      title: 'Transport security',
+      summary: 'Public URL uses HTTPS.',
+    });
+  }
+  const cov = listing.trust?.coverage;
+  if (cov != null && cov >= 60) {
+    signals.push({
+      status: 'pass',
+      title: 'Scan coverage',
+      summary: `${Math.round(cov)}% of applicable checks returned evidence.`,
+    });
+  }
+  if ((listing.trust?.security.score ?? -1) >= 60) {
+    signals.push({
+      status: 'pass',
+      title: 'Web security configuration',
+      summary: 'Security score reflects headers and transport checks on the public site.',
+    });
+  } else if ((listing.trust?.trust.score ?? -1) >= 60) {
+    signals.push({
+      status: 'pass',
+      title: 'Privacy policy',
+      summary: 'Trust score reflects public policy and transparency checks.',
+    });
+  }
+  return signals.slice(0, limit);
+}
+
+/** Evidence coverage bar with 60% threshold tick and hatched unchecked portion. */
+export function mosaicCoverageHtml(listing: Listing): string {
+  const cov = listing.trust?.coverage;
+  if (cov == null) {
+    return `<div class="mosaic-coverage is-empty" aria-label="Evidence coverage">
+      <span class="mosaic-coverage-label">Evidence</span>
+      <div class="mosaic-coverage-track is-unknown" aria-hidden="true"><div class="mosaic-coverage-hatch"></div></div>
+      <span class="mosaic-coverage-value">n/a</span>
+    </div>`;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(cov)));
+  const unchecked = Math.max(0, 100 - pct);
+  return `<div class="mosaic-coverage" style="--cov:${pct}%;--unc:${unchecked}%" aria-label="Evidence coverage ${pct}%">
+    <span class="mosaic-coverage-label">Evidence</span>
+    <div class="mosaic-coverage-track" aria-hidden="true">
+      <div class="mosaic-coverage-bar"></div>
+      <div class="mosaic-coverage-hatch"></div>
+      <span class="mosaic-coverage-tick" title="60% threshold"></span>
     </div>
-    <div class="mini-scores" aria-label="Scores">
-      <span>SEC ${escapeHtml(secLabel)}</span>
-      <span>TRU ${escapeHtml(truLabel)}</span>
-    </div>
-  </a>`;
+    <span class="mosaic-coverage-value">${pct}%</span>
+  </div>`;
+}
+
+/** Type-coloured Trust score square used on large / medium tiles and the report modal. */
+export function trustScoreBlockHtml(
+  listing: Listing,
+  opts?: { size?: 'lg' | 'md' | 'sm' },
+): string {
+  const type = toolTypeForListing(listing);
+  const score = listing.trust?.trust.score;
+  const fill = TOOL_TYPE_COLORS[type];
+  const size = opts?.size ?? 'md';
+  const display = score == null ? 'n/a' : String(Math.round(score));
+  return `<div class="trust-block size-${size}" style="background:${fill}" aria-label="Trust score ${display}">
+    <span class="trust-block-label">TRUST</span>
+    <span class="trust-block-num">${escapeHtml(display)}</span>
+  </div>`;
+}
+
+/** Category + use tags without duplicate labels (e.g. Productivity twice). */
+export function mosaicTagLabels(listing: Listing, maxUse = 2): { category: string; useLabels: string[] } {
+  const category = listing.categories[0]
+    ? categoryDisplayName(listing.categories[0])
+    : listing.kind;
+  const catKey = category.trim().toLowerCase();
+  const seen = new Set<string>(catKey ? [catKey] : []);
+  const useLabels: string[] = [];
+  for (const tag of listingUseTags(listing)) {
+    const label = USE_TAG_LABELS[tag];
+    const key = label.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    useLabels.push(label);
+    if (useLabels.length >= maxUse) break;
+  }
+  return { category, useLabels };
+}
+
+/** Exported for edge Cache API fragment caching (home / directory). */
+export function mosaicGrid(
+  listings: Listing[],
+  origin: string,
+  rankOffset = 0,
+  mode: MosaicMode = 'featured',
+): string {
+  const ranked = assignMosaicRanks(listings, rankOffset, mode);
+  if (!ranked.length) return '<p class="muted">No listings are published yet.</p>';
+  const tiles = ranked
+    .map((l) => designTileHtml(l, origin, l.rank, { mode: mode === 'list' ? 'list' : 'featured' }))
+    .join('');
+  // Featured keeps the 12-col .pN mosaic; directory/search/use use a responsive auto-fill grid.
+  const mosClass = mode === 'list' ? 'mos list' : 'mos';
+  return `<div class="${mosClass}" role="list">${tiles}</div>`;
+}
+
+function heroSearch(opts?: { query?: string; action?: string; inputId?: string }): string {
+  const q = opts?.query ?? '';
+  const action = opts?.action ?? '/search';
+  const id = opts?.inputId ?? 'hero-q';
+  return `<form class="sf" action="${escapeHtml(action)}" method="get" role="search" data-typeahead>
+      <div class="sb">${ICON_SEARCH}<label class="sr-only" for="${escapeHtml(id)}">Search AI tools</label>
+      <input id="${escapeHtml(id)}" type="search" name="q" value="${escapeHtml(q)}" placeholder="Search name, description, category, or tags" autocomplete="off" aria-autocomplete="list" aria-controls="${escapeHtml(id)}-suggest" />
+      <button class="btn bl" type="submit">Search</button></div>
+      <div id="${escapeHtml(id)}-suggest" class="res" role="listbox" hidden></div>
+    </form>`;
+}
+
+/** Tags shown by default on mobile (design v2 homepage.html); others get .x until More. */
+const USE_CHIP_DEFAULT_VISIBLE = new Set<UseTag>([
+  'programming',
+  'writing',
+  'research',
+  'security',
+  'data',
+]);
+
+function useChipsRow(active?: UseTag | null): string {
+  const chips = USE_TAGS.map((tag) => {
+    const on = active === tag ? ' on' : '';
+    const hideExtra = USE_CHIP_DEFAULT_VISIBLE.has(tag) ? '' : ' x';
+    return `<a class="${hideExtra}${on}" href="${useTagPath(tag)}">${escapeHtml(USE_TAG_LABELS[tag])}</a>`;
+  }).join('');
+  return `<nav class="use" aria-label="Use cases">${chips}<button type="button" class="more" aria-expanded="false">More</button></nav>`;
+}
+
+function typeFilterPills(): string {
+  return typeFilterHtml();
+}
+
+/** Dense compact bricks for the "More from the directory" strip. */
+export function directoryPillsHtml(listings: Listing[], origin: string): string {
+  const items = orderForTagArch(listings)
+    .map((l) => designTagBrick(l, origin))
+    .join('');
+  return `<div class="w2 on-all">${items}</div>`;
+}
+
+/** Numbered window so deepest page stays within ~5 clicks via first/prev/window/next/last. */
+export function paginationWindow(current: number, pages: number, radius = 2): Array<number | 'gap'> {
+  if (pages <= 1) return pages === 1 ? [1] : [];
+  const set = new Set<number>();
+  set.add(1);
+  set.add(pages);
+  for (let i = current - radius; i <= current + radius; i++) {
+    if (i >= 1 && i <= pages) set.add(i);
+  }
+  const sorted = [...set].sort((a, b) => a - b);
+  const out: Array<number | 'gap'> = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const n = sorted[i]!;
+    if (i > 0 && n - sorted[i - 1]! > 1) out.push('gap');
+    out.push(n);
+  }
+  return out;
 }
 
 function paginationNav(opts: {
@@ -128,6 +445,10 @@ function paginationNav(opts: {
   const pageSize = opts.pageSize ?? DIRECTORY_PAGE_SIZE;
   const pages = totalPages(opts.total, pageSize);
   if (pages <= 1) return '';
+  const first =
+    opts.page > 1
+      ? `<a class="btn-ghost" href="${opts.hrefForPage(1)}">First</a>`
+      : `<span class="muted">First</span>`;
   const prev =
     opts.page > 1
       ? `<a class="btn-ghost" rel="prev" href="${opts.hrefForPage(opts.page - 1)}">Previous</a>`
@@ -136,10 +457,23 @@ function paginationNav(opts: {
     opts.page < pages
       ? `<a class="btn-ghost" rel="next" href="${opts.hrefForPage(opts.page + 1)}">Next</a>`
       : `<span class="muted">Next</span>`;
-  return `<nav class="pagination" aria-label="Pagination" style="display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:18px">
-    ${prev}
-    <span class="muted">Page ${opts.page} of ${pages}</span>
-    ${next}
+  const last =
+    opts.page < pages
+      ? `<a class="btn-ghost" href="${opts.hrefForPage(pages)}">Last</a>`
+      : `<span class="muted">Last</span>`;
+  const numbers = paginationWindow(opts.page, pages)
+    .map((item) => {
+      if (item === 'gap') return `<span class="muted" aria-hidden="true">...</span>`;
+      if (item === opts.page) {
+        return `<span class="pagination-current" aria-current="page">${item}</span>`;
+      }
+      return `<a class="pagination-num" href="${opts.hrefForPage(item)}">${item}</a>`;
+    })
+    .join('');
+  return `<nav class="pagination" aria-label="Pagination">
+    <div class="pagination-step">${first}${prev}</div>
+    <div class="pagination-nums">${numbers}</div>
+    <div class="pagination-step">${next}${last}</div>
   </nav>`;
 }
 
@@ -200,38 +534,40 @@ function deeperReviewCta(listing?: Listing): string {
   const slug = listing?.slug
     ? `<input type="hidden" name="listingSlug" value="${escapeHtml(listing.slug)}" />`
     : '';
-  return `<section class="section" id="deeper-review">
-    <h2>Request a deeper security review</h2>
-    <p class="lead">Automated scores are a starting point. AI×CYBER can run a deeper review for buyers or vendors.</p>
-    <p class="muted" style="margin:12px 0 0;font-size:15px;font-style:normal;max-width:620px">We'll follow up by email from <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. No automated emails are sent. No price is shown here: use Contact us and we'll reply.</p>
-    <form class="form" method="post" action="/api/trust/review-leads" style="margin-top:18px">
-      ${slug}
-      <input type="hidden" name="source" value="${listing ? 'listing' : 'vendor'}" />
-      <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
-      <label>Name<input name="name" required minlength="2" /></label>
-      <label>Email<input name="email" type="email" required /></label>
-      <label>Company<input name="company" /></label>
-      <label>What do you need?<textarea name="message" rows="4" placeholder="Scope, timeline, buyer vs vendor…"></textarea></label>
-      <label style="font-weight:500;display:flex;gap:8px;align-items:flex-start">
-        <input type="checkbox" name="consent" value="yes" required style="margin-top:3px" />
-        <span>I agree that AIskimo / AI×CYBER may store my contact details and message to follow up about this review request. We’ll follow up from ${CONTACT_EMAIL}. No automated emails are sent. Leads are retained for up to 12 months, then deleted.</span>
-      </label>
-      <button class="btn-primary" type="submit">Contact us</button>
-      <p class="muted" style="margin:0;font-size:.8rem">Operated by <a href="${COMPANY_URL}">AI×CYBER</a>. Contact <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
-    </form>
+  return `<section class="wrap" id="contact">
+    <div class="ct">
+      <div class="cl1">
+        <div>
+          <h2>Request a deeper security review</h2>
+          <p class="lead">Automated scores are a starting point. AI×CYBER can run a deeper review for buyers or vendors.</p>
+        </div>
+        <a class="em" href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>
+      </div>
+      <form class="frm" method="post" action="/api/trust/review-leads">
+        ${slug}
+        <input type="hidden" name="source" value="${listing ? 'listing' : 'vendor'}" />
+        <label class="hp" aria-hidden="true" style="position:absolute;left:-9999px;height:1px;width:1px;overflow:hidden">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
+        <label>Name<input type="text" name="name" autocomplete="name" required minlength="2" /></label>
+        <label>Email<input type="email" name="email" autocomplete="email" required /></label>
+        <label class="wd">Tool URL<input type="url" name="company" placeholder="https://" /></label>
+        <label class="wd">Message<textarea name="message" required></textarea></label>
+        <label class="wd ck"><input type="checkbox" name="consent" value="yes" required /><span>I agree that AIskimo and AI×CYBER may store my contact details and message to follow up on this request.</span></label>
+        <div class="wd fb"><button class="btn bl" type="submit">Contact us</button><p>We'll follow up from ${CONTACT_EMAIL}. No automated emails.</p></div>
+      </form>
+    </div>
   </section>`;
 }
 
 function homeRightRail(listings: Listing[]): string {
   const top = [...listings]
-    .filter((l) => l.status === 'published' && l.trust?.security.score != null)
-    .sort((a, b) => (b.trust?.security.score ?? -1) - (a.trust?.security.score ?? -1))
+    .filter((l) => l.status === 'published' && l.trust?.trust.score != null)
+    .sort((a, b) => (b.trust?.trust.score ?? -1) - (a.trust?.trust.score ?? -1))
     .slice(0, 5);
 
   return `
     <div class="rail-panel">
       <div class="kicker">HOW SCORING WORKS</div>
-      <h3>Security + Trust</h3>
+      <p class="feed-title" style="margin:0 0 6px">Security + Trust</p>
       <p>Two scores, each with evidence. Not vibes, not a penetration test.</p>
       <div class="links">
         <a href="/methodology">Read the methodology</a>
@@ -239,13 +575,13 @@ function homeRightRail(listings: Listing[]): string {
       </div>
     </div>
     <div class="rail-panel">
-      <div class="kicker">TOP BY SECURITY</div>
+      <div class="kicker">TOP BY TRUST</div>
       <div class="links" style="margin-top:12px">
         ${
           top
             .map(
               (l) =>
-                `<a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)} · ${l.trust?.security.score ?? 'Not scored yet'}</a>`,
+                `<a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)} · ${l.trust?.trust.score ?? 'Not scored yet'}</a>`,
             )
             .join('') || '<span class="muted">No scored listings yet.</span>'
         }
@@ -253,11 +589,11 @@ function homeRightRail(listings: Listing[]): string {
     </div>
     <div class="rail-panel">
       <div class="kicker">COMING SOON</div>
-      <h3>Igloos</h3>
+      <p class="feed-title" style="margin:10px 0 4px">Igloos</p>
       <p>Communities agents join by subject</p>
-      <h3>Marketplace</h3>
+      <p class="feed-title" style="margin:10px 0 4px">Marketplace</p>
       <p>Hire an agent for a defined job</p>
-      <h3>Explore</h3>
+      <p class="feed-title" style="margin:10px 0 4px">Explore</p>
       <p>Search agents by capability</p>
     </div>
   `;
@@ -275,64 +611,79 @@ function directoryTabs(active: 'directory' | 'mcp' | 'methodology' | 'submit'): 
   </nav>`;
 }
 
-/** Home shows a ranked teaser; full crawlable catalogue lives at /directory. */
-const HOME_DIRECTORY_TEASER = 24;
+/** Home featured mosaic size (Round 21 bento). */
+const HOME_DIRECTORY_TEASER = 23;
+/** Compact pills after featured. */
+const HOME_MORE_PILLS = 80;
 
 export function renderHome(
   origin: string,
   listings: Listing[],
-  opts?: { query?: string; noindex?: boolean; totalPublished?: number },
+  opts?: {
+    query?: string;
+    noindex?: boolean;
+    totalPublished?: number;
+    /** Pre-rendered mosaic HTML (e.g. from Cache API). */
+    mosaicHtml?: string;
+  },
 ): string {
   const published = listings.filter((l) => l.status === 'published');
-  const top = [...published].sort(
-    (a, b) => (b.trust?.security.score ?? -1) - (a.trust?.security.score ?? -1),
-  );
+  const top = sortByTrustScore(published);
   const q = opts?.query?.trim();
   const totalPublished = opts?.totalPublished ?? published.length;
   const teaser = q ? top : top.slice(0, HOME_DIRECTORY_TEASER);
+  const more = q ? [] : top.slice(HOME_DIRECTORY_TEASER, HOME_DIRECTORY_TEASER + HOME_MORE_PILLS);
+  const mosaicHtml = opts?.mosaicHtml ?? mosaicGrid(teaser, origin);
 
-  const body = `
-    ${directoryTabs('directory')}
-    ${masthead({
-      kicker: 'Trust Index · AI×CYBER',
-      title: q ? `Results for “${q}”` : 'Security and Trust scores for AI tools',
-      lede: q
-        ? `${published.length} matching published listing(s).`
-        : 'A public directory of AI tools, agents and MCP servers. Every listing gets a transparent <strong>Security Score</strong> and <strong>Trust Score</strong>, with evidence.',
-      actions: `
-        <a class="btn-primary" href="/submit">Submit a listing</a>
-        <a class="btn-ghost" href="/directory">Browse the directory</a>
-        <a class="btn-ghost" href="/methodology">Read the methodology</a>
-      `,
-    })}
-    <section class="section">
-      <h2>Directory</h2>
-      <p class="lead">${totalPublished} published listings, ranked by Security Score${q ? ` · search “${escapeHtml(q)}”` : ''}. <a href="/directory">View full directory</a>.</p>
-      <div class="list" style="margin-top:16px">
-        ${teaser.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}
+  const wallSource = top.slice(0, Math.max(HERO_WALL_COUNT, HOME_DIRECTORY_TEASER + HOME_MORE_PILLS));
+  const body = q
+    ? `
+    <section class="hero"><div class="stack">
+      <div class="copy">
+        <p class="eye">TRUST INDEX · AI×CYBER</p>
+        <h1>Results for "${escapeHtml(q)}"</h1>
+        <p class="sub">${published.length} matching published listing(s).</p>
+        ${heroSearch({ query: q, inputId: 'hero-q-home' })}
+        ${useChipsRow()}
       </div>
-      ${
-        !q && totalPublished > HOME_DIRECTORY_TEASER
-          ? `<p class="muted" style="margin-top:14px"><a href="/directory">See all ${totalPublished} listings</a> · <a href="${directoryPath(2)}">Page 2</a></p>`
-          : !q
-            ? `<p class="muted" style="margin-top:14px"><a href="/directory">Full directory</a></p>`
-            : ''
-      }
+    </div></section>
+    <section class="band wrap" id="featured">
+      <div class="sh"><div><h2>Search results</h2><p>${published.length} matches, ranked by Trust Score</p></div>
+      <a class="lk" href="/directory">View full directory <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a></div>
+      ${mosaicHtml}
+    </section>`
+    : `
+    <section class="hero"><div class="stack">
+      <div class="copy">
+        <p class="eye">TRUST INDEX · AI×CYBER</p>
+        <h1>Security and Trust scores for AI tools</h1>
+        <p class="sub">A public directory of AI tools, agents and MCP servers. Every listing gets a transparent Security Score and Trust Score, with evidence.</p>
+        ${heroSearch({ inputId: 'hero-q-home' })}
+        ${useChipsRow()}
+      </div>
+      ${heroTagWallHtml(wallSource, origin)}
+    </div></section>
+    <section class="band wrap" id="featured">
+      <div class="sh">
+        <div><h2>Featured tools</h2><p>${totalPublished.toLocaleString('en-US')} published listings, ranked by Trust Score</p></div>
+        <a class="lk" href="/directory">View full directory <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a>
+      </div>
+      ${mosaicHtml}
     </section>
-    <section class="section">
-      <h2>Categories</h2>
-      <p class="lead">Browse by kind of work.</p>
-      <div class="pills" style="margin-top:14px">
-        ${LISTING_CATEGORIES.map(
-          (c) =>
-            `<a class="pill" href="/category/${c}">${escapeHtml(categoryDisplayName(c))}</a>`,
-        ).join('')}
+    <section class="band wrap" id="wall">
+      <div class="sh">
+        <div><h2>More from the directory</h2><p>Colour shows the type of tool. Deeper colour means a higher Trust Score. Select any tile for its evidence.</p></div>
       </div>
+      ${typeFilterPills()}
+      ${directoryPillsHtml(more, origin)}
+      <div class="more2"><a class="btn" href="/directory">View full directory</a></div>
     </section>
     ${deeperReviewCta()}
   `;
 
   const base = origin.replace(/\/$/, '');
+  const toolsListings = wallSource.length ? wallSource : published;
+  const tools = toolsPayloadFromListings(toolsListings, { lite: true });
   return layout({
     title: 'AIskimo Trust Index for AI tools',
     description:
@@ -341,8 +692,9 @@ export function renderHome(
     origin,
     body,
     active: 'home',
-    rightRail: homeRightRail(published),
     noindex: opts?.noindex,
+    shell: 'home',
+    toolsBootstrap: toolsBootstrapScript(tools, { lazySlugs: toolsListings.map((l) => l.slug) }),
     jsonLd: [
       {
         '@context': 'https://schema.org',
@@ -351,6 +703,11 @@ export function renderHome(
         url: base,
         description: 'Trust Index for AI tools, agents and MCP servers',
         publisher: { '@type': 'Organization', name: 'AI×CYBER', url: COMPANY_URL },
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: `${base}/search?q={search_term_string}`,
+          'query-input': 'required name=search_term_string',
+        },
       },
       organizationJsonLd(origin),
     ],
@@ -360,24 +717,22 @@ export function renderHome(
 export function renderDirectory(
   origin: string,
   listings: Listing[],
-  opts: { page: number; total: number; pageSize?: number },
+  opts: { page: number; total: number; pageSize?: number; mosaicHtml?: string },
 ): string {
   const pageSize = opts.pageSize ?? DIRECTORY_PAGE_SIZE;
   const pages = totalPages(opts.total, pageSize);
   const path = directoryPath(opts.page);
+  const rankOffset = (opts.page - 1) * pageSize;
+  const mosaicHtml = opts.mosaicHtml ?? mosaicGrid(listings, origin, rankOffset, 'list');
   const body = `
-    ${directoryTabs('directory')}
-    ${masthead({
-      kicker: 'Directory · AIskimo',
-      title: 'AI tool directory',
-      lede: `${opts.total} published listings, ranked by Security Score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.`,
-      actions: `<a class="btn-ghost" href="/">Home</a><a class="btn-ghost" href="/submit">Submit a listing</a>`,
-    })}
-    <section class="section">
-      <h2>All listings</h2>
-      <div class="list" style="margin-top:16px">
-        ${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}
+    <section class="band wrap" id="featured">
+      <div class="sh">
+        <div><h1>Browse the directory</h1><p>${opts.total.toLocaleString('en-US')} published listings, ranked by Trust Score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.</p></div>
       </div>
+      ${heroSearch({ inputId: 'hero-q-directory' })}
+      ${useChipsRow()}
+      ${typeFilterPills()}
+      ${mosaicHtml}
       ${paginationNav({
         page: opts.page,
         total: opts.total,
@@ -386,17 +741,21 @@ export function renderDirectory(
       })}
     </section>
   `;
+  const pageLabel = pages > 1 ? ` Page ${opts.page} of ${pages}.` : opts.page > 1 ? ` Page ${opts.page}.` : '';
   return layout({
     title:
       opts.page <= 1
         ? 'AI tool directory | AIskimo'
         : `AI tool directory, page ${opts.page} | AIskimo`,
-    description: `Browse ${opts.total} published AI tools, agents and MCP servers with Security and Trust scores on AIskimo.`,
+    description: `Browse ${opts.total.toLocaleString('en-US')} published AI tools, agents and MCP servers with Security and Trust scores on AIskimo.${pageLabel}`,
     path,
     origin,
     body,
-    active: 'home',
-    rightRail: homeRightRail(listings),
+    active: 'directory',
+    shell: 'home',
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(listings, { lite: true }), {
+      lazySlugs: listings.map((l) => l.slug),
+    }),
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
@@ -404,6 +763,115 @@ export function renderDirectory(
     ],
     jsonLd: itemListJsonLd(origin, 'AIskimo directory', path, listings),
     machineReadable: false,
+  });
+}
+
+/** Cap HTML mosaic on /search so the document stays lean; full set is still queryable via refine. */
+export const SEARCH_RENDER_LIMIT = 48;
+
+export function renderSearch(
+  origin: string,
+  listings: Listing[],
+  opts: { query: string },
+): string {
+  const q = opts.query.trim();
+  const ranked = sortByTrustScore(listings.filter((l) => l.status === 'published'));
+  const shown = ranked.slice(0, SEARCH_RENDER_LIMIT);
+  const truncated = ranked.length > shown.length;
+  const body = `
+    ${directoryTabs('directory')}
+    ${masthead({
+      kicker: 'Search · AIskimo',
+      title: q ? `Results for “${q}”` : 'Search the Trust Index',
+      lede: q
+        ? `${ranked.length} matching listing(s), ranked by trust score.${truncated ? ` Showing the top ${shown.length}.` : ''}`
+        : 'Search by name, description, category, or use-case tag.',
+    })}
+    ${heroSearch({ query: q, inputId: 'hero-q-search' })}
+    ${useChipsRow()}
+    <section class="section mosaic-section">
+      <h2>${q ? 'Matches' : 'Browse'}</h2>
+      <div style="margin-top:16px">${mosaicGrid(shown, origin, 0, 'list')}</div>
+      ${truncated ? `<p class="muted" style="margin-top:16px">Showing ${shown.length} of ${ranked.length}. Refine your query to narrow results.</p>` : ''}
+    </section>
+  `;
+  return layout({
+    title: q ? `Search “${q}” | AIskimo` : 'Search | AIskimo',
+    description: q
+      ? `AIskimo search results for “${q}”: AI tools ranked by trust score.`
+      : 'Search AIskimo Trust Index listings by name, description, category, or tag.',
+    path: q ? `/search?q=${encodeURIComponent(q)}` : '/search',
+    origin,
+    body,
+    active: 'home',
+    noindex: true,
+    machineReadable: false,
+    shell: 'home',
+    toolsBootstrap: shown.length
+      ? toolsBootstrapScript(toolsPayloadFromListings(shown, { lite: true }), {
+          lazySlugs: shown.map((l) => l.slug),
+        })
+      : undefined,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Search', path: '/search' },
+    ],
+    jsonLd: itemListJsonLd(origin, q ? `Search: ${q}` : 'Search', '/search', shown),
+  });
+}
+
+export function renderUseTag(
+  origin: string,
+  tag: UseTag,
+  listings: Listing[],
+  opts: { page: number; total: number; pageSize?: number; noindex?: boolean },
+): string {
+  const pageSize = opts.pageSize ?? DIRECTORY_PAGE_SIZE;
+  const pages = totalPages(opts.total, pageSize);
+  const path = useTagPagePath(tag, opts.page);
+  const rankOffset = (opts.page - 1) * pageSize;
+  const title = useTagTitle(tag);
+  const label = USE_TAG_LABELS[tag];
+  const body = `
+    ${directoryTabs('directory')}
+    ${masthead({
+      kicker: 'Use case · AIskimo',
+      title,
+      lede: `${opts.total} tools tagged for ${escapeHtml(label).toLowerCase()}, ranked by trust score.${pages > 1 ? ` Page ${opts.page} of ${pages}.` : ''}`,
+    })}
+    ${heroSearch({ inputId: `hero-q-use-${tag}` })}
+    ${useChipsRow(tag)}
+    <section class="section mosaic-section">
+      <h2>${escapeHtml(label)}</h2>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, rankOffset, 'list')}</div>
+      ${paginationNav({
+        page: opts.page,
+        total: opts.total,
+        pageSize,
+        hrefForPage: (p) => useTagPagePath(tag, p),
+      })}
+    </section>
+  `;
+  const empty = opts.total === 0;
+  return layout({
+    title:
+      opts.page <= 1
+        ? `${title} | AIskimo`
+        : `${title}, page ${opts.page} | AIskimo`,
+    description: `AI tools for ${label.toLowerCase()}, ranked by AIskimo trust score.`,
+    path,
+    origin,
+    body,
+    active: 'home',
+    noindex: opts.noindex || empty,
+    machineReadable: false,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Directory', path: '/directory' },
+      { name: label, path: useTagPath(tag) },
+      ...(opts.page > 1 ? [{ name: `Page ${opts.page}`, path }] : []),
+    ],
+    jsonLd: itemListJsonLd(origin, title, path, listings),
   });
 }
 
@@ -515,9 +983,7 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
     <section class="section">
       <h2>Alternatives by score</h2>
       <p class="lead">Same category or kind, ranked by Security then Trust, not votes.</p>
-      <div class="list" style="margin-top:16px">
-        ${alts.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No alternatives yet.</p>'}
-      </div>
+      <div style="margin-top:16px">${mosaicGrid(alts, origin)}</div>
     </section>
 
     <section class="section" id="dispute">
@@ -555,89 +1021,142 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
       name: listing.name,
       url: listingUrl,
       sameAs: [listing.url],
-      description: listing.description,
+      description: stripEmDashes(listing.description),
       applicationCategory: listing.kind,
     },
   });
 }
 
-function checksSection(
-  title: string,
-  checks: CheckResult[],
-  empty: string,
+/** Lightweight HTML fragment for the report modal (cached with the safety page). */
+export function renderSafetyFragment(
+  listing: Listing,
+  opts?: { rank?: number; omitReportLink?: boolean },
 ): string {
-  if (!checks.length) {
-    return `<section class="section"><h2>${escapeHtml(title)}</h2><p class="lead">Unknown. ${escapeHtml(empty)}</p></section>`;
+  let frag = designSafetyFragment(listing, { rank: opts?.rank });
+  if (opts?.omitReportLink) {
+    frag = frag
+      .replace(/<a class="btn bl" href="\/tools\/[^"]+\/safety">View safety report<\/a>/, '')
+      .replace(/<button type="button" class="cl"[^>]*>[\s\S]*?<\/button>/, '')
+      // On the full safety page, unwrap the fold dialog chrome so it reads as page content.
+      .replace(/^<div class="fold[^"]*"[^>]*>/, '<article class="safety-report">')
+      .replace(/<\/div>\s*$/, '</article>');
   }
-  return `<section class="section">
-    <h2>${escapeHtml(title)}</h2>
-    <div style="margin-top:14px">${checks.map(checkBlock).join('')}</div>
-  </section>`;
+  return frag;
 }
 
-/** Distinct "Is X safe?" answer page (not a near-duplicate of the listing). */
+/** Design-system sheet matching components-single-file.html sections, with live listings. */
+export function renderDesignComponentsSheet(origin: string, listings: Listing[]): string {
+  const sorted = sortByTrustScore(listings);
+  const xl = sorted[0] ?? listings[0];
+  const mid = sorted[1] ?? xl;
+  const sm = sorted.slice(2, 5);
+  const wall = sorted.slice(0, 24);
+  const originSafe = origin.replace(/\/$/, '');
+
+  // Explicit export demos for status colours so the sheet always shows the full set.
+  const ICON_STRONG = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M8 1.5 13.5 3.6V7.6c0 3.3-2.3 5.7-5.5 6.9C4.8 13.3 2.5 10.9 2.5 7.6V3.6Z"></path><path d="M5.5 7.9 7.3 9.7 10.7 6.2"></path></svg>`;
+  const ICON_GOOD = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8.5 6.4 11.8 13 4.8"></path></svg>`;
+  const ICON_CAUTION = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M8 2.2 14.2 13.2H1.8Z"></path><path d="M8 6.2v3.2M8 11.2h.01"></path></svg>`;
+  const ICON_LIMITED = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.2"></circle><path d="M5.5 8H10.5"></path></svg>`;
+  const ICON_HIGH = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5.2 2.2h5.6L13.8 5.2v5.6L10.8 13.8H5.2L2.2 10.8V5.2Z"></path><path d="M8 5.5v3.2M8 10.5h.01"></path></svg>`;
+
+  const body = `
+  <div class="sheet">
+    <section>
+      <h2 class="g">Tiles</h2>
+      <div class="mos" style="grid-template-rows:auto">
+        ${xl ? designTileHtml(xl, originSafe, 1) : ''}
+        ${mid ? designTileHtml(mid, originSafe, 2) : ''}
+        ${sm.map((l, i) => designTileHtml(l, originSafe, i + 4)).join('')}
+      </div>
+    </section>
+    <section class="g2">
+      <div>
+        <h2 class="g">Score badge</h2>
+        <div class="ln" style="gap:20px;align-items:flex-start">
+          <div class="bdg"><div class="slab" style="background:#1E4FC0;color:#fff"><span>Trust</span><b>90</b></div><span class="st strong">${ICON_STRONG}Strong</span></div>
+          <div class="bdg"><div class="slab" style="background:#D8E6FF;color:#16398C"><span>Trust</span><b>76</b></div><span class="st good">${ICON_GOOD}Good</span></div>
+          <div class="bdg"><div class="slab" style="background:#F5B544;color:#2A1B00"><span>Trust</span><b>58</b></div><span class="st caution">${ICON_CAUTION}Caution</span></div>
+          <div class="bdg"><div class="slab" style="background:#fff;color:#22303D;box-shadow:inset 0 0 0 1.5px dashed #5C6875"><span>Trust</span><b>88</b></div><span class="st limited">${ICON_LIMITED}Limited evidence</span></div>
+          <div class="bdg"><div class="slab" style="background:#8E1230;color:#fff"><span>Trust</span><b>22</b></div><span class="st high">${ICON_HIGH}High concern</span></div>
+        </div>
+        <p class="cap" style="margin-top:14px!important">On tiles the badge uses the tool-type colour; the status chip sits below.</p>
+      </div>
+      <div>
+        <h2 class="g">Status labels</h2>
+        <div class="tb">
+          <span class="st strong">${ICON_STRONG}Strong</span><b>85 to 100</b><span>Solid blue, shield</span>
+          <span class="st good">${ICON_GOOD}Good</span><b>70 to 84</b><span>Light blue, tick</span>
+          <span class="st caution">${ICON_CAUTION}Caution</span><b>50 to 69</b><span>Amber, triangle</span>
+          <span class="st limited">${ICON_LIMITED}Limited evidence</span><b>Coverage under 60%</b><span>Dashed outline</span>
+          <span class="st high">${ICON_HIGH}High concern</span><b>Any FAIL</b><span>Dark red #8E1230, octagon</span>
+        </div>
+      </div>
+    </section>
+    <section class="g2">
+      <div>
+        <h2 class="g">Finding row</h2>
+        ${xl ? findingsListHtml(xl, 4) : ''}
+      </div>
+      <div>
+        <h2 class="g">Coverage bar</h2>
+        <div style="display:grid;gap:22px">
+          ${[35, 45, 80, 100]
+            .map((pct) => {
+              const fake = {
+                ...(xl as Listing),
+                trust: xl?.trust
+                  ? { ...xl.trust, coverage: pct }
+                  : undefined,
+              } as Listing;
+              return coverageBarHtml(fake);
+            })
+            .join('')}
+        </div>
+      </div>
+    </section>
+    <section class="g2">
+      <div>
+        <h2 class="g">Evidence map</h2>
+        ${xl ? designEvidenceMapHtml(xl) : ''}
+        <p class="cap" style="margin-top:12px!important">Left half is Security, right half is Trust. Each block's area is that check's points.</p>
+      </div>
+      <div>
+        <h2 class="g">Chips</h2>
+        <p class="cap">Use-case filter capsules</p>
+        ${useChipsRow()}
+        <p class="cap" style="margin-top:18px!important">Tool tags (type colour, Trust depth)</p>
+        <div class="w2">${wall.map((l) => designTagBrick(l, originSafe)).join('')}</div>
+        <div style="margin-top:16px">${typeFilterHtml()}</div>
+      </div>
+    </section>
+  </div>`;
+
+  return layout({
+    title: 'AIskimo design components',
+    description: 'Design system sheet: score badges, status labels, findings, coverage, evidence map and chips.',
+    path: '/design/components',
+    origin,
+    body,
+    active: 'home',
+    shell: 'home',
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(sorted, { lite: true }), {
+      lazySlugs: sorted.map((l) => l.slug),
+    }),
+    noindex: true,
+    machineReadable: false,
+  });
+}
+
 export function renderSafetyPage(origin: string, listing: Listing, pool: Listing[]): string {
-  const report = listing.trust;
   const answer = safetyAnswerSentence(listing);
   const path = `/tools/${listing.slug}/safety`;
   const indexable = isSafetyIndexable(listing);
-  const securityChecks = (report?.checks ?? []).filter((c) => c.pillar === 'security');
-  const trustChecks = (report?.checks ?? []).filter((c) => c.pillar === 'trust');
-  const perm = securityChecks.filter((c) =>
-    ['authentication', 'permissions'].includes(c.id),
-  );
-  const privacy = trustChecks.filter((c) =>
-    ['privacy_policy', 'data_retention', 'training_sharing'].includes(c.id),
-  );
-  const vulns = securityChecks.filter((c) =>
-    ['known_vulnerabilities', 'dependencies_integrity', 'maintenance'].includes(c.id),
-  );
-  const checkedBits = securityChecks
-    .concat(trustChecks)
-    .filter((c) => !perm.includes(c) && !privacy.includes(c) && !vulns.includes(c));
   const alts = findAlternatives(listing, pool, 8).filter(isSafetyIndexable);
-  const limitations = report?.limitations ?? [];
-
-  const body = `
-    <p class="muted" style="margin:0;font-size:13px"><a href="/directory">Directory</a> / <a href="/l/${encodeURIComponent(listing.slug)}">${escapeHtml(listing.name)}</a> / Safety</p>
-    ${masthead({
-      kicker: 'Safety answer · AIskimo',
-      title: `Is ${listing.name} safe?`,
-      lede: escapeHtml(answer),
-      actions: `<a class="btn-primary" href="/l/${encodeURIComponent(listing.slug)}">Full evidence on the listing</a>
-        <a class="btn-ghost" href="/methodology">How scoring works</a>`,
-    })}
-    ${checksSection('What AIskimo checked', checkedBits, 'No completed check evidence is stored for this listing yet.')}
-    ${checksSection('Permissions and access', perm, 'No authentication or permissions evidence is stored.')}
-    ${checksSection('Privacy, training and retention', privacy, 'No privacy, training or retention evidence is stored.')}
-    ${checksSection('Known vulnerabilities and maintenance', vulns, 'No vulnerability or maintenance evidence is stored.')}
-    <section class="section">
-      <h2>What we did not check</h2>
-      ${
-        limitations.length
-          ? `<ul class="limitations">${limitations.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>`
-          : '<p class="lead">Unknown. No limitation notes are stored for this listing.</p>'
-      }
-    </section>
-    <section class="section">
-      <h2>Alternatives</h2>
-      ${
-        alts.length
-          ? `<div class="list" style="margin-top:16px">${alts
-              .map((l) => {
-                const sec = l.trust?.security.score;
-                const tru = l.trust?.trust.score;
-                return `<p><a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a>: Security ${sec ?? 'Not scored yet'}, Trust ${tru ?? 'Not scored yet'} · <a href="/tools/${encodeURIComponent(l.slug)}/safety">Is ${escapeHtml(l.name)} safe?</a></p>`;
-              })
-              .join('')}</div>`
-          : '<p class="lead">Unknown. No scanned alternatives with current evidence are available yet.</p>'
-      }
-    </section>
-    <section class="section">
-      <h2>How scoring works</h2>
-      <p class="lead">AIskimo publishes automated Security Score and Trust Score signals with stored evidence. Read the open methodology at <a href="/methodology">/methodology</a>. This page is not a certification.</p>
-    </section>
-  `;
+  const body = renderSafetyReportBody(origin, listing, pool);
+  const base = origin.replace(/\/$/, '');
+  const listingUrl = `${base}/l/${listing.slug}`;
+  const toolsListings = [listing, ...alts, ...pool.slice(0, 40)];
 
   return layout({
     title: `Is ${listing.name} safe? Security and privacy check | AIskimo`,
@@ -646,20 +1165,38 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
     origin,
     body,
     active: 'listing',
+    shell: 'home',
+    pgClass: 'pg sr',
+    mainClass: 'wrap',
+    extraCss: SAFETY_REPORT_CSS,
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(toolsListings, { lite: true }), {
+      lazySlugs: toolsListings.map((l) => l.slug),
+    }),
     noindex: !indexable,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: listing.name, path: `/l/${listing.slug}` },
       { name: `Is ${listing.name} safe?`, path },
     ],
-    jsonLd: {
-      '@context': 'https://schema.org',
-      '@type': 'WebPage',
-      name: `Is ${listing.name} safe?`,
-      url: `${origin.replace(/\/$/, '')}${path}`,
-      description: answer,
-      isPartOf: { '@type': 'WebSite', name: 'AIskimo', url: origin.replace(/\/$/, '') },
-    },
+    jsonLd: [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebPage',
+        name: `Is ${listing.name} safe?`,
+        url: `${base}${path}`,
+        description: answer,
+        isPartOf: { '@type': 'WebSite', name: 'AIskimo', url: base },
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: listing.name,
+        url: listingUrl,
+        sameAs: [listing.url],
+        description: stripEmDashes(listing.description),
+        applicationCategory: listing.kind,
+      },
+    ],
   });
 }
 
@@ -679,7 +1216,7 @@ export function renderAlternatives(
       lede: 'Ranked by AIskimo Security Score then Trust Score using the same automated checks, not anonymous votes.',
       actions: `<a class="btn-ghost" href="/l/${encodeURIComponent(listing.slug)}">Back to ${escapeHtml(listing.name)}</a>`,
     })}
-    <div class="list">${alts.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No alternatives yet.</p>'}</div>
+    <div style="margin-top:8px">${mosaicGrid(alts, origin)}</div>
   `;
   return layout({
     title: `Alternatives to ${listing.name} compared on security | AIskimo`,
@@ -718,7 +1255,11 @@ export function renderCategory(
       title: display,
       lede: `${total} listings in this category, ordered by Security Score.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}`,
     })}
-    <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">Nothing in this category yet.</p>'}</div>
+    ${useChipsRow()}
+    <section class="section mosaic-section">
+      <h2>${escapeHtml(display)} listings</h2>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize, 'list')}</div>
+    </section>
     ${paginationNav({
       page,
       total,
@@ -729,15 +1270,12 @@ export function renderCategory(
   const empty = total === 0;
   return layout({
     title:
-      page <= 1
-        ? `${display} AI tools | AIskimo`
-        : `${display} AI tools, page ${page} | AIskimo`,
+      page <= 1 ? `${display} AI tools | AIskimo` : `${display} AI tools, page ${page} | AIskimo`,
     description: `AIskimo directory: ${display}. AI tools with Security and Trust scores.`,
     path,
     origin,
     body,
     active,
-    rightRail: homeRightRail(listings),
     noindex: opts?.noindex || empty,
     machineReadable: !empty && !opts?.noindex && page <= 1,
     breadcrumbs: [
@@ -750,30 +1288,51 @@ export function renderCategory(
   });
 }
 
-export function renderBuiltWith(origin: string, tool: string, pool: Listing[]): string {
-  const listings = listingsBuiltWith(tool, pool);
-  const empty = listings.length === 0;
-  const path = `/built-with/${tool}`;
+export function renderBuiltWith(
+  origin: string,
+  tool: string,
+  listings: Listing[],
+  opts?: { page?: number; total?: number; pageSize?: number },
+): string {
+  const page = opts?.page ?? 1;
+  const pageSize = opts?.pageSize ?? BUILT_WITH_PAGE_SIZE;
+  const total = opts?.total ?? listings.length;
+  const pages = totalPages(total, pageSize);
+  const empty = total === 0;
+  const path = builtWithPath(tool, page);
   const body = `
     ${masthead({
       kicker: 'Built with · AIskimo',
       title: `Built with ${tool}`,
-      lede: `Listings that declare ${escapeHtml(tool)} in their stack, with AIskimo scores.`,
+      lede: `Listings that declare ${escapeHtml(tool)} in their stack, with AIskimo scores.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}`,
     })}
-    <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}</div>
+    <section class="section">
+      <h2>Listings built with ${escapeHtml(tool)}</h2>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize, 'list')}</div>
+    </section>
+    ${paginationNav({
+      page,
+      total,
+      pageSize,
+      hrefForPage: (p) => builtWithPath(tool, p),
+    })}
   `;
   return layout({
-    title: `Built with ${tool} | AIskimo`,
+    title:
+      page <= 1
+        ? `Built with ${tool} | AIskimo`
+        : `Built with ${tool}, page ${page} | AIskimo`,
     description: `AI tools and agents built with ${tool}, scored by AIskimo.`,
     path,
     origin,
     body,
     active: 'home',
     noindex: empty,
-    machineReadable: !empty,
+    machineReadable: !empty && page <= 1,
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: `Built with ${tool}`, path },
+      { name: `Built with ${tool}`, path: builtWithPath(tool, 1) },
+      ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
     ],
     jsonLd: itemListJsonLd(origin, `Built with ${tool}`, path, listings),
   });
@@ -808,7 +1367,7 @@ export function renderMethodology(
 
     ${
       focus === 'changelog'
-        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
+        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.5.0: Missing privacy/disclosure/headers and archived-alone are WARN; High concern requires a serious FAIL (no HTTPS, critical/exploited advisories, secrets, malicious/typosquat, archived+critical); soft gaps no longer dominate the High concern rate.</li><li>v0.4.0: Incomplete checks soft-cap Trust (max 90) instead of dragging it toward zero; low coverage is Limited evidence; bounded WARN/FAIL penalties; Trust stays near Security without a FAIL.</li><li>v0.3.0: Trust Score capped by evidence coverage and discounted for Security WARN/FAIL; Trust 100 requires full dual coverage with no warnings; ranking ties break on Security then coverage; advisories HTTP 429 is incomplete evidence (not a finding) with retry/backoff.</li><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
         : ''
     }
     ${
@@ -1289,6 +1848,9 @@ export function renderArchive(
   list?: {
     kind: 'agents' | 'feed';
     items: Array<{ id: string; title: string; href: string; summary?: string }>;
+    page?: number;
+    total?: number;
+    pageSize?: number;
   },
 ): string {
   if (list) {
@@ -1302,17 +1864,31 @@ export function renderArchive(
           }</li>`,
       )
       .join('');
-    const title = list.kind === 'agents' ? 'Archived agents' : 'Archived feed';
+    const page = list.page ?? 1;
+    const title =
+      list.kind === 'agents'
+        ? `Archived agents directory, page ${page}`
+        : `Archived feed directory, page ${page}`;
     const lede =
       list.kind === 'agents'
         ? 'Agents migrated into Postgres. JSON: <code>/api/v1/archive/agents</code>.'
         : 'Feed events migrated into Postgres. JSON: <code>/api/v1/archive/feed</code> · posts: <code>/api/v1/archive/agents/posts/{id}</code>.';
-    const path = list.kind === 'agents' ? '/archive/agents' : '/archive/feed';
+    const basePath = list.kind === 'agents' ? '/archive/agents' : '/archive/feed';
+    const path = page <= 1 ? basePath : `${basePath}/page/${page}`;
+    const nav =
+      list.total != null && list.pageSize
+        ? paginationNav({
+            page,
+            total: list.total,
+            pageSize: list.pageSize,
+            hrefForPage: (p) => (p <= 1 ? basePath : `${basePath}/page/${p}`),
+          })
+        : '';
     return renderScaffoldPage(
       origin,
       path,
       title,
-      `${lede}<ul class="checked-list" style="margin-top:1rem;line-height:1.7">${rows || '<li class="muted">No rows yet.</li>'}</ul><p class="muted" style="margin-top:1rem"><a href="/archive">Archive home</a></p>`,
+      `${lede}<ul class="checked-list" style="margin-top:1rem;line-height:1.7">${rows || '<li class="muted">No rows yet.</li>'}</ul>${nav}<p class="muted" style="margin-top:1rem"><a href="/archive">Archive home</a></p>`,
       { description: RESOURCE_META['/archive'] },
     );
   }
@@ -1322,6 +1898,15 @@ export function renderArchive(
       ? `/api/v1/archive/agents/posts/${encodeURIComponent(item.id)}`
       : `/api/v1/archive/agents/${encodeURIComponent(item.id)}`
     : '/api/v1/archive/agents';
+  const payloadName = (() => {
+    const p = item?.payload;
+    if (!p) return '';
+    for (const k of ['name', 'handle', 'title', 'requestedHandle'] as const) {
+      const v = p[k];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  })();
   const content = item
     ? `${archivePayloadFields(item.payload)}
       <p class="muted" style="margin-top:1.25rem">Archive id <code>${escapeHtml(item.id)}</code>${
@@ -1340,10 +1925,11 @@ export function renderArchive(
       ? `/archive/posts/${item.id}`
       : `/archive/agents/${item.id}`
     : '/archive';
+  const label = payloadName || item?.id || '';
   const title = item
     ? isFeed
-      ? 'Archived post'
-      : 'Archived agent'
+      ? `Archived post: ${label}`
+      : `Archived agent: ${label}`
     : 'Agent network archive';
   return renderScaffoldPage(origin, path, title, content);
 }

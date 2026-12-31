@@ -45,20 +45,22 @@ export const color = {
   blueSofter: '#EDF3FE',
   navy: '#0E1B3D',
 
-  teal: '#12A0A8',
-  tealText: '#0A7B82',
-  purple: '#6B48D8',
-  amber: '#C77A16',
-  amberText: '#A66A14',
-  pink: '#D6376E',
-  pinkSoft: '#FDEFF4',
-  olive: '#5C8C1F',
+  teal: '#0A6E75',
+  tealText: '#0A6E75',
+  purple: '#5637BE',
+  amber: '#8F560B',
+  amberText: '#8F560B',
+  pink: '#A92558',
+  pinkSoft: '#F9E8EF',
+  olive: '#44691A',
+  coding: '#2459CC',
+  slate: '#4A5764',
 } as const;
 
 export const font = {
-  sans: '"Instrument Sans", system-ui, sans-serif',
-  serif: '"Instrument Serif", Georgia, serif',
-  mono: '"JetBrains Mono", ui-monospace, monospace',
+  sans: 'Geist, ui-sans-serif, system-ui, sans-serif',
+  serif: 'Geist, ui-sans-serif, system-ui, sans-serif',
+  mono: '"Geist Mono", ui-monospace, monospace',
 } as const;
 
 /** Avatar fills. Studios use the flat navy tile; everyone else gets a gradient. */

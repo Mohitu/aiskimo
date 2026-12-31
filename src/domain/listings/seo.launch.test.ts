@@ -119,6 +119,12 @@ describe('SEO launch blockers 1-5', () => {
       if (!html) continue;
       for (const href of extractHrefPaths(html)) {
         const clean = href.split('?')[0]!;
+        // Round 21 tiles link to /tools/<slug>/safety; listing pages stay at /l/<slug>.
+        const safety = clean.match(/^\/tools\/([^/]+)\/safety$/);
+        if (safety) {
+          listingSlugs.add(decodeURIComponent(safety[1]!));
+          continue;
+        }
         if (clean.startsWith('/l/')) {
           listingSlugs.add(decodeURIComponent(clean.slice(3)));
           continue;
@@ -146,7 +152,8 @@ describe('SEO launch blockers 1-5', () => {
     const safetyHtml = renderSafetyPage('https://aiskimo.com', listing, pool);
     expect(safetyHtml).toContain(`Is ${listing.name} safe?`);
     expect(safetyHtml).toContain('Is Tool 1 safe? Security and privacy check | AIskimo');
-    expect(safetyHtml).toContain('What AIskimo checked');
+    expect(safetyHtml).toContain('All 13 checks');
+    expect(safetyHtml).toContain('What this report does not cover');
     expect(safetyHtml).toContain('/methodology');
     expect(safetyHtml).toContain(`/l/${listing.slug}`);
     const sim = visibleTextSimilarity(listingHtml, safetyHtml);

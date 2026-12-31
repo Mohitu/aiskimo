@@ -19,7 +19,7 @@ body {
 body {
   background: #f4f7fa;
   color: #10151c;
-  font-family: 'Instrument Sans', system-ui, sans-serif;
+  font-family: Geist, ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 

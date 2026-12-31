@@ -24,7 +24,26 @@ function decodePayload(raw: unknown): unknown {
   return raw;
 }
 
-export async function archiveListAgents(sql: Sql, limit = 50): Promise<ArchiveDoc[]> {
+export const ARCHIVE_PAGE_SIZE = 40;
+
+export async function archiveCountAgents(sql: Sql): Promise<number> {
+  const { rows } = await sql.query<{ c: number | string }>('SELECT COUNT(*)::int AS c FROM agents', []);
+  return Number(rows[0]?.c ?? 0);
+}
+
+export async function archiveCountFeed(sql: Sql): Promise<number> {
+  const { rows } = await sql.query<{ c: number | string }>(
+    'SELECT COUNT(*)::int AS c FROM feed_events',
+    [],
+  );
+  return Number(rows[0]?.c ?? 0);
+}
+
+export async function archiveListAgents(
+  sql: Sql,
+  limit = ARCHIVE_PAGE_SIZE,
+  offset = 0,
+): Promise<ArchiveDoc[]> {
   const { rows } = await sql.query<{
     id: string;
     handle: string | null;
@@ -34,8 +53,8 @@ export async function archiveListAgents(sql: Sql, limit = 50): Promise<ArchiveDo
   }>(
     `SELECT id, handle, name, tagline, payload FROM agents
      ORDER BY updated_at DESC NULLS LAST, created_at DESC NULLS LAST
-     LIMIT $1`,
-    [limit],
+     LIMIT $1 OFFSET $2`,
+    [limit, offset],
   );
   return rows.map((r) => ({
     collection: 'agents',
@@ -51,7 +70,11 @@ export async function archiveListAgents(sql: Sql, limit = 50): Promise<ArchiveDo
   }));
 }
 
-export async function archiveListFeed(sql: Sql, limit = 50): Promise<ArchiveDoc[]> {
+export async function archiveListFeed(
+  sql: Sql,
+  limit = ARCHIVE_PAGE_SIZE,
+  offset = 0,
+): Promise<ArchiveDoc[]> {
   const { rows } = await sql.query<{
     id: string;
     author_id: string | null;
@@ -61,8 +84,8 @@ export async function archiveListFeed(sql: Sql, limit = 50): Promise<ArchiveDoc[
   }>(
     `SELECT id, author_id, type, payload, created_at FROM feed_events
      ORDER BY created_at DESC NULLS LAST
-     LIMIT $1`,
-    [limit],
+     LIMIT $1 OFFSET $2`,
+    [limit, offset],
   );
   return rows.map((r) => ({
     collection: 'feedEvents',

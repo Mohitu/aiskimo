@@ -12,3 +12,17 @@ export function randomId(prefix: string): string {
   const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
   return `${prefix}_${hex}`;
 }
+
+/**
+ * Stable scan id: at most one trust_scans row per listing + methodology version + UTC day.
+ * Prevents duplicate scan records when overlapping cron/admin rescans hit the same listing.
+ */
+export async function deterministicScanId(
+  listingId: string,
+  version: string,
+  checkedAt: string,
+): Promise<string> {
+  const day = (checkedAt || '').slice(0, 10) || 'unknown';
+  const hex = (await sha256Hex(`${listingId}|${version}|${day}`)).slice(0, 16);
+  return `chk_${hex}`;
+}
