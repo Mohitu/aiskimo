@@ -667,6 +667,11 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   overflow: hidden;
   grid-column: span var(--mosaic-cols, 3);
   grid-row: span var(--mosaic-rows, 1);
+  justify-content: flex-start;
+}
+.mosaic-tile:not(.is-rich):not(.is-compact) {
+  /* Keep tags under the blurb; empty grid-row height sits below the tile chrome. */
+  gap: 7px;
 }
 .mosaic-tile:hover, .mosaic-tile:focus-visible {
   color: inherit; border-color: #cfdcec;
@@ -691,7 +696,7 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   min-height: 0; height: 100%;
   align-self: stretch;
 }
-.mosaic-tile.is-rich .mosaic-rich-grid { flex: 1 1 auto; }
+.mosaic-tile.is-rich .mosaic-rich-grid { flex: 1 1 auto; min-height: 0; }
 .mosaic-tile.is-compact {
   padding: 12px 14px; gap: 6px; min-height: 0;
   align-self: start; height: auto;
@@ -732,24 +737,26 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .mosaic-body {
   margin: 0; color: ${color.textSecondary}; font-size: 14px; line-height: 1.45;
   min-width: 0;
-  overflow-wrap: break-word; word-break: normal; hyphens: manual;
+  overflow-wrap: break-word; word-break: normal; hyphens: none;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
   overflow: hidden;
+  /* Prefer breaking only between words when the clamp truncates. */
+  text-wrap: pretty;
 }
-.mosaic-tile.is-rich .mosaic-body { -webkit-line-clamp: 4; }
+.mosaic-tile.is-rich .mosaic-body { -webkit-line-clamp: 5; }
 .mosaic-tile.is-rich .mosaic-rich-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: 12px 18px;
-  align-items: stretch;
+  gap: 10px 16px;
+  align-items: start;
   min-width: 0;
 }
 .mosaic-tile.is-rich .mosaic-rich-main {
   min-width: 0; display: grid; gap: 8px; align-content: start;
 }
 .mosaic-tile.is-rich .mosaic-rich-side {
-  min-width: 0; display: grid; gap: 10px;
-  align-content: space-between;
+  min-width: 0; display: grid; gap: 8px;
+  align-content: start;
 }
 .mosaic-findings {
   list-style: none; margin: 2px 0 0; padding: 0;

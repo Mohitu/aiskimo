@@ -271,7 +271,9 @@ function mosaicTile(l: RankedListing, origin: string): string {
   // Large tiles only (half-row+): fill empty area with findings / scores.
   // Narrow top-tier cols-2 tiles stay content-sized without the rich panel.
   const richHero = l.mosaicCols >= 4 && (l.mosaicSize === 'hero' || l.mosaicSize === 'wide' || l.mosaicRows === 2);
-  const descBudget = l.mosaicSize === 'hero' ? 140 : l.mosaicSize === 'wide' ? 110 : 80;
+  // Budget by columns so narrow tiles clamp in JS (word-safe) before CSS line-clamp.
+  const descBudget =
+    l.mosaicCols <= 2 ? 72 : l.mosaicCols <= 3 ? 96 : l.mosaicSize === 'hero' ? 160 : l.mosaicSize === 'wide' ? 120 : 90;
   const desc = clipAtWord(l.description, descBudget);
   const status = scanStatusLabel(l);
   const pills = `<div class="mosaic-pills" aria-label="Tags">
