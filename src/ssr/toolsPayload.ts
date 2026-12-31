@@ -9,7 +9,7 @@ import { categoryDisplayName } from '@/domain/listings/categoryLabels';
 import { toolTypeForListing } from '@/domain/listings/toolTypes';
 import { CHECK_TITLES, type CheckId, type CheckResult, type CheckStatus } from '@/domain/trust/types';
 import { EMAP_CHECKS } from '@/ssr/designComponents';
-import { clipAtWord } from '@/ssr/textClip';
+import { clipAtWord, MODAL_DESCRIPTION_MAX } from '@/ssr/textClip';
 
 export type ToolCheckTuple = [status: string, summary: string];
 
@@ -68,7 +68,7 @@ export function listingToToolPayload(listing: Listing, rank?: number): ToolPaylo
     n: listing.name,
     s: trust == null ? 0 : Math.round(trust),
     ty: type,
-    d: clipAtWord(listing.description ?? '', 220),
+    d: clipAtWord(listing.description ?? '', MODAL_DESCRIPTION_MAX),
     u: useSearchBlob(listing),
     slug: listing.slug,
     sec: sec == null ? 'n/a' : Math.round(sec),

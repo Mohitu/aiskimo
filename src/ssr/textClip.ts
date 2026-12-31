@@ -8,6 +8,13 @@ import { CHECK_TITLES, type CheckResult, type CheckStatus } from '@/domain/trust
 const WEAK_CLIP_TAIL =
   /^(?:a|an|the|and|or|but|to|of|for|in|on|at|by|with|from|as|is|are|be|into|onto|over|under|via|vs|vs\.|its|their|our|your|than|then|that|this|these|those|such|per)$/i;
 
+/**
+ * Modal left-panel `.mt .de` budget matches design v3 samples at 1440×900:
+ * max ~79 chars / 2 lines (15px / 22.5px). Longer real copy must not push
+ * the disclaimer below the 752px fold.
+ */
+export const MODAL_DESCRIPTION_MAX = 90;
+
 /** Clip prose on a word boundary so mosaic descriptions never end mid-word. */
 export function clipAtWord(text: string, max: number): string {
   const t = text.trim().replace(/\s+/g, ' ');

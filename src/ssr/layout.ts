@@ -226,6 +226,7 @@ export function layout(opts: {
 .tile .ds{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
 .me .ds{-webkit-line-clamp:3}.sm h3{-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical}
 .map .c{min-width:0;overflow:hidden}.map .c em{white-space:normal;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.15;font-size:11px}
+.mt .de{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .mos.list{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));grid-auto-rows:auto}
 .mos.list .tile{grid-column:auto!important;grid-row:auto!important}
 a.b,a.b:hover,a.b:focus-visible,a.b:visited,a.open,a.open:hover,a.open:focus-visible,a.open:visited{text-decoration:none!important;color:inherit}

@@ -15,6 +15,8 @@ import {
   renderUseTag,
 } from '@/ssr/pages';
 import { AISKIMO_UI_JS } from '@/ssr/clientUi';
+import { listingToToolPayload } from '@/ssr/toolsPayload';
+import { MODAL_DESCRIPTION_MAX } from '@/ssr/textClip';
 import { toolTypeForListing, TOOL_TYPES, toolTypeDepth } from './toolTypes';
 import type { Listing } from './types';
 
@@ -274,6 +276,20 @@ describe('Round 22 client UI', () => {
     expect(AISKIMO_UI_JS).toContain('Escape');
     expect(AISKIMO_UI_JS).toContain('Tab');
   });
+
+  it('clamps modal descriptions to the design two-line budget', () => {
+    const long =
+      'A very long product description that explains capabilities across many workflows, integrations, enterprise controls, and deployment options for teams that need more than a short marketing blurb on the Trust Index.';
+    const listing = {
+      ...listingFromFull('long-tool', 'Long Tool Name Example', ['coding']),
+      description: long,
+    };
+    const payload = listingToToolPayload(listing, 1);
+    expect(payload.d.replace(/…$/, '').length).toBeLessThanOrEqual(MODAL_DESCRIPTION_MAX);
+    expect(payload.d.length).toBeLessThan(long.length);
+    const home = renderHome('https://aiskimo.com', [listing], { totalPublished: 1 });
+    expect(home).toContain('.mt .de{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}');
+  });
 });
 
 const CHROME_CANDIDATES = [
@@ -295,6 +311,92 @@ function chromeExecutablePath(): string | null {
   }
   return null;
 }
+
+describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright modal disclaimer', () => {
+  it('keeps the left-panel disclaimer fully visible at 1440×900 with long copy', async () => {
+    const long =
+      'A very long product description that explains capabilities across many workflows, integrations, enterprise controls, and deployment options for teams that need more than a short marketing blurb on the Trust Index.';
+    const listing = {
+      ...listingFromFull('long-tool', 'Long Tool Name Example', ['coding'], { trustScore: 90 }),
+      description: long,
+    };
+    const html = renderHome('https://aiskimo.com', [listing], { totalPublished: 1 });
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({
+      executablePath: chromeExecutablePath()!,
+      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    });
+    try {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      await page.route('**/*', async (route) => {
+        const url = route.request().url();
+        if (url.includes('/aiskimo-ui.js')) {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: AISKIMO_UI_JS,
+          });
+        }
+        if (url.includes('/fonts/')) {
+          const name = url.split('/fonts/')[1]!;
+          try {
+            return route.fulfill({
+              status: 200,
+              contentType: 'font/woff2',
+              body: readFileSync(resolve(process.cwd(), 'public/fonts', name)),
+            });
+          } catch {
+            return route.fulfill({ status: 404, body: '' });
+          }
+        }
+        if (url === 'https://aiskimo.com/' || url === 'https://aiskimo.com') {
+          return route.fulfill({ status: 200, contentType: 'text/html', body: html });
+        }
+        return route.fulfill({ status: 204, body: '' });
+      });
+
+      await page.goto('https://aiskimo.com/', { waitUntil: 'domcontentloaded' });
+      await page.locator('[data-open]').first().click({ noWaitAfter: true });
+      await page.waitForTimeout(400);
+      const report = (await page.evaluate(`(() => {
+        const fold = document.querySelector('.fold');
+        const de = document.querySelector('.mt .de');
+        const mfp = document.querySelector('.pn .mf p');
+        if (!fold || !de || !mfp) return { ok: false, reason: 'missing nodes' };
+        const fr = fold.getBoundingClientRect();
+        const dr = de.getBoundingClientRect();
+        const mr = mfp.getBoundingClientRect();
+        const lh = parseFloat(getComputedStyle(de).lineHeight);
+        return {
+          ok: true,
+          foldH: Math.round(fr.height),
+          deLines: Math.round(dr.height / lh),
+          deClamp: getComputedStyle(de).webkitLineClamp,
+          mfpVisible: mr.bottom <= fr.bottom + 1 && mr.top >= fr.top - 1,
+          disclaimer: mfp.textContent || '',
+        };
+      })()`)) as {
+        ok: boolean;
+        reason?: string;
+        foldH?: number;
+        deLines?: number;
+        deClamp?: string;
+        mfpVisible?: boolean;
+        disclaimer?: string;
+      };
+      expect(report.ok, JSON.stringify(report)).toBe(true);
+      expect(report.foldH).toBe(752);
+      expect(report.deClamp).toBe('2');
+      expect(report.deLines).toBeLessThanOrEqual(2);
+      expect(report.mfpVisible).toBe(true);
+      expect(report.disclaimer).toMatch(/not a penetration test or certification/i);
+      await context.close();
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
+});
 
 describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright directory grid + underlines', () => {
   it('keeps directory tiles ≥260px at 1280/1440 and full-width at 390; no tile/tag underlines', async () => {

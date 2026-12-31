@@ -14,7 +14,7 @@ import { listingUseTags, USE_TAG_LABELS } from '@/domain/listings/useTags';
 import { categoryDisplayName } from '@/domain/listings/categoryLabels';
 import { type CheckId, type CheckResult, type CheckStatus } from '@/domain/trust/types';
 import { escapeHtml } from '@/ssr/layout';
-import { clipAtWord, topFindings } from '@/ssr/textClip';
+import { clipAtWord, MODAL_DESCRIPTION_MAX, topFindings } from '@/ssr/textClip';
 
 const ICON_ARROW = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg>`;
 const ICON_STRONG = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M8 1.5 13.5 3.6V7.6c0 3.3-2.3 5.7-5.5 6.9C4.8 13.3 2.5 10.9 2.5 7.6V3.6Z"></path><path d="M5.5 7.9 7.3 9.7 10.7 6.2"></path></svg>`;
@@ -363,7 +363,7 @@ export function designSafetyFragment(listing: Listing, opts?: { rank?: number })
 
   return `<div class="fold${hasChecks ? '' : ' one'}" data-slug="${escapeHtml(listing.slug)}" role="dialog" aria-modal="true" aria-labelledby="mdt" tabindex="-1">
 <button type="button" class="cl" data-modal-close aria-label="Close">${ICON_CLOSE}</button>
-<div class="pn l"><div class="mt"><p class="ey">${rankBit}${escapeHtml(typeLabel)}</p><h2 id="mdt">${escapeHtml(listing.name)}</h2><p class="de">${escapeHtml(clipAtWord(listing.description, 220))}</p>${covNote}</div><div class="card rgs">${rings}</div>${mid}<div class="mf"><a class="btn bl" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a><p>Last checked ${escapeHtml(checked)}. Automated checks, not a penetration test or certification.</p></div></div>${right}
+<div class="pn l"><div class="mt"><p class="ey">${rankBit}${escapeHtml(typeLabel)}</p><h2 id="mdt">${escapeHtml(listing.name)}</h2><p class="de">${escapeHtml(clipAtWord(listing.description, MODAL_DESCRIPTION_MAX))}</p>${covNote}</div><div class="card rgs">${rings}</div>${mid}<div class="mf"><a class="btn bl" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a><p>Last checked ${escapeHtml(checked)}. Automated checks, not a penetration test or certification.</p></div></div>${right}
 </div>`;
 }
 
