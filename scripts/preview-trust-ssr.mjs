@@ -155,8 +155,39 @@ const server = http.createServer(async (req, res) => {
       } else if (p === '/archive') {
         body = pages.renderArchive(origin);
       } else {
+        const { parseIsSafePath, parseComparePath, parseCategoryPermissionsPath, parsePermissionTagPath } =
+          await loadTs('src/domain/listings/scalePages.ts');
+        const isSafeSlug = parseIsSafePath(p);
+        const compareSlugs = parseComparePath(p);
+        const catPerm = parseCategoryPermissionsPath(p);
+        const permTag = parsePermissionTagPath(p);
         const listingMatch = p.match(/^\/l\/([^/]+)$/);
-        if (listingMatch) {
+        if (isSafeSlug) {
+          const listing = await repo.getBySlug(sql, isSafeSlug);
+          if (!listing || listing.status !== 'published') {
+            status = 404;
+            body = pages.renderNotFound(origin, p);
+          } else {
+            const pool = await repo.listPublished(sql, 500);
+            body = pages.renderIsSafePage(origin, listing, pool);
+          }
+        } else if (compareSlugs) {
+          const left = await repo.getBySlug(sql, compareSlugs.a);
+          const right = await repo.getBySlug(sql, compareSlugs.b);
+          if (!left || !right || left.status !== 'published' || right.status !== 'published') {
+            status = 404;
+            body = pages.renderNotFound(origin, p);
+          } else {
+            const pool = await repo.listPublished(sql, 500);
+            body = pages.renderComparePage(origin, left, right, pool);
+          }
+        } else if (permTag) {
+          const pool = await repo.listPublished(sql, 2000);
+          body = pages.renderPermissionTagPage(origin, permTag, pool);
+        } else if (catPerm) {
+          const pool = await repo.listPublished(sql, 2000);
+          body = pages.renderCategoryPermissionsPage(origin, catPerm, pool);
+        } else if (listingMatch) {
           const listing = await repo.getBySlug(sql, decodeURIComponent(listingMatch[1]));
           if (!listing || listing.status !== 'published') {
             status = 404;

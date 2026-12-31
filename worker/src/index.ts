@@ -134,10 +134,14 @@ import {
   renderAlternatives,
   renderBuiltWith,
   renderCategory,
+  renderCategoryPermissionsPage,
+  renderComparePage,
   renderDirectory,
   renderHome,
+  renderIsSafePage,
   renderListing,
   renderListingBadgeSvg,
+  renderPermissionTagPage,
   renderSearch,
   renderUseTag,
   renderMethodology,
@@ -154,6 +158,16 @@ import {
   renderTerms,
   safetyAnswerSentence,
 } from '../../src/ssr/pages';
+import {
+  comparePath,
+  isAllowedComparePair,
+  listingsForPermissionTag,
+  listingsWithPermissionEvidence,
+  parseCategoryPermissionsPath,
+  parseComparePath,
+  parseIsSafePath,
+  parsePermissionTagPath,
+} from '../../src/domain/listings/scalePages';
 
 export interface Env {
   ASSETS: Fetcher;
@@ -658,6 +672,10 @@ export default {
         path.startsWith('/category/') ||
         path.startsWith('/built-with/') ||
         path.startsWith('/badge/') ||
+        path.startsWith('/compare/') ||
+        path.startsWith('/permissions/') ||
+        Boolean(parseIsSafePath(path)) ||
+        Boolean(parseCategoryPermissionsPath(path)) ||
         path.startsWith('/archive') ||
         path === '/agent-security' ||
         path === '/security-skills' ||
@@ -1856,6 +1874,101 @@ export default {
               ...(wantFragment ? { 'content-type': 'text/html; charset=utf-8' } : {}),
             },
           });
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const isSafeSlug = !isSeoTwinPath ? parseIsSafePath(path) : null;
+        if (isSafeSlug) {
+          const listing = await getBySlug(sql!, isSafeSlug);
+          if (!listing || listing.status !== 'published') {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          // Full catalogue so compare links match the allowed-pair 404 gate.
+          const pool = await getPublishedCatalogue(sql!);
+          const body = renderIsSafePage(pub, listing, pool);
+          const res = page(body, 200, 120);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const compareSlugs = !isSeoTwinPath ? parseComparePath(path) : null;
+        if (compareSlugs) {
+          if (compareSlugs.a === compareSlugs.b) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const canonicalCompare = comparePath(compareSlugs.a, compareSlugs.b);
+          if (path !== canonicalCompare) {
+            await logRequest(env, req, path, 301, 'ssr');
+            return secure(Response.redirect(`${pub}${canonicalCompare}`, 301));
+          }
+          const left = await getBySlug(sql!, compareSlugs.a);
+          const right = await getBySlug(sql!, compareSlugs.b);
+          if (
+            !left ||
+            !right ||
+            left.status !== 'published' ||
+            right.status !== 'published'
+          ) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const catalogue = await getPublishedCatalogue(sql!);
+          if (!isAllowedComparePair(left, right, catalogue)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const body = renderComparePage(pub, left, right, catalogue);
+          const res = page(body, 200, 120);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const permTag = !isSeoTwinPath ? parsePermissionTagPath(path) : null;
+        if (permTag) {
+          const pool = await getPublishedCatalogue(sql!);
+          const matched = listingsForPermissionTag(pool, permTag.tag).length;
+          if (matched > 0 && !isPageInRange(permTag.page, matched, DIRECTORY_PAGE_SIZE)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const body = renderPermissionTagPage(pub, permTag.tag, pool, {
+            page: permTag.page,
+            pageSize: DIRECTORY_PAGE_SIZE,
+          });
+          const res = page(body, 200, 300);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const catPerm = !isSeoTwinPath ? parseCategoryPermissionsPath(path) : null;
+        if (catPerm) {
+          if (!(LISTING_CATEGORIES as readonly string[]).includes(catPerm.category)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const wide = await getPublishedCatalogue(sql!);
+          const matched = listingsWithPermissionEvidence(wide).filter((l) =>
+            l.categories.includes(catPerm.category),
+          ).length;
+          if (matched > 0 && !isPageInRange(catPerm.page, matched, DIRECTORY_PAGE_SIZE)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const body = renderCategoryPermissionsPage(pub, catPerm.category, wide, {
+            page: catPerm.page,
+            pageSize: DIRECTORY_PAGE_SIZE,
+          });
+          const res = page(body, 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }

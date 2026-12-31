@@ -25,15 +25,25 @@ import {
   renderAlternatives,
   renderBuiltWith,
   renderCategory,
+  renderCategoryPermissionsPage,
+  renderComparePage,
   renderHome,
+  renderIsSafePage,
   renderListing,
   renderMethodology,
   renderNotFound,
+  renderPermissionTagPage,
   renderPrivacy,
   renderSubmit,
   renderMcp,
   renderListingBadgeSvg,
 } from './ssr/pages';
+import {
+  parseCategoryPermissionsPath,
+  parseComparePath,
+  parseIsSafePath,
+  parsePermissionTagPath,
+} from '@/domain/listings/scalePages';
 
 /**
  * Prefer Hexdiv/local Postgres when DATABASE_URL is set; else legacy Firestore.
@@ -381,6 +391,59 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300');
     res.status(200).send(renderMcp(origin));
+    return true;
+  }
+
+  const isSafeSlug = parseIsSafePath(path);
+  if (isSafeSlug) {
+    const listing = await listingBySlug(isSafeSlug);
+    if (!listing) {
+      res.status(404).send(renderNotFound(origin, path));
+      return true;
+    }
+    const pool = await publishedListings(50_000);
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=120');
+    res.status(200).send(renderIsSafePage(origin, listing, pool));
+    return true;
+  }
+
+  const compareSlugs = parseComparePath(path);
+  if (compareSlugs) {
+    const left = await listingBySlug(compareSlugs.a);
+    const right = await listingBySlug(compareSlugs.b);
+    if (!left || !right) {
+      res.status(404).send(renderNotFound(origin, path));
+      return true;
+    }
+    const pool = await publishedListings(50_000);
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=120');
+    res.status(200).send(renderComparePage(origin, left, right, pool));
+    return true;
+  }
+
+  const permTag = parsePermissionTagPath(path);
+  if (permTag) {
+    const pool = await publishedListings(50_000);
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=300');
+    res.status(200).send(
+      renderPermissionTagPage(origin, permTag.tag, pool, { page: permTag.page }),
+    );
+    return true;
+  }
+
+  const catPerm = parseCategoryPermissionsPath(path);
+  if (catPerm) {
+    const pool = await publishedListings(50_000);
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=300');
+    res.status(200).send(
+      renderCategoryPermissionsPage(origin, catPerm.category, pool, {
+        page: catPerm.page,
+      }),
+    );
     return true;
   }
 
