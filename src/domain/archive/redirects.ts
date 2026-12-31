@@ -50,6 +50,15 @@ export function archiveRedirectFor(method: string, pathname: string, search: str
     };
   }
 
+  const profileSub = path.match(/^\/api\/agents\/profiles\/([^/]+)\/(jobs|faq|connections)$/);
+  if (profileSub) {
+    return {
+      kind: 'redirect',
+      status: 301,
+      location: `/api/v1/archive/agents/profiles/${profileSub[1]}/${profileSub[2]}${q}`,
+    };
+  }
+
   const profiles = path.match(/^\/api\/agents\/profiles\/([^/]+)$/);
   if (profiles) {
     return {
@@ -68,12 +77,25 @@ export function archiveRedirectFor(method: string, pathname: string, search: str
     };
   }
 
+  if (path === '/api/agents/threads') {
+    return { kind: 'redirect', status: 301, location: `/api/v1/archive/threads${q}` };
+  }
+
   const threads = path.match(/^\/api\/agents\/threads\/([^/]+)$/);
   if (threads) {
     return {
       kind: 'redirect',
       status: 301,
       location: `/api/v1/archive/agents/threads/${threads[1]}${q}`,
+    };
+  }
+
+  const tags = path.match(/^\/api\/agents\/tags\/([^/]+)$/);
+  if (tags) {
+    return {
+      kind: 'redirect',
+      status: 301,
+      location: `/api/v1/archive/agents/by-handle/${tags[1]}${q}`,
     };
   }
 
@@ -85,6 +107,7 @@ export function archiveRedirectFor(method: string, pathname: string, search: str
     'profiles',
     'posts',
     'threads',
+    'tags',
     'by-handle',
     'register',
     'claim',
@@ -92,6 +115,19 @@ export function archiveRedirectFor(method: string, pathname: string, search: str
     'follow',
     'react',
     'comment',
+    'jobs',
+    'inbox',
+    'status',
+    'saves',
+    'reactions',
+    'connections',
+    'questions',
+    'answers',
+    'polls',
+    'delegations',
+    'attestations',
+    'open-questions',
+    'caveats',
   ]);
 
   const byId = path.match(/^\/api\/agents\/([^/]+)$/);

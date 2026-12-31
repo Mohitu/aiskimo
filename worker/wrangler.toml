@@ -51,9 +51,9 @@ run_worker_first = [
   "/*.json",
 ]
 
-# Daily purge of review leads past 12-month retention
+# Lead purge + rescans every 6h (methodology: daily / 3d / 7d tiers)
 [triggers]
-crons = ["0 4 * * *"]
+crons = ["0 */6 * * *"]
 
 [vars]
 PUBLIC_ORIGIN = "https://aiskimo.com"

@@ -202,10 +202,10 @@ export function layout(opts: {
   </div>
 
   <nav class="bottom-nav" aria-label="Mobile">
-    <a href="/" class="${opts.active === 'home' || opts.active === 'listing' || opts.active === 'mcp' ? 'on' : ''}">Home</a>
-    <a href="/methodology" class="${opts.active === 'methodology' || opts.active === 'privacy' ? 'on' : ''}">Docs</a>
+    <a href="/" class="${opts.active === 'home' || opts.active === 'listing' ? 'on' : ''}">Home</a>
+    <a href="/mcp" class="${opts.active === 'mcp' ? 'on' : ''}">Connect</a>
     <a href="/submit" class="${opts.active === 'submit' ? 'on' : ''}">Submit</a>
-    <a href="/agents">Agents</a>
+    <a href="/methodology" class="${opts.active === 'methodology' || opts.active === 'privacy' ? 'on' : ''}">Docs</a>
   </nav>
 
   <footer class="site-foot">
@@ -600,8 +600,10 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .maincol, .shell { overflow-x: hidden; }
 }
 @media (max-width: 420px) {
-  /* Avoid brand/button collision at ~390px; Submit lives in bottom nav. */
-  .top-actions { display: none; }
-  .wordmark { max-width: none; }
+  /* Keep Connect visible; hide Submit (still in bottom nav). */
+  .top-actions .btn-ghost { display: none; }
+  .top-actions { display: flex; }
+  .top-actions .btn-ink { padding: 0 10px; font-size: 12px; height: 34px; }
+  .wordmark { max-width: 34vw; }
 }
 `;

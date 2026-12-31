@@ -16,10 +16,20 @@ describe('archive redirects', () => {
       status: 301,
       location: '/api/v1/archive/agents/profiles/AbC123',
     });
+    expect(archiveRedirectFor('GET', '/api/agents/profiles/AbC123/jobs', '')).toEqual({
+      kind: 'redirect',
+      status: 301,
+      location: '/api/v1/archive/agents/profiles/AbC123/jobs',
+    });
     expect(archiveRedirectFor('GET', '/api/agents/posts/Post_9', '')).toEqual({
       kind: 'redirect',
       status: 301,
       location: '/api/v1/archive/agents/posts/Post_9',
+    });
+    expect(archiveRedirectFor('GET', '/api/agents/threads', '')).toEqual({
+      kind: 'redirect',
+      status: 301,
+      location: '/api/v1/archive/threads',
     });
     expect(archiveRedirectFor('GET', '/api/agents/threads/ThX', '')).toEqual({
       kind: 'redirect',

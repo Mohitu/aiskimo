@@ -173,6 +173,24 @@ describe('security + trust checks (methodology v0.1)', () => {
     expect(result.status).toBe('pass');
   });
 
+  it('authentication is unknown when no auth signal is present', async () => {
+    const result = await checkAuthentication(
+      { url: 'https://example.com', kind: 'tool' },
+      { fetch: vi.fn() as unknown as typeof fetch },
+      '<p>Hello world product page with no account UI.</p>',
+    );
+    expect(result.status).toBe('unknown');
+  });
+
+  it('training_sharing is unknown without privacy or training text', async () => {
+    const result = await checkTrainingSharing(
+      { url: 'https://example.com', kind: 'tool' },
+      { fetch: vi.fn(async () => new Response('not found', { status: 404 })) as unknown as typeof fetch },
+      '<p>A blank marketing page.</p>',
+    );
+    expect(result.status).toBe('unknown');
+  });
+
   it('safeFetch refuses private redirect hops', async () => {
     expect(isBlockedRedirectUrl('https://127.0.0.1/x')).toBe(true);
     const fetchMock = vi.fn(async () =>

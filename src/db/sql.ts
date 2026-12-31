@@ -10,6 +10,11 @@ export interface SqlQueryResult<T> {
 
 export interface Sql {
   query<T = Record<string, unknown>>(text: string, params?: unknown[]): Promise<SqlQueryResult<T>>;
+  /**
+   * Run work inside a real DB transaction.
+   * Required for postgres.js (raw BEGIN is rejected when the pool has started work).
+   */
+  transaction?<T>(fn: (tx: Sql) => Promise<T>): Promise<T>;
 }
 
 /** Convert $1-style params to Hexdiv/PostgREST filter usage is separate; this is for drivers. */

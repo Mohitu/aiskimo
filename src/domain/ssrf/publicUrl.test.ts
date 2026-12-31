@@ -30,4 +30,12 @@ describe('assertPublicHttpsUrl', () => {
       assertPublicHttpsUrlResolved('https://evil.example/', 'url', async () => ['10.0.0.8']),
     ).rejects.toThrow(/private_resolved/);
   });
+
+  it('does not treat hostnames starting with fc/fd as IPv6 ULA', () => {
+    expect(() => assertPublicHttpsUrl('https://fcbarcelona.com/')).not.toThrow();
+    expect(() => assertPublicHttpsUrl('https://fdcorp.example/')).not.toThrow();
+    expect(isPrivateIp('fc00::1')).toBe(true);
+    expect(isPrivateIp('fd12::1')).toBe(true);
+    expect(isPrivateIp('fcbarcelona.com')).toBe(false);
+  });
 });

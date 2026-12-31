@@ -1,5 +1,9 @@
-import { buildDualReport } from '@/domain/trust/aggregate';
-import { TRUST_CHECK_VERSION, type DualTrustReport } from '@/domain/trust/types';
+import { buildDualReport, emptyReport } from '@/domain/trust/aggregate';
+import {
+  DEFAULT_LIMITATIONS,
+  TRUST_CHECK_VERSION,
+  type DualTrustReport,
+} from '@/domain/trust/types';
 import type { Listing, ListingKind, ListingStatus, SubmitterKind } from '@/domain/listings/types';
 import { decodeJsonb, decodeTextArray } from './decode';
 
@@ -54,27 +58,40 @@ export function rowToListing(row: ListingRow, report?: DualTrustReport): Listing
   };
 }
 
-/** Ensure older scans gain methodology v0.1 labels/coverage without a full recheck. */
+/**
+ * Normalize stored scans for display.
+ * Methodology version mismatches hide old numeric scores (Not checked + Stale)
+ * until a rescan under the current contract persists.
+ */
 export function normalizeReport(report: DualTrustReport | undefined): DualTrustReport | undefined {
   if (!report) return undefined;
   if (!Array.isArray(report.checks) || report.checks.length === 0) return report;
 
-  const rebuilt = buildDualReport(report.checks, report.checkedAt || new Date().toISOString(), {
+  const versionMismatch = Boolean(report.version && report.version !== TRUST_CHECK_VERSION);
+  if (versionMismatch) {
+    const blank = emptyReport(report.checkedAt || new Date().toISOString());
+    return {
+      ...blank,
+      stale: true,
+      checkedAt: report.checkedAt,
+      lastAttemptAt: report.lastAttemptAt,
+      lastChangedAt: report.lastChangedAt,
+      scanFailed: report.scanFailed,
+      version: report.version || 'unknown',
+      limitations: [
+        ...(report.limitations?.length ? report.limitations : DEFAULT_LIMITATIONS),
+        `Stored scan used methodology ${report.version}; current is ${TRUST_CHECK_VERSION}. Scores hidden until rescan.`,
+      ],
+    };
+  }
+
+  return buildDualReport(report.checks, report.checkedAt || new Date().toISOString(), {
     lastChangedAt: report.lastChangedAt,
     lastAttemptAt: report.lastAttemptAt,
     scanFailed: report.scanFailed,
-    stale: report.stale || report.version !== TRUST_CHECK_VERSION,
+    stale: report.stale ?? false,
     limitations: report.limitations,
   });
-
-  if (report.version && report.version !== TRUST_CHECK_VERSION) {
-    rebuilt.limitations = [
-      ...(rebuilt.limitations ?? []),
-      `Stored scan used methodology ${report.version}; current is ${TRUST_CHECK_VERSION}. A rescan is queued.`,
-    ];
-    rebuilt.stale = true;
-  }
-  return rebuilt;
 }
 
 export function decodeScanReport(value: unknown): DualTrustReport | undefined {

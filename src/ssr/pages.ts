@@ -283,11 +283,13 @@ export function renderListing(
     if (!report) return `${listing.name} has not been checked by AIskimo yet.`;
     if (report.label === 'high_concern')
       return `${listing.name} shows High concern on automated AIskimo checks — review evidence before install.`;
+    if (report.stale && report.label === 'not_checked')
+      return `${listing.name} has a stored scan from an older methodology version. Scores are hidden until AIskimo rescans it. Use check-before-install for the current verdict (unknown until then).`;
     if (report.label === 'insufficient_evidence' || report.label === 'not_checked')
-      return `There is insufficient automated evidence to call ${listing.name} “safe.”`;
+      return `There is insufficient automated evidence to call ${listing.name} “safe.” Treat it as unknown until coverage improves.`;
     if (report.label === 'strong' || report.label === 'good')
-      return `${listing.name} currently rates ${label} on AIskimo’s automated Security and Trust scores (coverage ${coverage}%). This is not a certification.`;
-    return `${listing.name} currently rates ${label}. Read the evidence before you install or grant permissions.`;
+      return `${listing.name} currently rates ${label} on AIskimo’s automated Security and Trust scores (coverage ${coverage}%). This is not a certification — read the evidence and re-check when the product changes.`;
+    return `${listing.name} currently rates ${label} (coverage ${coverage ?? '—'}%). Read the evidence below before you install or grant permissions.`;
   })();
 
   const badgeEligible = qualifiesForSecurityCheckedBadge(report);
@@ -492,7 +494,7 @@ export function renderMethodology(
 
     ${
       focus === 'changelog'
-        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft v0.1 — see <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.1.0 — S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
+        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology — see <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.2.0 — Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0 — S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
         : ''
     }
     ${
@@ -727,33 +729,96 @@ export function renderScaffoldPage(
 }
 
 export function renderTerms(origin: string): string {
-  return renderScaffoldPage(
+  const body = `
+    ${masthead({
+      kicker: 'Terms · AI×CYBER',
+      title: 'Terms of use',
+      lede: 'AIskimo Trust Index scores are automated signals for research, not certifications, warranties, or insurance.',
+    })}
+    <section class="section">
+      <h2>Acceptable use</h2>
+      <ul class="limitations">
+        <li>Do not submit secrets, exploit details, or personal data about other people in public listing or dispute forms.</li>
+        <li>Do not attempt to manipulate scores by staging fake public pages solely for checks.</li>
+        <li>Machine clients may use the public APIs and MCP tools within published rate limits.</li>
+      </ul>
+    </section>
+    <section class="section">
+      <h2>Scores and liability</h2>
+      <p class="lead">A high score is not a guarantee. AI×CYBER is not liable for install, purchase, or trust decisions made from AIskimo output. Contact <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
+    </section>
+  `;
+  return layout({
+    title: 'Terms of use · AIskimo',
+    description: 'AIskimo Trust Index terms of use.',
+    path: '/terms',
     origin,
-    '/terms',
-    'Terms',
-    'AIskimo Trust Index terms of use. Scores are automated signals, not certifications. Contact hello@aixcyber.com.',
-  );
+    body,
+    active: 'privacy',
+  });
 }
 
 export function renderAbout(origin: string): string {
-  return renderScaffoldPage(
+  const body = `
+    ${masthead({
+      kicker: 'About · AI×CYBER',
+      title: 'About AIskimo',
+      lede: 'AIskimo is an AI×CYBER product: automated Security Score and Trust Score with stored evidence for AI tools, MCP servers, and agent products.',
+    })}
+    <section class="section">
+      <h2>Corrections</h2>
+      <p class="lead">To dispute a score, use the form on a listing page or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. We store disputes privately; no automated emails are sent at launch.</p>
+    </section>
+  `;
+  return layout({
+    title: 'About & corrections · AIskimo',
+    description: 'About AIskimo, an AI×CYBER product.',
+    path: '/about',
     origin,
-    '/about',
-    'About & corrections',
-    'AIskimo is an AI×CYBER product. To dispute a score, use the form on a listing page or email hello@aixcyber.com.',
-  );
+    body,
+    active: 'privacy',
+  });
 }
 
 export function renderArchive(
   origin: string,
   item?: { id: string; collection?: string },
+  list?: {
+    kind: 'agents' | 'feed';
+    items: Array<{ id: string; title: string; href: string }>;
+  },
 ): string {
+  if (list) {
+    const rows = list.items
+      .map(
+        (i) =>
+          `<li><a href="${escapeHtml(i.href)}">${escapeHtml(i.title)}</a> <span class="muted">· ${escapeHtml(i.id)}</span></li>`,
+      )
+      .join('');
+    const title = list.kind === 'agents' ? 'Archived agents' : 'Archived feed';
+    const lede =
+      list.kind === 'agents'
+        ? 'Agents migrated into Postgres. JSON: <code>/api/v1/archive/agents</code>.'
+        : 'Feed events migrated into Postgres. JSON: <code>/api/v1/archive/feed</code>.';
+    const path = list.kind === 'agents' ? '/archive/agents' : '/archive/feed';
+    return renderScaffoldPage(
+      origin,
+      path,
+      title,
+      `${lede}<ul class="checked-list" style="margin-top:1rem;line-height:1.7">${rows || '<li class="muted">No rows yet.</li>'}</ul><p class="muted" style="margin-top:1rem"><a href="/archive">Archive home</a></p>`,
+    );
+  }
   const detail = item
     ? `Showing archived document <code>${escapeHtml(item.id)}</code>${
         item.collection ? ` from <code>${escapeHtml(item.collection)}</code>` : ''
-      }. Machine clients: <code>/api/v1/archive/agents/${escapeHtml(item.id)}</code>.`
-    : 'The original AIskimo agent network is a read-only archive. Browse /agents for the feed UI, or /api/v1/archive/* for JSON. Legacy writes return 405. Unknown archive IDs return 404.';
-  return renderScaffoldPage(origin, item ? `/archive/${item.id}` : '/archive', 'Agent network archive', detail);
+      }. Machine clients: <code>/api/v1/archive/agents/${escapeHtml(item.id)}</code> · <a href="/archive/agents">Browse agents</a> · <a href="/archive/feed">Browse feed</a>.`
+    : 'The original AIskimo agent network is a read-only archive. Browse <a href="/archive/agents">/archive/agents</a>, <a href="/archive/feed">/archive/feed</a>, the SPA at /agents, or /api/v1/archive/* for JSON. Legacy writes return 405. Unknown or private archive IDs return 404.';
+  const path = item
+    ? item.collection === 'feedEvents'
+      ? `/archive/posts/${item.id}`
+      : `/archive/agents/${item.id}`
+    : '/archive';
+  return renderScaffoldPage(origin, path, 'Agent network archive', detail);
 }
 
 function codeBlock(label: string, source: string, language = 'text'): string {

@@ -1,6 +1,6 @@
 /**
  * Canonical methodology copy — rendered on /methodology (SSR).
- * Weights and check IDs must match docs/methodology.md draft v0.1.
+ * Weights and check IDs must match docs/methodology.md (TRUST_CHECK_VERSION).
  */
 
 import {

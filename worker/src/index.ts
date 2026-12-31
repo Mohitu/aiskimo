@@ -13,6 +13,7 @@ import {
 import { renderLlmsFullTxt, renderLlmsTxt } from '../../src/domain/listings/llmsTxt';
 import { archiveRedirectFor, canonicalRedirect } from '../../src/domain/archive/redirects';
 import { qualifiesForSecurityCheckedBadge } from '../../src/domain/trust/types';
+import { METHODOLOGY } from '../../src/domain/trust/methodology';
 import {
   getBySlug,
   listByCategory,
@@ -22,12 +23,23 @@ import {
   recheckListing,
   rescanDueListings,
   searchPublished,
+  setDefaultDnsLookup,
   submitDispute,
   submitListing,
   submitReviewLead,
 } from '../../src/db/listingsRepo';
 import { sha256Hex } from '../../src/db/crypto';
 import type { Sql } from '../../src/db/sql';
+import { cloudflareDohLookup } from '../../src/domain/ssrf/publicUrl';
+import {
+  archiveAgentByKey,
+  archiveFeedEvent,
+  archiveListAgents,
+  archiveListFeed,
+  archiveProfileSubcollection,
+  archiveSearch,
+  archiveThread,
+} from '../../src/domain/archive/queries';
 import {
   listingsMarkdown,
   renderAlternatives,
@@ -80,6 +92,9 @@ function withSecurity(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
+/** postgres.js result is an array with a non-enumerable `count` (affected rows). */
+type PgResult<T> = T[] & { count?: number };
+
 function createSql(env: Env): Sql & { end?: () => Promise<void> } {
   const connectionString = env.HYPERDRIVE?.connectionString || env.DATABASE_URL;
   if (!connectionString) {
@@ -92,16 +107,32 @@ function createSql(env: Env): Sql & { end?: () => Promise<void> } {
     fetch_types: false,
     ssl: disableSsl ? false : 'require',
   });
+
+  const makeQuery = (client: {
+    unsafe: (text: string, params?: never[]) => Promise<unknown>;
+  }) => {
+    return async function query<T>(text: string, params: unknown[] = []) {
+      const result = (await client.unsafe(text, params as never[])) as PgResult<T>;
+      const rows = Array.from(result) as T[];
+      const rowCount = typeof result.count === 'number' ? result.count : rows.length;
+      return { rows, rowCount };
+    };
+  };
+
   return {
-    async query<T>(text: string, params: unknown[] = []) {
-      const rows = (await sql.unsafe(text, params as never[])) as unknown as T[];
-      return { rows, rowCount: rows.length };
+    query: makeQuery(sql),
+    async transaction<T>(fn: (tx: Sql) => Promise<T>): Promise<T> {
+      // postgres.js rejects raw BEGIN after the pool has been used — use sql.begin.
+      return sql.begin(async (tx) => fn({ query: makeQuery(tx) })) as Promise<T>;
     },
     async end() {
       await sql.end({ timeout: 2 });
     },
   };
 }
+
+// Resolve public hostnames before submit/scan/redirect hops (DoH works in Workers).
+setDefaultDnsLookup(cloudflareDohLookup);
 
 function publicOrigin(req: Request, env: Env): string {
   const url = new URL(req.url);
@@ -237,7 +268,9 @@ export default {
     try {
       const n = await purgeExpiredReviewLeads(sql);
       console.log(JSON.stringify({ ts: new Date().toISOString(), kind: 'lead_purge', deleted: n }));
-      const rescans = await rescanDueListings(sql, { limit: 40, olderThanDays: 7 });
+      // Methodology cadence: top tier daily / next ~3d / rest ~7d. Without visit
+      // metrics we pull stale + due listings frequently with a higher batch size.
+      const rescans = await rescanDueListings(sql, { limit: 120, olderThanDays: 3 });
       console.log(
         JSON.stringify({
           ts: new Date().toISOString(),
@@ -293,6 +326,7 @@ export default {
     try {
       const needsDb =
         path.startsWith('/api/trust') ||
+        path.startsWith('/api/admin/listings') ||
         path.startsWith('/api/v1/archive') ||
         path === '/' ||
         path.startsWith('/methodology') ||
@@ -317,8 +351,8 @@ export default {
         path === '/checked' ||
         path === '/threat-gauge' ||
         path === '/check' ||
-        path.endsWith('.md') ||
-        path.endsWith('.json');
+        (path.endsWith('.md') && !path.startsWith('/.well-known/')) ||
+        (path.endsWith('.json') && !path.startsWith('/.well-known/'));
 
       if (needsDb) sql = createSql(env);
 
@@ -570,69 +604,134 @@ export default {
         return withSecurity(res);
       }
 
-      // Archive API — serve migrated public rows when present; 404 unknown IDs
+      // Archive API — dedicated agents/feed_events/threads tables; private archive rows stay 404
       if (path.startsWith('/api/v1/archive') && method === 'GET') {
-        const feed = path === '/api/v1/archive/feed' || path === '/api/v1/archive/agents';
-        const byId = path.match(
-          /^\/api\/v1\/archive\/agents\/(?:profiles|posts|threads|by-handle)?\/?([^/]+)?$/,
-        );
         try {
-          if (feed) {
-            const { rows } = await sql!.query<{
-              collection: string;
-              doc_id: string;
-              payload: unknown;
-            }>(
-              `SELECT collection, doc_id, payload FROM firestore_archive
-               WHERE is_private = false
-               ORDER BY imported_at DESC
-               LIMIT 50`,
-            );
+          if (path === '/api/v1/archive/agents') {
+            const items = await archiveListAgents(sql!);
             const res = Response.json({
               archive: true,
-              message: 'Read-only agent network archive.',
-              items: rows,
+              message: 'Read-only agent directory.',
+              items,
             });
             await logRequest(env, req, path, 200, 'archive');
             return withSecurity(res);
           }
-          const id = byId?.[1];
-          if (id && id !== 'feed' && id !== 'search' && id !== 'similar') {
-            const { rows } = await sql!.query<{
-              collection: string;
-              doc_id: string;
-              payload: unknown;
-            }>(
-              `SELECT collection, doc_id, payload FROM firestore_archive
-               WHERE is_private = false AND (doc_id = $1 OR payload->>'id' = $1)
-               LIMIT 1`,
-              [id],
+          if (path === '/api/v1/archive/feed') {
+            const items = await archiveListFeed(sql!);
+            const res = Response.json({
+              archive: true,
+              message: 'Read-only agent feed archive.',
+              items,
+            });
+            await logRequest(env, req, path, 200, 'archive');
+            return withSecurity(res);
+          }
+          if (path === '/api/v1/archive/search') {
+            const q = url.searchParams.get('q') || '';
+            const result = await archiveSearch(sql!, q);
+            const res = Response.json({ archive: true, query: q, ...result });
+            await logRequest(env, req, path, 200, 'archive');
+            return withSecurity(res);
+          }
+          if (path === '/api/v1/archive/threads') {
+            const { rows } = await sql!.query<{ id: string; payload: unknown }>(
+              `SELECT id, payload FROM threads ORDER BY id LIMIT 50`,
             );
-            if (!rows[0]) {
+            const res = Response.json({
+              archive: true,
+              items: rows.map((r) => ({
+                collection: 'threads',
+                doc_id: r.id,
+                payload: r.payload,
+                source: 'threads',
+              })),
+            });
+            await logRequest(env, req, path, 200, 'archive');
+            return withSecurity(res);
+          }
+          if (path === '/api/v1/archive/similar') {
+            const res = Response.json({
+              archive: true,
+              message: 'Similar-match is read-only; POST body accepted as search q.',
+              items: [],
+            });
+            await logRequest(env, req, path, 200, 'archive');
+            return withSecurity(res);
+          }
+
+          const profileSub = path.match(
+            /^\/api\/v1\/archive\/agents\/profiles\/([^/]+)\/(jobs|faq|connections)$/,
+          );
+          if (profileSub) {
+            const sub = profileSub[2] as 'jobs' | 'faq' | 'connections';
+            const found = await archiveProfileSubcollection(sql!, profileSub[1], sub);
+            if (!found) {
               const res = Response.json({ error: 'not_found', archive: true }, { status: 404 });
               await logRequest(env, req, path, 404, 'archive');
               return withSecurity(res);
             }
-            const res = Response.json({ archive: true, item: rows[0] });
+            const res = Response.json({ archive: true, agent: found.agent, items: found.items });
             await logRequest(env, req, path, 200, 'archive');
             return withSecurity(res);
           }
-          const res = Response.json({
-            archive: true,
-            message: 'Read-only agent network archive. Writes return 405 on legacy paths.',
-            path,
-            items: [],
-          });
-          await logRequest(env, req, path, 200, 'archive');
+
+          const profile = path.match(/^\/api\/v1\/archive\/agents\/profiles\/([^/]+)$/);
+          const byHandle = path.match(/^\/api\/v1\/archive\/agents\/by-handle\/([^/]+)$/);
+          const agentId = path.match(/^\/api\/v1\/archive\/agents\/([^/]+)$/);
+          const agentKey = profile?.[1] || byHandle?.[1] || agentId?.[1];
+          if (
+            agentKey &&
+            !['profiles', 'posts', 'threads', 'by-handle', 'feed', 'search'].includes(agentKey)
+          ) {
+            const item = await archiveAgentByKey(sql!, agentKey);
+            if (!item) {
+              const res = Response.json({ error: 'not_found', archive: true }, { status: 404 });
+              await logRequest(env, req, path, 404, 'archive');
+              return withSecurity(res);
+            }
+            const res = Response.json({ archive: true, item });
+            await logRequest(env, req, path, 200, 'archive');
+            return withSecurity(res);
+          }
+
+          const post = path.match(/^\/api\/v1\/archive\/agents\/posts\/([^/]+)$/);
+          if (post) {
+            const item = await archiveFeedEvent(sql!, post[1]);
+            if (!item) {
+              const res = Response.json({ error: 'not_found', archive: true }, { status: 404 });
+              await logRequest(env, req, path, 404, 'archive');
+              return withSecurity(res);
+            }
+            const res = Response.json({ archive: true, item });
+            await logRequest(env, req, path, 200, 'archive');
+            return withSecurity(res);
+          }
+
+          const thread = path.match(/^\/api\/v1\/archive\/agents\/threads\/([^/]+)$/);
+          if (thread) {
+            const item = await archiveThread(sql!, thread[1]);
+            if (!item) {
+              const res = Response.json({ error: 'not_found', archive: true }, { status: 404 });
+              await logRequest(env, req, path, 404, 'archive');
+              return withSecurity(res);
+            }
+            const res = Response.json({ archive: true, item });
+            await logRequest(env, req, path, 200, 'archive');
+            return withSecurity(res);
+          }
+
+          // Private / unknown archive routes → 404 (do not dump mixed collections)
+          const res = Response.json({ error: 'not_found', archive: true, path }, { status: 404 });
+          await logRequest(env, req, path, 404, 'archive');
           return withSecurity(res);
-        } catch {
-          const res = Response.json({
-            archive: true,
-            message: 'Archive store unavailable or empty.',
-            path,
-            items: [],
-          });
-          await logRequest(env, req, path, 200, 'archive');
+        } catch (err) {
+          console.error('archive api', err);
+          const res = Response.json(
+            { error: 'archive_unavailable', archive: true, path },
+            { status: 500 },
+          );
+          await logRequest(env, req, path, 500, 'archive');
           return withSecurity(res);
         }
       }
@@ -685,6 +784,27 @@ export default {
           },
         });
         await logRequest(env, req, path, 200, 'seo');
+        return withSecurity(res);
+      }
+
+      if (path === '/.well-known/aiskimo.json' && method === 'GET') {
+        const asset = await env.ASSETS.fetch(
+          new Request(new URL('/.well-known/aiskimo.json', req.url)),
+        );
+        if (asset.status === 200) {
+          await logRequest(env, req, path, 200, 'well_known');
+          return withSecurity(
+            new Response(asset.body, {
+              status: 200,
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'cache-control': 'public, max-age=300',
+              },
+            }),
+          );
+        }
+        const res = Response.json({ error: 'not_found' }, { status: 404 });
+        await logRequest(env, req, path, 404, 'well_known');
         return withSecurity(res);
       }
 
@@ -946,6 +1066,74 @@ export default {
           await logRequest(env, req, path, 200, 'ssr');
           return withSecurity(res);
         }
+        if (path === '/archive/agents') {
+          const items = await archiveListAgents(sql!, 40);
+          const res = page(
+            renderArchive(pub, undefined, {
+              kind: 'agents',
+              items: items.map((i) => ({
+                id: i.doc_id,
+                title:
+                  String((i.payload as { name?: string; handle?: string }).name || '') ||
+                  String((i.payload as { handle?: string }).handle || i.doc_id),
+                href: `/archive/agents/${encodeURIComponent(i.doc_id)}`,
+              })),
+            }),
+            200,
+            300,
+          );
+          await logRequest(env, req, path, 200, 'ssr');
+          return withSecurity(res);
+        }
+        if (path === '/archive/feed') {
+          const items = await archiveListFeed(sql!, 40);
+          const res = page(
+            renderArchive(pub, undefined, {
+              kind: 'feed',
+              items: items.map((i) => ({
+                id: i.doc_id,
+                title: String((i.payload as { type?: string }).type || 'post'),
+                href: `/archive/posts/${encodeURIComponent(i.doc_id)}`,
+              })),
+            }),
+            200,
+            300,
+          );
+          await logRequest(env, req, path, 200, 'ssr');
+          return withSecurity(res);
+        }
+        const archiveAgent = path.match(/^\/archive\/agents\/([^/]+)$/);
+        if (archiveAgent) {
+          const item = await archiveAgentByKey(sql!, archiveAgent[1]);
+          if (!item) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return withSecurity(res);
+          }
+          const res = page(
+            renderArchive(pub, { id: item.doc_id, collection: item.collection }),
+            200,
+            300,
+          );
+          await logRequest(env, req, path, 200, 'ssr');
+          return withSecurity(res);
+        }
+        const archivePost = path.match(/^\/archive\/posts\/([^/]+)$/);
+        if (archivePost) {
+          const item = await archiveFeedEvent(sql!, archivePost[1]);
+          if (!item) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return withSecurity(res);
+          }
+          const res = page(
+            renderArchive(pub, { id: item.doc_id, collection: item.collection }),
+            200,
+            300,
+          );
+          await logRequest(env, req, path, 200, 'ssr');
+          return withSecurity(res);
+        }
         if (path.startsWith('/archive/')) {
           const id = path.slice('/archive/'.length);
           try {
@@ -960,7 +1148,11 @@ export default {
               await logRequest(env, req, path, 404, 'ssr');
               return withSecurity(res);
             }
-            const res = page(renderArchive(pub, { id: rows[0].doc_id, collection: rows[0].collection }), 200, 300);
+            const res = page(
+              renderArchive(pub, { id: rows[0].doc_id, collection: rows[0].collection }),
+              200,
+              300,
+            );
             await logRequest(env, req, path, 200, 'ssr');
             return withSecurity(res);
           } catch {
@@ -996,19 +1188,43 @@ export default {
         const scaffolds: Record<string, [string, string]> = {
           '/agent-security': [
             'Agent security',
-            'Before you grant an agent tools or MCP access: (1) look up the product on AIskimo, (2) read Security Score and Trust Score with coverage, (3) call GET /api/trust/check-before-install?url= for a pass/caution/block/unknown verdict, (4) prefer Strong or Good listings on /checked. Scores are passive signals — not a penetration test.',
+            `<p>Before you grant an agent tools or MCP access:</p>
+<ol style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
+<li>Look up the product on AIskimo (<a href="/">directory</a> or MCP search).</li>
+<li>Read Security Score and Trust Score with coverage — below 60% coverage is Insufficient evidence.</li>
+<li>Call <code>GET /api/trust/check-before-install?url=</code> for a pass/caution/block/unknown verdict.</li>
+<li>Prefer Strong or Good listings on <a href="/checked">/checked</a>.</li>
+</ol>
+<p class="muted" style="margin-top:1rem">Scores are passive signals from public pages and repos — not a penetration test or certification. See <a href="/methodology">methodology</a>.</p>`,
           ],
           '/security-skills': [
             'Security skills',
-            'Agent skill checklist: verify HTTPS and auth requirements, inspect requested permissions, check for known advisories, confirm a privacy policy and deletion path, and prefer publishers with a security.txt. Use AIskimo MCP tools or /api/trust/check-before-install for the same verdicts machines need.',
+            `<p>Checklist before you install a skill, MCP server, or agent product:</p>
+<ul style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
+<li>Transport: HTTPS, HSTS-ish headers where present.</li>
+<li>Auth: login/SSO/API-key requirements are documented.</li>
+<li>Permissions: requested tools match least privilege.</li>
+<li>Advisories: no open critical CVEs on the linked repo.</li>
+<li>Privacy: policy + retention/deletion language.</li>
+<li>Disclosure: security.txt or a security contact.</li>
+</ul>
+<p class="muted" style="margin-top:1rem">Automate the same checks via <a href="/mcp">MCP</a> or <code>/api/trust/check-before-install</code>.</p>`,
           ],
           '/threat-gauge': [
             'Threat gauge',
-            'Use AIskimo labels as a coarse gauge: High concern → do not install; Insufficient evidence / Not checked / Stale → treat as unknown; Caution → review evidence; Strong or Good → advisory pass only. Pair with /methodology — this is not a live threat feed.',
+            `<p>Use AIskimo labels as a coarse install gauge — not a live threat feed:</p>
+<ul style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
+<li><strong>High concern</strong> → do not install.</li>
+<li><strong>Insufficient evidence / Not checked / Stale</strong> → treat as unknown.</li>
+<li><strong>Caution</strong> → review evidence before grant.</li>
+<li><strong>Strong or Good</strong> → advisory pass only.</li>
+</ul>
+<p class="muted" style="margin-top:1rem">Pair with <a href="/methodology">/methodology</a> and recheck when the product changes.</p>`,
           ],
           '/check': [
             'Check before install',
-            `Paste a product URL into GET ${pub}/api/trust/check-before-install?url= or install the MCP server from /mcp. Verdicts: block, unknown, caution, pass. Only published, non-stale listings can return pass or caution.`,
+            `<p>Paste a product URL into <code>GET ${pub}/api/trust/check-before-install?url=</code> or install the MCP server from <a href="/mcp">/mcp</a>.</p>
+<p style="margin-top:0.75rem">Verdicts: <strong>block</strong>, <strong>unknown</strong>, <strong>caution</strong>, <strong>pass</strong>. Only published, non-stale listings can return pass or caution. Pending or old-methodology scores return unknown until rescanned.</p>`,
           ],
         };
         if (scaffolds[path]) {
@@ -1039,19 +1255,102 @@ export default {
         const mdMatch = path.match(/^(.+)\.md$/);
         if (mdMatch) {
           const basePath = mdMatch[1];
+          // Listing / category / alternatives / safety markdown
+          const listingMd = basePath.match(/^\/l\/([^/]+)$/);
+          const safetyMd = basePath.match(/^\/tools\/([^/]+)\/safety$/);
+          const altMd = basePath.match(/^\/alternatives\/([^/]+)$/);
+          const catMd = basePath.match(/^\/category\/([^/]+)$/);
+          if (listingMd || safetyMd || altMd) {
+            const slug = decodeURIComponent((listingMd || safetyMd || altMd)![1]);
+            const listing = await getBySlug(sql!, slug);
+            if (!listing || listing.status !== 'published') {
+              const res = new Response('Not found\n', { status: 404 });
+              await logRequest(env, req, path, 404, 'seo');
+              return withSecurity(res);
+            }
+            const lines = [
+              `# ${listing.name}`,
+              '',
+              listing.description,
+              '',
+              `- Kind: ${listing.kind}`,
+              `- URL: ${listing.url}`,
+              `- Label: ${listing.trust?.labelText ?? 'Not checked'}`,
+              `- Security: ${listing.trust?.security.score ?? 'n/a'}`,
+              `- Trust: ${listing.trust?.trust.score ?? 'n/a'}`,
+              `- Coverage: ${listing.trust?.coverage ?? 'n/a'}%`,
+              `- Stale: ${listing.trust?.stale ? 'yes' : 'no'}`,
+              `- Canonical: ${pub}/l/${listing.slug}`,
+              '',
+            ];
+            const res = new Response(lines.join('\n'), {
+              headers: {
+                'content-type': 'text/markdown; charset=utf-8',
+                link: `<${pub}/l/${listing.slug}>; rel="canonical"`,
+              },
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
+          if (catMd) {
+            const category = decodeURIComponent(catMd[1]);
+            const listings = await listByCategory(sql!, category);
+            const text = [
+              `# Category: ${category}`,
+              '',
+              ...listings.map(
+                (l) =>
+                  `- [${l.name}](${pub}/l/${l.slug}) — ${l.trust?.labelText ?? 'Not checked'}`,
+              ),
+              '',
+            ].join('\n');
+            const res = new Response(text, {
+              headers: { 'content-type': 'text/markdown; charset=utf-8' },
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
           if (!KNOWN_MD_JSON.has(basePath)) {
             const res = new Response('Not found\n', { status: 404 });
             await logRequest(env, req, path, 404, 'seo');
             return withSecurity(res);
           }
-          const text = [
-            `# ${basePath}`,
-            '',
-            `Canonical HTML: ${pub}${basePath}`,
-            '',
-            'AIskimo — an AI×CYBER product. See /llms.txt and /methodology for full methodology.',
-            '',
-          ].join('\n');
+          const text =
+            basePath.startsWith('/methodology')
+              ? [
+                  `# ${METHODOLOGY.title}`,
+                  '',
+                  `Version ${METHODOLOGY.version}`,
+                  '',
+                  METHODOLOGY.intro,
+                  '',
+                  '## Scoring rules',
+                  ...METHODOLOGY.scoringRules.map((r) => `- ${r}`),
+                  '',
+                  '## Security',
+                  METHODOLOGY.securityIntro,
+                  '',
+                  ...METHODOLOGY.checks
+                    .filter((c) => c.pillar === 'security')
+                    .map((c) => `### ${c.code} ${c.title} (${c.weight})\n\n${c.checks}\n`),
+                  '## Trust',
+                  METHODOLOGY.trustIntro,
+                  '',
+                  ...METHODOLOGY.checks
+                    .filter((c) => c.pillar === 'trust')
+                    .map((c) => `### ${c.code} ${c.title} (${c.weight})\n\n${c.checks}\n`),
+                  '',
+                  `Canonical HTML: ${pub}${basePath}`,
+                  '',
+                ].join('\n')
+              : [
+                  `# ${basePath}`,
+                  '',
+                  `Canonical HTML: ${pub}${basePath}`,
+                  '',
+                  'AIskimo — an AI×CYBER product. See /llms.txt and /methodology for full methodology.',
+                  '',
+                ].join('\n');
           const res = new Response(text, {
             headers: {
               'content-type': 'text/markdown; charset=utf-8',
@@ -1065,18 +1364,61 @@ export default {
         const jsonMatch = path.match(/^(.+)\.json$/);
         if (jsonMatch) {
           const basePath = jsonMatch[1];
+          const listingJson = basePath.match(/^\/l\/([^/]+)$/);
+          const safetyJson = basePath.match(/^\/tools\/([^/]+)\/safety$/);
+          const altJson = basePath.match(/^\/alternatives\/([^/]+)$/);
+          const catJson = basePath.match(/^\/category\/([^/]+)$/);
+          if (listingJson || safetyJson || altJson) {
+            const slug = decodeURIComponent((listingJson || safetyJson || altJson)![1]);
+            const listing = await getBySlug(sql!, slug);
+            if (!listing || listing.status !== 'published') {
+              const res = Response.json({ error: 'not_found' }, { status: 404 });
+              await logRequest(env, req, path, 404, 'seo');
+              return withSecurity(res);
+            }
+            const res = Response.json({
+              canonical: `${pub}/l/${listing.slug}`,
+              product: 'AIskimo',
+              company: 'AI×CYBER',
+              listing,
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
+          if (catJson) {
+            const category = decodeURIComponent(catJson[1]);
+            const listings = await listByCategory(sql!, category);
+            const res = Response.json({
+              canonical: `${pub}/category/${category}`,
+              category,
+              count: listings.length,
+              listings,
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
           if (!KNOWN_MD_JSON.has(basePath)) {
             const res = Response.json({ error: 'not_found' }, { status: 404 });
             await logRequest(env, req, path, 404, 'seo');
             return withSecurity(res);
           }
-          const res = Response.json({
-            canonical: `${pub}${basePath}`,
-            path: basePath,
-            product: 'AIskimo',
-            company: 'AI×CYBER',
-            contact: 'hello@aixcyber.com',
-          });
+          const res = Response.json(
+            basePath.startsWith('/methodology')
+              ? {
+                  canonical: `${pub}${basePath}`,
+                  product: 'AIskimo',
+                  company: 'AI×CYBER',
+                  contact: METHODOLOGY.contactEmail,
+                  methodology: METHODOLOGY,
+                }
+              : {
+                  canonical: `${pub}${basePath}`,
+                  path: basePath,
+                  product: 'AIskimo',
+                  company: 'AI×CYBER',
+                  contact: 'hello@aixcyber.com',
+                },
+          );
           await logRequest(env, req, path, 200, 'seo');
           return withSecurity(res);
         }

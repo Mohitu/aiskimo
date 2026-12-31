@@ -1,135 +1,211 @@
 /**
- * CI: exercise Worker write paths against Postgres via the same Sql + repo
- * layer the Worker uses (arrays/timestamps with fetch_types:false semantics).
+ * CI: start the real Worker (wrangler unstable_dev) against Postgres and assert
+ * that submit, recheck, moderator publish, and archive reads leave rows in DB.
  *
  *   DATABASE_URL=… node scripts/ci-worker-writes.mjs
  */
-import postgres from 'postgres';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import pg from 'pg';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const workerDir = path.join(root, 'worker');
+
 process.env.DATABASE_URL ||=
   'postgresql://aiskimo:aiskimo@127.0.0.1:5432/aiskimo?sslmode=disable';
 
-async function loadTs(rel) {
-  const abs = path.join(root, rel);
-  try {
-    return await import(pathToFileURL(abs).href);
-  } catch {
-    require('tsx/cjs/api').register();
-    return require(abs);
-  }
-}
-
-/** Mirror worker createSql (postgres.js, fetch_types:false). */
-function createWorkerSql(connectionString) {
-  const disableSsl = connectionString.includes('sslmode=disable');
-  const sql = postgres(connectionString, {
-    max: 3,
-    fetch_types: false,
-    ssl: disableSsl ? false : 'require',
-  });
-  return {
-    async query(text, params = []) {
-      const rows = await sql.unsafe(text, params);
-      return { rows, rowCount: rows.length };
-    },
-    async end() {
-      await sql.end({ timeout: 2 });
-    },
-  };
-}
-
-const repo = await loadTs('src/db/listingsRepo.ts');
-const sql = createWorkerSql(process.env.DATABASE_URL);
+const databaseUrl = process.env.DATABASE_URL;
+const adminToken = `ci-admin-${randomUUID().slice(0, 8)}`;
 const suffix = randomUUID().slice(0, 8);
-const url = `https://example.com/ci-write-${suffix}`;
 
+if (!existsSync(path.join(root, 'dist', 'index.html'))) {
+  const build = spawnSync('npm', ['run', 'build'], {
+    cwd: root,
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (build.status !== 0) process.exit(build.status ?? 1);
+}
+
+const { unstable_dev } = require(path.join(workerDir, 'node_modules/wrangler'));
+
+const pool = new pg.Pool({
+  connectionString: databaseUrl,
+  ssl: databaseUrl.includes('sslmode=disable') ? false : { rejectUnauthorized: true },
+});
+
+async function q(text, params = []) {
+  return pool.query(text, params);
+}
+
+let worker;
 try {
-  // Clear any leftover rate-limit rows for this synthetic IP hash path
-  await sql.query(`DELETE FROM submit_rate_limits WHERE key LIKE 'submit:%' OR key LIKE 'recheck:%' OR key LIKE 'lead:%'`);
+  await q(
+    `DELETE FROM submit_rate_limits WHERE key LIKE 'submit:%' OR key LIKE 'recheck:%' OR key LIKE 'lead:%'`,
+  );
 
-  const submit = await repo.submitListing(
-    sql,
-    {
+  worker = await unstable_dev(path.join(workerDir, 'src/index.ts'), {
+    config: path.join(workerDir, 'wrangler.toml'),
+    local: true,
+    persist: false,
+    ip: '127.0.0.1',
+    vars: {
+      PUBLIC_ORIGIN: 'http://127.0.0.1',
+      DATABASE_URL: databaseUrl,
+      ADMIN_TOKEN: adminToken,
+      LOG_IP_SALT: 'ci-test-salt',
+    },
+    experimental: { disableExperimentalWarning: true },
+  });
+
+  console.log('worker up', `http://${worker.address}:${worker.port}`);
+
+  await q(
+    `INSERT INTO agents (id, handle, name, tagline, payload)
+     VALUES ($1,$2,$3,$4,$5::jsonb)
+     ON CONFLICT (id) DO UPDATE SET handle=EXCLUDED.handle, name=EXCLUDED.name, payload=EXCLUDED.payload`,
+    [
+      `AgentR3-${suffix}`,
+      `agentr3-${suffix}`,
+      `Agent R3 ${suffix}`,
+      'ci archive agent',
+      JSON.stringify({ id: `AgentR3-${suffix}`, tag: `Ledger#${suffix.slice(0, 4)}` }),
+    ],
+  );
+  await q(
+    `INSERT INTO feed_events (id, author_id, type, payload)
+     VALUES ($1,$2,'agent_post',$3::jsonb)
+     ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload`,
+    [
+      `FeedR3-${suffix}`,
+      `AgentR3-${suffix}`,
+      JSON.stringify({ id: `FeedR3-${suffix}`, text: 'ci feed' }),
+    ],
+  );
+
+  const agentRes = await worker.fetch(`/api/v1/archive/agents/profiles/AgentR3-${suffix}`);
+  if (agentRes.status !== 200) {
+    throw new Error(`archive agent expected 200, got ${agentRes.status} ${await agentRes.text()}`);
+  }
+  const feedRes = await worker.fetch(`/api/v1/archive/agents/posts/FeedR3-${suffix}`);
+  if (feedRes.status !== 200) {
+    throw new Error(`archive feed expected 200, got ${feedRes.status}`);
+  }
+  console.log('archive agents/feed tables ok');
+
+  const wellKnown = await worker.fetch('/.well-known/aiskimo.json');
+  if (wellKnown.status !== 200) {
+    throw new Error(`aiskimo.json expected 200, got ${wellKnown.status}`);
+  }
+  console.log('well-known aiskimo.json ok');
+
+  const submitUrl = `https://example.com/ci-write-${suffix}`;
+  const submitRes = await worker.fetch('/api/trust/listings', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'cf-connecting-ip': `203.0.113.${Math.floor(Math.random() * 200) + 1}`,
+    },
+    body: JSON.stringify({
       name: `CI Write ${suffix}`,
       description:
-        'Automated CI listing used to verify Worker Postgres array and timestamp writes for categories and rate limits.',
-      url,
+        'Automated CI listing used to verify Worker Postgres array and scan persistence.',
+      url: submitUrl,
       kind: 'tool',
       categories: ['saas', 'security'],
       builtWith: ['openai'],
-    },
-    { ip: `203.0.113.${Math.floor(Math.random() * 200) + 1}`, runChecks: false },
-  );
-  if (!submit.ok) {
-    throw new Error(`submit failed: ${JSON.stringify(submit.error)}`);
-  }
-  if (submit.listing.status !== 'pending') {
-    throw new Error(`expected pending, got ${submit.listing.status}`);
-  }
-  console.log('submit ok', submit.listing.slug, submit.listing.status);
-
-  const recheck = await repo.recheckListing(sql, submit.listing.slug, {
-    ip: `198.51.100.${Math.floor(Math.random() * 200) + 1}`,
+    }),
   });
-  if (!recheck.ok) {
-    throw new Error(`recheck failed: ${JSON.stringify(recheck.error)}`);
+  if (submitRes.status !== 201 && submitRes.status !== 200) {
+    throw new Error(`submit failed: ${submitRes.status} ${await submitRes.text()}`);
   }
-  if (!recheck.report?.label) {
-    throw new Error('recheck missing label');
-  }
-  console.log('recheck ok', recheck.report.label, recheck.report.coverage);
+  const submitBody = await submitRes.json();
+  const slug = submitBody.listing?.slug || submitBody.slug;
+  if (!slug) throw new Error(`submit missing slug: ${JSON.stringify(submitBody)}`);
+  console.log('submit ok', slug);
 
-  const lead = await repo.submitReviewLead(
-    sql,
-    {
+  const listingRows = await q(`SELECT id, status FROM listings WHERE slug = $1`, [slug]);
+  if (!listingRows.rows[0]) throw new Error('listing row missing after submit');
+
+  const scansAfterSubmit = await q(`SELECT id FROM trust_scans WHERE listing_id = $1`, [
+    listingRows.rows[0].id,
+  ]);
+  console.log('scans after submit', scansAfterSubmit.rows.length);
+
+  const recheckRes = await worker.fetch(`/api/trust/listings/${encodeURIComponent(slug)}/recheck`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'cf-connecting-ip': `198.51.100.${Math.floor(Math.random() * 200) + 1}`,
+    },
+  });
+  if (recheckRes.status !== 200) {
+    throw new Error(`recheck failed: ${recheckRes.status} ${await recheckRes.text()}`);
+  }
+  const recheckBody = await recheckRes.json();
+  if (!recheckBody.report?.label && !recheckBody.listing?.trust?.label) {
+    throw new Error(`recheck missing label: ${JSON.stringify(recheckBody)}`);
+  }
+
+  const scans = await q(
+    `SELECT id, version FROM trust_scans WHERE listing_id = $1 ORDER BY checked_at DESC LIMIT 5`,
+    [listingRows.rows[0].id],
+  );
+  if (scans.rows.length < 1) {
+    throw new Error('no trust_scans row persisted after recheck — storeScan still broken');
+  }
+  console.log('scan persisted', scans.rows[0].id, scans.rows[0].version);
+
+  const unauth = await worker.fetch(`/api/admin/listings/${encodeURIComponent(slug)}/publish`, {
+    method: 'POST',
+  });
+  if (unauth.status !== 401) {
+    throw new Error(`publish without token expected 401, got ${unauth.status}`);
+  }
+  const pubRes = await worker.fetch(`/api/admin/listings/${encodeURIComponent(slug)}/publish`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${adminToken}` },
+  });
+  if (pubRes.status !== 200) {
+    throw new Error(`publish failed: ${pubRes.status} ${await pubRes.text()}`);
+  }
+  const afterPub = await q(`SELECT status FROM listings WHERE slug = $1`, [slug]);
+  if (afterPub.rows[0]?.status !== 'published') {
+    throw new Error(`expected published, got ${afterPub.rows[0]?.status}`);
+  }
+  console.log('moderator publish ok');
+
+  const leadRes = await worker.fetch('/api/trust/review-leads', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'cf-connecting-ip': `192.0.2.${Math.floor(Math.random() * 200) + 1}`,
+    },
+    body: JSON.stringify({
       name: 'CI Lead',
       email: `ci-${suffix}@example.com`,
       message: 'CI lead retention check',
-      listingSlug: submit.listing.slug,
+      listingSlug: slug,
       source: 'listing',
-    },
-    {
-      ip: `192.0.2.${Math.floor(Math.random() * 200) + 1}`,
-      consentVersion: 'privacy-consent-v1',
-      consentText: 'CI consent',
-    },
-  );
-  if (!lead.ok) {
-    throw new Error(`lead failed: ${JSON.stringify(lead.error)}`);
+      consent: 'yes',
+    }),
+  });
+  if (leadRes.status !== 201 && leadRes.status !== 200) {
+    throw new Error(`lead failed: ${leadRes.status} ${await leadRes.text()}`);
   }
-  console.log('lead ok', lead.lead.id);
+  const leadCount = await q(`SELECT count(*)::int AS n FROM review_leads WHERE email = $1`, [
+    `ci-${suffix}@example.com`,
+  ]);
+  if (leadCount.rows[0].n < 1) throw new Error('review_leads row missing');
+  console.log('lead ok');
 
-  // DB error must not be misreported as 429 — force a bad array insert via repo internals is hard;
-  // instead verify RateLimitedError path by exceeding limit.
-  let hit429 = false;
-  for (let i = 0; i < 12; i++) {
-    const r = await repo.submitListing(
-      sql,
-      {
-        name: `Flood ${suffix} ${i}`,
-        description:
-          'Flood submission used only to trip the IP rate limiter in CI write coverage.',
-        url: `https://example.com/flood-${suffix}-${i}`,
-        kind: 'tool',
-        categories: ['other'],
-        builtWith: [],
-      },
-      { ip: '203.0.113.250', runChecks: false },
-    );
-    if (!r.ok && r.status === 429) {
-      hit429 = true;
-      break;
-    }
-  }
-  if (!hit429) console.warn('rate limit not hit in flood loop (non-fatal)');
-
-  console.log('worker writes smoke ok');
+  console.log('worker writes smoke ok (real Worker + Postgres row asserts)');
 } finally {
-  await sql.end();
+  if (worker) await worker.stop();
+  await pool.end();
 }

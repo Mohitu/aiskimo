@@ -32,15 +32,39 @@ export function isPrivateIpv4(hostname: string): boolean {
 
 export function isPrivateIpv6(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  // Only apply IPv6 rules to IPv6 literals (must contain ':').
+  // Hostnames like fcbarcelona.com must not be treated as ULA.
+  if (!h.includes(':')) return false;
   if (h === '::1') return true;
   if (h === '::') return true;
-  if (h.startsWith('fc') || h.startsWith('fd')) return true; // ULA
+  if (h.startsWith('fc') || h.startsWith('fd')) return true; // ULA fc00::/7
   if (h.startsWith('fe80')) return true; // link-local
   if (h.startsWith('::ffff:')) {
     const mapped = h.slice('::ffff:'.length);
     if (isPrivateIpv4(mapped)) return true;
   }
   return false;
+}
+
+/** DNS-over-HTTPS lookup for Workers (and Node) when node:dns is unavailable. */
+export async function cloudflareDohLookup(hostname: string): Promise<string[]> {
+  const addrs: string[] = [];
+  for (const type of ['A', 'AAAA'] as const) {
+    try {
+      const url = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=${type}`;
+      const res = await fetch(url, { headers: { accept: 'application/dns-json' } });
+      if (!res.ok) continue;
+      const data = (await res.json()) as { Answer?: Array<{ data?: string; type?: number }> };
+      for (const ans of data.Answer ?? []) {
+        if (!ans.data) continue;
+        if (type === 'A' && ans.type === 1) addrs.push(ans.data);
+        if (type === 'AAAA' && ans.type === 28) addrs.push(ans.data);
+      }
+    } catch {
+      /* try next type */
+    }
+  }
+  return addrs;
 }
 
 export function isPrivateIp(address: string): boolean {

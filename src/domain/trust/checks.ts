@@ -8,8 +8,8 @@
 import type { ListingKind } from '@/domain/listings/types';
 import {
   assertPublicHttpsUrl,
+  assertPublicHttpsUrlResolved,
   isBlockedRedirectUrl,
-  isPrivateIp,
   type DnsLookup,
 } from '@/domain/ssrf/publicUrl';
 import { buildDualReport, pointsForStatus } from './aggregate';
@@ -126,14 +126,8 @@ function trust(
 }
 
 async function assertFetchUrl(deps: TrustCheckDeps, url: string): Promise<void> {
-  assertPublicHttpsUrl(url, 'fetch');
-  if (deps.dnsLookup) {
-    const host = new URL(url).hostname;
-    const addrs = await deps.dnsLookup(host);
-    for (const addr of addrs) {
-      if (isPrivateIp(addr)) throw new Error('fetch_private_resolved');
-    }
-  }
+  // Always resolve when a lookup is available; hostname literals stay sync-blocked.
+  await assertPublicHttpsUrlResolved(url, 'fetch', deps.dnsLookup);
 }
 
 /**
@@ -356,9 +350,10 @@ export async function checkAuthentication(
   if (hits.length === 1) {
     return sec('authentication', 'warn', 'Weak auth signal on the public page.', { matched: hits });
   }
+  // Missing evidence is Unknown — never half-credit for silence.
   return sec(
     'authentication',
-    'warn',
+    'unknown',
     'No clear login/SSO/API-key requirement detected on the homepage.',
     { matched: [] },
   );
@@ -946,13 +941,28 @@ export async function checkTrainingSharing(
       evidence,
     );
   }
-  if ((mentionsTraining && optOut) || (!mentionsTraining && unique.length <= 1)) {
+  if (mentionsTraining && optOut) {
     return trust(
       'training_sharing',
       'pass',
-      mentionsTraining
-        ? 'Training practices disclosed with a documented control.'
-        : `Limited third-party tracker surface (${unique.length}); no clear training misuse signal.`,
+      'Training practices disclosed with a documented control.',
+      evidence,
+    );
+  }
+  // No privacy/training text and no trackers → Unknown, not a free Pass.
+  if (!policy.policyText && !mentionsTraining && !shares && unique.length === 0) {
+    return trust(
+      'training_sharing',
+      'unknown',
+      'No privacy policy or training/sharing disclosure found on sampled pages.',
+      evidence,
+    );
+  }
+  if (!mentionsTraining && unique.length <= 1 && (policy.policyText || shares)) {
+    return trust(
+      'training_sharing',
+      'pass',
+      `Limited third-party tracker surface (${unique.length}); privacy page present without training misuse signal.`,
       evidence,
     );
   }

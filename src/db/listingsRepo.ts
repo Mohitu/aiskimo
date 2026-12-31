@@ -11,12 +11,19 @@ import type {
   ReviewLeadSubmission,
 } from '@/domain/listings/types';
 import { runTrustChecks } from '@/domain/trust/checks';
-import type { DualTrustReport } from '@/domain/trust/types';
+import { TRUST_CHECK_VERSION, type DualTrustReport } from '@/domain/trust/types';
+import { assertPublicHttpsUrlResolved, type DnsLookup } from '@/domain/ssrf/publicUrl';
 import { randomId, sha256Hex } from './crypto';
 import { decodeNumberArray, encodeJsonbParam, encodePgArray } from './decode';
 import type { Sql } from './sql';
 import { decodeScanReport, rowToListing, type ListingRow } from './types';
-import { assertPublicHttpsUrl } from '@/domain/ssrf/publicUrl';
+
+/** Optional DNS resolver injected by the Worker / CI. */
+let defaultDnsLookup: DnsLookup | undefined;
+
+export function setDefaultDnsLookup(lookup: DnsLookup | undefined): void {
+  defaultDnsLookup = lookup;
+}
 
 export class RateLimitedError extends Error {
   constructor(message = 'rate_limited') {
@@ -125,113 +132,123 @@ function isRateLimited(err: unknown): boolean {
   return err instanceof RateLimitedError || (err instanceof Error && err.message === 'rate_limited');
 }
 
+async function writeScanRows(sql: Sql, listing: Listing, report: DualTrustReport, scanId: string) {
+  const reportJson = encodeJsonbParam(report);
+  const limitationsJson = encodeJsonbParam(report.limitations);
+
+  await sql.query(
+    `INSERT INTO trust_scans (
+      id, listing_id, checked_at, version,
+      security_score, trust_score,
+      security_points, security_max_points, trust_points, trust_max_points,
+      security_band, trust_band, security_summary, trust_summary,
+      limitations, methodology_path, report, coverage, combined_label, stale
+    ) VALUES (
+      $1,$2,$3::timestamptz,$4,
+      $5,$6,
+      $7,$8,$9,$10,
+      $11,$12,$13,$14,
+      $15::jsonb,$16,$17::jsonb,$18,$19,$20
+    )`,
+    [
+      scanId,
+      listing.id,
+      report.checkedAt,
+      report.version,
+      report.security.score,
+      report.trust.score,
+      report.security.points,
+      report.security.maxPoints,
+      report.trust.points,
+      report.trust.maxPoints,
+      report.security.band,
+      report.trust.band,
+      report.security.summary,
+      report.trust.summary,
+      limitationsJson,
+      report.methodologyPath,
+      reportJson,
+      report.coverage,
+      report.label,
+      report.stale,
+    ],
+  );
+
+  for (const c of report.checks) {
+    await sql.query(
+      `INSERT INTO trust_check_results (
+        scan_id, check_id, pillar, status, summary, evidence, points, max_points, scoring_note
+      ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+      [
+        scanId,
+        c.id,
+        c.pillar,
+        c.status,
+        c.summary,
+        encodeJsonbParam(c.evidence),
+        c.points,
+        c.maxPoints,
+        c.scoringNote,
+      ],
+    );
+  }
+
+  await sql.query(
+    `UPDATE listings SET
+      security_score = $2,
+      trust_score = $3,
+      last_checked_at = $4::timestamptz,
+      last_changed_at = COALESCE($7::timestamptz, $4::timestamptz),
+      latest_scan_id = $5,
+      updated_at = $4::timestamptz,
+      coverage = $6,
+      combined_label = $8,
+      stale = $9
+     WHERE id = $1`,
+    [
+      listing.id,
+      report.security.score,
+      report.trust.score,
+      report.checkedAt,
+      scanId,
+      report.coverage,
+      report.lastChangedAt ?? report.checkedAt,
+      report.label,
+      report.stale,
+    ],
+  );
+}
+
 export async function storeScan(
   sql: Sql,
   listing: Listing,
   report: DualTrustReport,
 ): Promise<string> {
   const scanId = randomId('chk');
-  const reportJson = encodeJsonbParam(report);
-  const limitationsJson = encodeJsonbParam(report.limitations);
 
-  // Prefer a transaction when the driver supports it (node-pg scripts).
-  const begin = await sql.query('BEGIN').catch(() => null);
-  try {
-    await sql.query(
-      `INSERT INTO trust_scans (
-        id, listing_id, checked_at, version,
-        security_score, trust_score,
-        security_points, security_max_points, trust_points, trust_max_points,
-        security_band, trust_band, security_summary, trust_summary,
-        limitations, methodology_path, report, coverage, combined_label, stale
-      ) VALUES (
-        $1,$2,$3::timestamptz,$4,
-        $5,$6,
-        $7,$8,$9,$10,
-        $11,$12,$13,$14,
-        $15::jsonb,$16,$17::jsonb,$18,$19,$20
-      )`,
-      [
-        scanId,
-        listing.id,
-        report.checkedAt,
-        report.version,
-        report.security.score,
-        report.trust.score,
-        report.security.points,
-        report.security.maxPoints,
-        report.trust.points,
-        report.trust.maxPoints,
-        report.security.band,
-        report.trust.band,
-        report.security.summary,
-        report.trust.summary,
-        limitationsJson,
-        report.methodologyPath,
-        reportJson,
-        report.coverage,
-        report.label,
-        report.stale,
-      ],
+  // postgres.js rejects raw BEGIN once the pool has been used — require a real
+  // transaction helper (sql.begin / reserved client). Never silently no-op.
+  if (typeof sql.transaction !== 'function') {
+    throw new Error(
+      'storeScan requires sql.transaction(); raw BEGIN is unsafe with postgres.js pools',
     );
-
-    for (const c of report.checks) {
-      await sql.query(
-        `INSERT INTO trust_check_results (
-          scan_id, check_id, pillar, status, summary, evidence, points, max_points, scoring_note
-        ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
-        [
-          scanId,
-          c.id,
-          c.pillar,
-          c.status,
-          c.summary,
-          encodeJsonbParam(c.evidence),
-          c.points,
-          c.maxPoints,
-          c.scoringNote,
-        ],
-      );
-    }
-
-    await sql.query(
-      `UPDATE listings SET
-        security_score = $2,
-        trust_score = $3,
-        last_checked_at = $4::timestamptz,
-        last_changed_at = COALESCE($7::timestamptz, $4::timestamptz),
-        latest_scan_id = $5,
-        updated_at = $4::timestamptz,
-        coverage = $6,
-        combined_label = $8,
-        stale = $9
-       WHERE id = $1`,
-      [
-        listing.id,
-        report.security.score,
-        report.trust.score,
-        report.checkedAt,
-        scanId,
-        report.coverage,
-        report.lastChangedAt ?? report.checkedAt,
-        report.label,
-        report.stale,
-      ],
-    );
-
-    if (begin) await sql.query('COMMIT');
-  } catch (err) {
-    if (begin) await sql.query('ROLLBACK').catch(() => undefined);
-    throw err;
   }
+  await sql.transaction(async (tx) => {
+    await writeScanRows(tx, listing, report, scanId);
+  });
 
   return scanId;
 }
 
-export async function runAndStoreChecks(sql: Sql, listing: Listing): Promise<DualTrustReport> {
+export async function runAndStoreChecks(
+  sql: Sql,
+  listing: Listing,
+  deps?: { fetch?: typeof fetch; dnsLookup?: import('@/domain/ssrf/publicUrl').DnsLookup },
+): Promise<DualTrustReport> {
   const attemptedAt = new Date().toISOString();
+  let report: DualTrustReport;
   try {
-    const report = await runTrustChecks(
+    report = await runTrustChecks(
       {
         url: listing.url,
         kind: listing.kind,
@@ -239,21 +256,19 @@ export async function runAndStoreChecks(sql: Sql, listing: Listing): Promise<Dua
         mcpEndpoint: listing.mcpEndpoint,
         name: listing.name,
       },
-      { fetch },
+      { fetch: deps?.fetch ?? fetch, dnsLookup: deps?.dnsLookup },
     );
-    report.lastAttemptAt = attemptedAt;
-    report.lastChangedAt = report.lastChangedAt ?? report.checkedAt;
-    await storeScan(sql, listing, report);
-    return report;
   } catch (err) {
-    // Retain last successful result; record failed attempt on the listing row.
-    await sql.query(
-      `UPDATE listings SET
-         updated_at = NOW(),
-         last_changed_at = COALESCE(last_changed_at, last_checked_at)
-       WHERE id = $1`,
-      [listing.id],
-    ).catch(() => undefined);
+    // Network/check failure: retain last successful result for callers that already have one.
+    await sql
+      .query(
+        `UPDATE listings SET
+           updated_at = NOW(),
+           last_changed_at = COALESCE(last_changed_at, last_checked_at)
+         WHERE id = $1`,
+        [listing.id],
+      )
+      .catch(() => undefined);
     console.error('trust check failed; retaining last successful scan', listing.slug, err);
     if (listing.trust) {
       return {
@@ -264,6 +279,12 @@ export async function runAndStoreChecks(sql: Sql, listing: Listing): Promise<Dua
     }
     throw err;
   }
+
+  report.lastAttemptAt = attemptedAt;
+  report.lastChangedAt = report.lastChangedAt ?? report.checkedAt;
+  // Persistence failures must surface — never report success without a saved scan.
+  await storeScan(sql, listing, report);
+  return report;
 }
 
 /** Publish a pending listing after moderator review. */
@@ -296,27 +317,30 @@ export async function rescanDueListings(
   const limit = opts.limit ?? 25;
   const days = opts.olderThanDays ?? 7;
   const { rows } = await sql.query<ListingRow>(
-    `SELECT * FROM listings
-     WHERE status = 'published'
+    `SELECT l.* FROM listings l
+     LEFT JOIN trust_scans s ON s.id = l.latest_scan_id
+     WHERE l.status = 'published'
        AND (
-         last_checked_at IS NULL
-         OR last_checked_at < NOW() - ($1::text || ' days')::interval
-         OR combined_label IS NULL
-         OR stale = true
+         l.last_checked_at IS NULL
+         OR l.last_checked_at < NOW() - ($1::text || ' days')::interval
+         OR l.combined_label IS NULL
+         OR l.stale = true
+         OR s.id IS NULL
+         OR s.version IS DISTINCT FROM $3
        )
-     ORDER BY last_checked_at ASC NULLS FIRST
+     ORDER BY
+       CASE WHEN l.stale OR s.version IS DISTINCT FROM $3 THEN 0 ELSE 1 END,
+       l.last_checked_at ASC NULLS FIRST
      LIMIT $2`,
-    [String(days), limit],
+    [String(days), limit, TRUST_CHECK_VERSION],
   );
   let updated = 0;
   let failed = 0;
   for (const row of rows) {
     const listing = rowToListing(row, await loadReport(sql, row.latest_scan_id));
     try {
-      const before = listing.trust?.checkedAt;
-      const report = await runAndStoreChecks(sql, listing);
+      const report = await runAndStoreChecks(sql, listing, { dnsLookup: defaultDnsLookup });
       if (report.scanFailed) failed += 1;
-      else if (report.checkedAt !== before) updated += 1;
       else updated += 1;
     } catch {
       failed += 1;
@@ -336,9 +360,13 @@ export async function submitListing(
   }
 
   try {
-    assertPublicHttpsUrl(input.url, 'url');
-    if (input.githubUrl) assertPublicHttpsUrl(input.githubUrl, 'githubUrl');
-    if (input.mcpEndpoint) assertPublicHttpsUrl(input.mcpEndpoint, 'mcpEndpoint');
+    await assertPublicHttpsUrlResolved(input.url, 'url', defaultDnsLookup);
+    if (input.githubUrl) {
+      await assertPublicHttpsUrlResolved(input.githubUrl, 'githubUrl', defaultDnsLookup);
+    }
+    if (input.mcpEndpoint) {
+      await assertPublicHttpsUrlResolved(input.mcpEndpoint, 'mcpEndpoint', defaultDnsLookup);
+    }
   } catch (err) {
     return {
       ok: false,
@@ -424,9 +452,9 @@ export async function submitListing(
   // Pending listings may still be scored privately; they stay noindex until published.
   if (meta.runChecks !== false) {
     try {
-      listing.trust = await runAndStoreChecks(sql, listing);
+      listing.trust = await runAndStoreChecks(sql, listing, { dnsLookup: defaultDnsLookup });
     } catch (err) {
-      console.error('trust check failed', err);
+      console.error('trust check or scan persist failed', err);
     }
   }
 
@@ -456,12 +484,23 @@ export async function recheckListing(
     throw err;
   }
   try {
-    assertPublicHttpsUrl(listing.url, 'url');
+    await assertPublicHttpsUrlResolved(listing.url, 'url', defaultDnsLookup);
   } catch {
     return { ok: false, status: 422, error: { code: 'ssrf_blocked' } };
   }
-  const report = await runAndStoreChecks(sql, listing);
-  return { ok: true, listing: { ...listing, trust: report }, report };
+  try {
+    const report = await runAndStoreChecks(sql, listing, { dnsLookup: defaultDnsLookup });
+    return { ok: true, listing: { ...listing, trust: report }, report };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 500,
+      error: {
+        code: 'scan_persist_failed',
+        message: err instanceof Error ? err.message : String(err),
+      },
+    };
+  }
 }
 
 export async function submitReviewLead(

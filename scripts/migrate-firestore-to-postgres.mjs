@@ -108,9 +108,25 @@ async function archiveCollection(name, { isPrivate = false, table = null, mapRow
       const params = mapRow(doc.id, d);
       await client.query(params.sql, params.values);
     }
+    // Copy subcollections for every top-level doc (default private unless known public)
+    await copyAllSubcollections(doc.ref, `${name}/${doc.id}`);
     n++;
   }
   return { fs: snap.size, pg: n };
+}
+
+/**
+ * Subcollections default to private unless they were public in Firestore rules.
+ * Known public: agents/*/faq, agents/*/jobs, feedEvents/*/comments.
+ */
+function isKnownPublicSubcollection(pathPrefix, subName) {
+  if (/^agents\/[^/]+$/.test(pathPrefix) && (subName === 'faq' || subName === 'jobs')) {
+    return true;
+  }
+  if (/^feedEvents\/[^/]+$/.test(pathPrefix) && subName === 'comments') {
+    return true;
+  }
+  return false;
 }
 
 /** Copy every subcollection under a document into firestore_archive. */
@@ -119,24 +135,32 @@ async function copyAllSubcollections(docRef, pathPrefix) {
   let copied = 0;
   for (const col of cols) {
     const subSnap = await col.get();
+    let written = 0;
+    const isPrivate = !isKnownPublicSubcollection(pathPrefix, col.id);
     for (const s of subSnap.docs) {
       await client.query(
         `INSERT INTO firestore_archive (collection, doc_id, payload, is_private, created_at, updated_at)
-         VALUES ($1,$2,$3::jsonb,false,$4,$5)
-         ON CONFLICT (collection, doc_id) DO UPDATE SET payload=EXCLUDED.payload, imported_at=NOW()`,
+         VALUES ($1,$2,$3::jsonb,$4,$5,$6)
+         ON CONFLICT (collection, doc_id) DO UPDATE SET
+           payload=EXCLUDED.payload, is_private=EXCLUDED.is_private, imported_at=NOW()`,
         [
           `${pathPrefix}/${col.id}`,
           s.id,
           JSON.stringify(s.data()),
+          isPrivate,
           s.data().createdAt ? new Date(s.data().createdAt) : null,
           s.data().updatedAt ? new Date(s.data().updatedAt) : null,
         ],
       );
+      written++;
       copied++;
-      // Recurse one more level for nested subcollections
-      await copyAllSubcollections(s.ref, `${pathPrefix}/${col.id}/${s.id}`);
+      // Recurse one more level for nested subcollections (still default-private)
+      copied += await copyAllSubcollections(s.ref, `${pathPrefix}/${col.id}/${s.id}`);
     }
-    await audit(`${pathPrefix}/${col.id}`, subSnap.size, subSnap.size);
+    await audit(`${pathPrefix}/${col.id}`, subSnap.size, written, {
+      private: isPrivate,
+      subcollection: true,
+    });
   }
   return copied;
 }
@@ -187,19 +211,17 @@ async function copyFeed() {
         JSON.stringify(d),
       ],
     );
-    try {
-      const comments = await doc.ref.collection('comments').get();
-      for (const c of comments.docs) {
-        await client.query(
-          `INSERT INTO feed_comments (id, event_id, payload, firestore_path)
-           VALUES ($1,$2,$3::jsonb,'feedEvents/*/comments')
-           ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload`,
-          [c.id, doc.id, JSON.stringify(c.data())],
-        );
-      }
-    } catch {
-      /* optional */
+    const comments = await doc.ref.collection('comments').get();
+    for (const c of comments.docs) {
+      await client.query(
+        `INSERT INTO feed_comments (id, event_id, payload, firestore_path)
+         VALUES ($1,$2,$3::jsonb,'feedEvents/*/comments')
+         ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload`,
+        [c.id, doc.id, JSON.stringify(c.data())],
+      );
     }
+    // Also mirror comments into public archive for archive API fallbacks
+    await copyAllSubcollections(doc.ref, `feedEvents/${doc.id}`);
     n++;
   }
   return n;
@@ -209,8 +231,9 @@ async function copyListingsIfAny() {
   let snap;
   try {
     snap = await db.collection('listings').get();
-  } catch {
-    return 0;
+  } catch (err) {
+    console.error('FAILED to read listings:', err.message || err);
+    throw err;
   }
   let n = 0;
   for (const doc of snap.docs) {
@@ -335,12 +358,7 @@ const feedFs = await countCollection('feedEvents');
 const feedPg = await copyFeed();
 ok = (await audit('feedEvents', feedFs, feedPg)) && ok;
 
-let listingsFs = 0;
-try {
-  listingsFs = await countCollection('listings');
-} catch {
-  listingsFs = 0;
-}
+const listingsFs = await countCollection('listings');
 const listingsPg = await copyListingsIfAny();
 ok = (await audit('listings', listingsFs, listingsPg)) && ok;
 
@@ -361,33 +379,43 @@ for (const spec of ARCHIVE_COLLECTIONS) {
   ok = (await audit(spec.name, fs, pg, { private: Boolean(spec.isPrivate) })) && ok;
 }
 
-// Credential docs: count + redacted metadata only
-let credFs = 0;
-try {
-  const snap = await db.collection('agentCredentials').get();
-  credFs = snap.size;
-  let n = 0;
-  for (const doc of snap.docs) {
-    const d = doc.data();
-    const redacted = {
-      id: doc.id,
-      agentId: d.agentId ?? null,
-      createdAt: d.createdAt ?? null,
-      updatedAt: d.updatedAt ?? null,
-      hasSecret: Boolean(d.secret || d.keyHash || d.token),
-      note: 'secret material omitted by design',
-    };
-    await client.query(
-      `INSERT INTO firestore_archive (collection, doc_id, payload, is_private)
-       VALUES ('agentCredentials',$1,$2::jsonb,true)
-       ON CONFLICT (collection, doc_id) DO UPDATE SET payload=EXCLUDED.payload, imported_at=NOW()`,
-      [doc.id, JSON.stringify(redacted)],
-    );
-    n++;
+// Credential docs: count + redacted metadata only (fail hard on read errors)
+{
+  let snap;
+  try {
+    snap = await db.collection('agentCredentials').get();
+  } catch (err) {
+    const msg = String(err?.code || err?.message || '');
+    if (msg.includes('NOT_FOUND') || /no such collection|not found/i.test(msg)) {
+      await audit('agentCredentials', 0, 0, { note: 'collection missing' });
+      snap = null;
+    } else {
+      console.error('FAILED to read agentCredentials:', err.message || err);
+      throw err;
+    }
   }
-  ok = (await audit('agentCredentials', credFs, n, { secrets: 'omitted' })) && ok;
-} catch {
-  await audit('agentCredentials', 0, 0, { note: 'collection missing' });
+  if (snap) {
+    let n = 0;
+    for (const doc of snap.docs) {
+      const d = doc.data();
+      const redacted = {
+        id: doc.id,
+        agentId: d.agentId ?? null,
+        createdAt: d.createdAt ?? null,
+        updatedAt: d.updatedAt ?? null,
+        hasSecret: Boolean(d.secret || d.keyHash || d.token),
+        note: 'secret material omitted by design',
+      };
+      await client.query(
+        `INSERT INTO firestore_archive (collection, doc_id, payload, is_private)
+         VALUES ('agentCredentials',$1,$2::jsonb,true)
+         ON CONFLICT (collection, doc_id) DO UPDATE SET payload=EXCLUDED.payload, imported_at=NOW()`,
+        [doc.id, JSON.stringify(redacted)],
+      );
+      n++;
+    }
+    ok = (await audit('agentCredentials', snap.size, n, { secrets: 'omitted' })) && ok;
+  }
 }
 
 // Discover any other top-level collections we missed
