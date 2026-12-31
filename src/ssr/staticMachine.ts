@@ -16,7 +16,7 @@ const DOCS: Record<string, StaticPageDoc> = {
   '/privacy': {
     title: 'Privacy',
     summary:
-      'AIskimo is an AI×CYBER product. This page describes what the Trust Index collects to operate scores, APIs, and human follow-up — not a general AI×CYBER corporate policy for every product.',
+      'AIskimo is an AI×CYBER product. This page describes what the Trust Index collects to operate scores, APIs, and human follow-up : not a general AI×CYBER corporate policy for every product.',
     sections: [
       {
         heading: 'Who we are',
@@ -27,11 +27,11 @@ const DOCS: Record<string, StaticPageDoc> = {
       {
         heading: 'What we collect',
         paragraphs: [
-          'Listing submissions — name, public URL, description, optional GitHub/MCP links, categories, and related public metadata you provide.',
-          'Automated check evidence — content and signals fetched from public pages, public APIs, and public repositories during Security/Trust scans (stored with each scan).',
-          'Deeper-review leads — name, email, optional company/message, listing reference, source, and recorded consent when you ask for a human AI×CYBER review.',
-          'Operational logs — request path, status, coarse audience class, and a salted hash of connecting IP for abuse resistance. We do not sell personal data.',
-          'Optional analytics — Cloudflare Workers Analytics Engine may receive sampled request metrics (path, status, audience). Writes are sampled to stay within Cloudflare’s free allowance; always-on API/MCP/error points store sample rate 1.',
+          'Listing submissions : name, public URL, description, optional GitHub/MCP links, categories, and related public metadata you provide.',
+          'Automated check evidence : content and signals fetched from public pages, public APIs, and public repositories during Security/Trust scans (stored with each scan).',
+          'Deeper-review leads : name, email, optional company/message, listing reference, source, and recorded consent when you ask for a human AI×CYBER review.',
+          'Operational logs : request path, status, coarse audience class, and a salted hash of connecting IP for abuse resistance. We do not sell personal data.',
+          'Optional analytics : Cloudflare Workers Analytics Engine may receive sampled request metrics (path, status, audience). Writes are sampled to stay within Cloudflare’s free allowance; always-on API/MCP/error points store sample rate 1.',
         ],
       },
       {
@@ -122,7 +122,7 @@ const DOCS: Record<string, StaticPageDoc> = {
       {
         heading: 'Browse',
         paragraphs: [
-          '/archive/agents — archived profiles. /archive/feed — archived posts. /agents — legacy SPA. /api/v1/archive/* — JSON for machines. Private archive IDs return 404.',
+          '/archive/agents : archived profiles. /archive/feed : archived posts. /agents : legacy SPA. /api/v1/archive/* : JSON for machines. Private archive IDs return 404.',
         ],
       },
     ],
@@ -172,7 +172,7 @@ const DOCS: Record<string, StaticPageDoc> = {
       {
         heading: 'Limits',
         paragraphs: [
-          'Scores are passive signals — not a penetration test or certification.',
+          'Scores are passive signals : not a penetration test or certification.',
         ],
       },
     ],
@@ -193,7 +193,7 @@ const DOCS: Record<string, StaticPageDoc> = {
   '/threat-gauge': {
     title: 'Threat gauge',
     summary:
-      'Coarse install gauge from AIskimo labels — not a live threat feed. High concern → do not install; stale/insufficient → unknown; Strong/Good → advisory pass only.',
+      'Coarse install gauge from AIskimo labels : not a live threat feed. High concern → do not install; stale/insufficient → unknown; Strong/Good → advisory pass only.',
     sections: [
       {
         heading: 'Coverage',
@@ -209,7 +209,7 @@ const DOCS: Record<string, StaticPageDoc> = {
       {
         heading: 'Scope',
         paragraphs: [
-          'Only published, non-stale listings can return pass or caution. Advisory — not a warranty.',
+          'Only published, non-stale listings can return pass or caution. Advisory : not a warranty.',
         ],
       },
     ],
@@ -230,7 +230,7 @@ export function staticPageMarkdown(path: string, origin: string): string | null 
     doc.summary,
     '',
     ...doc.sections.flatMap((s) => [`## ${s.heading}`, '', ...s.paragraphs.map((p) => `- ${p}`), '']),
-    `Company: AI×CYBER — ${COMPANY_URL}`,
+    `Company: AI×CYBER : ${COMPANY_URL}`,
     `Contact: ${CONTACT_EMAIL}`,
     `Canonical HTML: ${base}${path}`,
     '',

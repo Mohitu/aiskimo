@@ -1,8 +1,17 @@
 import { findAlternatives, listingsBuiltWith } from '@/domain/listings/alternatives';
+import { categoryDisplayName } from '@/domain/listings/categoryLabels';
+import {
+  DIRECTORY_PAGE_SIZE,
+  categoryPath,
+  directoryPath,
+  totalPages,
+} from '@/domain/listings/pagination';
+import { isAlternativesIndexable, isSafetyIndexable } from '@/domain/listings/seoIndexability';
 import { LISTING_CATEGORIES, type Listing } from '@/domain/listings/types';
 import { METHODOLOGY } from '@/domain/trust/methodology';
 import type { CheckResult, DualTrustReport, PillarScore } from '@/domain/trust/types';
 import {
+  COMPANY_LINKEDIN,
   COMPANY_URL,
   CONTACT_EMAIL,
   color,
@@ -14,10 +23,14 @@ import { CHECK_TITLES, qualifiesForSecurityCheckedBadge } from '@/domain/trust/t
 
 function scoreCard(title: string, pillar: PillarScore | undefined): string {
   const band = pillar?.band ?? 'unscored';
-  const num = pillar?.score == null ? '—' : String(pillar.score);
+  const num = pillar?.score == null ? 'Not scored yet' : String(pillar.score);
+  const denom =
+    pillar?.score == null
+      ? ''
+      : `<span style="font-size:1rem;font-weight:500;color:${color.textMuted}">/100</span>`;
   return `<div class="score ${band}">
     <div class="label">${escapeHtml(title)}</div>
-    <div class="num">${escapeHtml(num)}<span style="font-size:1rem;font-weight:500;color:${color.textMuted}">/100</span></div>
+    <div class="num">${escapeHtml(num)}${denom}</div>
     <div class="band">${escapeHtml(band)}</div>
     <p class="muted" style="margin:.6rem 0 0;font-size:.9rem">${escapeHtml(pillar?.summary ?? 'Not scored yet.')}</p>
     <p class="faint" style="margin:.35rem 0 0;font-size:.8rem;font-family:var(--mono, 'JetBrains Mono', monospace)">${pillar ? `${pillar.points}/${pillar.maxPoints} points` : ''}</p>
@@ -30,7 +43,7 @@ function formatEvidence(evidence: Record<string, unknown>): string {
   const items = entries
     .map(([key, value]) => {
       let shown: string;
-      if (value == null) shown = '—';
+      if (value == null) shown = 'Unknown';
       else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
         shown = String(value);
       } else if (Array.isArray(value)) {
@@ -67,7 +80,7 @@ function initial(name: string): string {
   return escapeHtml(ch ? ch.toUpperCase() : '?');
 }
 
-/** Same accent set as `src/theme/tokens.ts` — pick stably from the listing name. */
+/** Same accent set as `src/theme/tokens.ts` : pick stably from the listing name. */
 const AVATAR_ACCENTS = ['blue', 'teal', 'purple', 'amber', 'pink', 'olive', 'slate'] as const;
 
 function accentFor(name: string): (typeof AVATAR_ACCENTS)[number] {
@@ -80,24 +93,89 @@ function listingRow(l: Listing, origin: string): string {
   const sec = l.trust?.security.score;
   const tru = l.trust?.trust.score;
   const accent = accentFor(l.name);
+  const secLabel = sec == null ? 'Not scored yet' : String(sec);
+  const truLabel = tru == null ? 'Not scored yet' : String(tru);
   return `<a class="feed-card hov-card" href="${origin}/l/${encodeURIComponent(l.slug)}">
     <div class="avatar-tile ${accent}" aria-hidden="true">${initial(l.name)}</div>
     <div>
-      <h3>${escapeHtml(l.name)}</h3>
+      <p class="feed-title">${escapeHtml(l.name)}</p>
       <p class="body">${escapeHtml(l.description.slice(0, 160))}${l.description.length > 160 ? '…' : ''}</p>
       <div class="pills">
         <span class="pill">${escapeHtml(l.kind)}</span>
         ${l.categories
           .slice(0, 4)
-          .map((c) => `<span class="pill">${escapeHtml(c)}</span>`)
+          .map((c) => `<span class="pill">${escapeHtml(categoryDisplayName(c))}</span>`)
           .join('')}
       </div>
     </div>
     <div class="mini-scores" aria-label="Scores">
-      <span>SEC ${sec ?? '—'}</span>
-      <span>TRU ${tru ?? '—'}</span>
+      <span>SEC ${escapeHtml(secLabel)}</span>
+      <span>TRU ${escapeHtml(truLabel)}</span>
     </div>
   </a>`;
+}
+
+function paginationNav(opts: {
+  page: number;
+  total: number;
+  pageSize?: number;
+  hrefForPage: (page: number) => string;
+}): string {
+  const pageSize = opts.pageSize ?? DIRECTORY_PAGE_SIZE;
+  const pages = totalPages(opts.total, pageSize);
+  if (pages <= 1) return '';
+  const prev =
+    opts.page > 1
+      ? `<a class="btn-ghost" rel="prev" href="${opts.hrefForPage(opts.page - 1)}">Previous</a>`
+      : `<span class="muted">Previous</span>`;
+  const next =
+    opts.page < pages
+      ? `<a class="btn-ghost" rel="next" href="${opts.hrefForPage(opts.page + 1)}">Next</a>`
+      : `<span class="muted">Next</span>`;
+  return `<nav class="pagination" aria-label="Pagination" style="display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:18px">
+    ${prev}
+    <span class="muted">Page ${opts.page} of ${pages}</span>
+    ${next}
+  </nav>`;
+}
+
+function itemListJsonLd(
+  origin: string,
+  name: string,
+  path: string,
+  listings: Listing[],
+): Record<string, unknown> {
+  const base = origin.replace(/\/$/, '');
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name,
+    url: `${base}${path}`,
+    numberOfItems: listings.length,
+    itemListElement: listings.map((l, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      url: `${base}/l/${encodeURIComponent(l.slug)}`,
+      name: l.name,
+    })),
+  };
+}
+
+function organizationJsonLd(origin: string): Record<string, unknown> {
+  const base = origin.replace(/\/$/, '');
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: 'AIskimo',
+    url: base,
+    logo: `${base}/aiskimo-logo.png`,
+    parentOrganization: {
+      '@type': 'Organization',
+      name: 'AI×CYBER',
+      url: COMPANY_URL,
+    },
+    sameAs: [COMPANY_URL, COMPANY_LINKEDIN],
+  };
 }
 
 function masthead(opts: {
@@ -121,7 +199,7 @@ function deeperReviewCta(listing?: Listing): string {
   return `<section class="section" id="deeper-review">
     <h2>Request a deeper security review</h2>
     <p class="lead">Automated scores are a starting point. AI×CYBER can run a deeper review for buyers or vendors.</p>
-    <p class="muted" style="margin:12px 0 0;font-size:15px;font-style:normal;max-width:620px">We'll follow up by email from <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. No automated emails are sent. No price is shown here — use Contact us and we'll reply.</p>
+    <p class="muted" style="margin:12px 0 0;font-size:15px;font-style:normal;max-width:620px">We'll follow up by email from <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. No automated emails are sent. No price is shown here: use Contact us and we'll reply.</p>
     <form class="form" method="post" action="/api/trust/review-leads" style="margin-top:18px">
       ${slug}
       <input type="hidden" name="source" value="${listing ? 'listing' : 'vendor'}" />
@@ -163,7 +241,7 @@ function homeRightRail(listings: Listing[]): string {
           top
             .map(
               (l) =>
-                `<a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)} · ${l.trust?.security.score ?? '—'}</a>`,
+                `<a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)} · ${l.trust?.security.score ?? 'Not scored yet'}</a>`,
             )
             .join('') || '<span class="muted">No scored listings yet.</span>'
         }
@@ -185,24 +263,29 @@ function directoryTabs(active: 'directory' | 'mcp' | 'methodology' | 'submit'): 
   const item = (href: string, label: string, on: boolean) =>
     `<a href="${href}" class="${on ? 'on' : ''}">${escapeHtml(label)}</a>`;
   return `<nav class="tabs" aria-label="Directory">
-    ${item('/', 'Directory', active === 'directory')}
+    ${item('/directory', 'Directory', active === 'directory')}
     ${item('/category/mcp', 'MCP', active === 'mcp')}
     ${item('/methodology', 'Methodology', active === 'methodology')}
     ${item('/submit', 'Submit', active === 'submit')}
-    <span class="meta">Aiskimo · AI×CYBER</span>
+    <span class="meta">AIskimo · AI×CYBER</span>
   </nav>`;
 }
+
+/** Home shows a ranked teaser; full crawlable catalogue lives at /directory. */
+const HOME_DIRECTORY_TEASER = 24;
 
 export function renderHome(
   origin: string,
   listings: Listing[],
-  opts?: { query?: string; noindex?: boolean },
+  opts?: { query?: string; noindex?: boolean; totalPublished?: number },
 ): string {
   const published = listings.filter((l) => l.status === 'published');
   const top = [...published].sort(
     (a, b) => (b.trust?.security.score ?? -1) - (a.trust?.security.score ?? -1),
   );
   const q = opts?.query?.trim();
+  const totalPublished = opts?.totalPublished ?? published.length;
+  const teaser = q ? top : top.slice(0, HOME_DIRECTORY_TEASER);
 
   const body = `
     ${directoryTabs('directory')}
@@ -211,117 +294,198 @@ export function renderHome(
       title: q ? `Results for “${q}”` : 'Security and Trust scores for AI tools',
       lede: q
         ? `${published.length} matching published listing(s).`
-        : 'A public directory of AI tools, agents and MCP servers. Every listing gets a transparent <strong>Security Score</strong> and <strong>Trust Score</strong> — with evidence.',
+        : 'A public directory of AI tools, agents and MCP servers. Every listing gets a transparent <strong>Security Score</strong> and <strong>Trust Score</strong>, with evidence.',
       actions: `
         <a class="btn-primary" href="/submit">Submit a listing</a>
+        <a class="btn-ghost" href="/directory">Browse the directory</a>
         <a class="btn-ghost" href="/methodology">Read the methodology</a>
-        <a class="btn-ghost" href="${COMPANY_URL}">AI×CYBER</a>
       `,
     })}
     <section class="section">
       <h2>Directory</h2>
-      <p class="lead">${published.length} published listings · ranked by Security Score${q ? ` · search “${escapeHtml(q)}”` : ''}</p>
+      <p class="lead">${totalPublished} published listings, ranked by Security Score${q ? ` · search “${escapeHtml(q)}”` : ''}. <a href="/directory">View full directory</a>.</p>
       <div class="list" style="margin-top:16px">
-        ${top.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings yet. Seed Postgres or submit one.</p>'}
+        ${teaser.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}
       </div>
+      ${
+        !q && totalPublished > HOME_DIRECTORY_TEASER
+          ? `<p class="muted" style="margin-top:14px"><a href="/directory">See all ${totalPublished} listings</a> · <a href="${directoryPath(2)}">Page 2</a></p>`
+          : !q
+            ? `<p class="muted" style="margin-top:14px"><a href="/directory">Full directory</a></p>`
+            : ''
+      }
     </section>
     <section class="section">
       <h2>Categories</h2>
       <p class="lead">Browse by kind of work.</p>
       <div class="pills" style="margin-top:14px">
-        ${LISTING_CATEGORIES.map((c) => `<a class="pill" href="/category/${c}">${c}</a>`).join('')}
+        ${LISTING_CATEGORIES.map(
+          (c) =>
+            `<a class="pill" href="/category/${c}">${escapeHtml(categoryDisplayName(c))}</a>`,
+        ).join('')}
       </div>
     </section>
     ${deeperReviewCta()}
   `;
 
+  const base = origin.replace(/\/$/, '');
   return layout({
-    title: 'AIskimo — Trust Index for AI tools · AI×CYBER',
+    title: 'AIskimo Trust Index for AI tools',
     description:
-      'AIskimo is an AI×CYBER product: a public directory of AI tools, agents and MCP servers with explainable Security and Trust scores.',
+      'AIskimo, an AI×CYBER product: a public directory of AI tools, agents and MCP servers with explainable Security and Trust scores.',
     path: '/',
     origin,
     body,
     active: 'home',
     rightRail: homeRightRail(published),
     noindex: opts?.noindex,
-    jsonLd: {
-      '@context': 'https://schema.org',
-      '@type': 'WebSite',
-      name: 'AIskimo',
-      url: origin,
-      description: 'Trust Index for AI tools, agents and MCP servers',
-      publisher: { '@type': 'Organization', name: 'AI×CYBER', url: COMPANY_URL },
-    },
+    jsonLd: [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: 'AIskimo',
+        url: base,
+        description: 'Trust Index for AI tools, agents and MCP servers',
+        publisher: { '@type': 'Organization', name: 'AI×CYBER', url: COMPANY_URL },
+      },
+      organizationJsonLd(origin),
+    ],
+  });
+}
+
+export function renderDirectory(
+  origin: string,
+  listings: Listing[],
+  opts: { page: number; total: number; pageSize?: number },
+): string {
+  const pageSize = opts.pageSize ?? DIRECTORY_PAGE_SIZE;
+  const pages = totalPages(opts.total, pageSize);
+  const path = directoryPath(opts.page);
+  const body = `
+    ${directoryTabs('directory')}
+    ${masthead({
+      kicker: 'Directory · AIskimo',
+      title: 'AI tool directory',
+      lede: `${opts.total} published listings, ranked by Security Score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.`,
+      actions: `<a class="btn-ghost" href="/">Home</a><a class="btn-ghost" href="/submit">Submit a listing</a>`,
+    })}
+    <section class="section">
+      <h2>All listings</h2>
+      <div class="list" style="margin-top:16px">
+        ${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}
+      </div>
+      ${paginationNav({
+        page: opts.page,
+        total: opts.total,
+        pageSize,
+        hrefForPage: directoryPath,
+      })}
+    </section>
+  `;
+  return layout({
+    title:
+      opts.page <= 1
+        ? 'AI tool directory | AIskimo'
+        : `AI tool directory, page ${opts.page} | AIskimo`,
+    description: `Browse ${opts.total} published AI tools, agents and MCP servers with Security and Trust scores on AIskimo.`,
+    path,
+    origin,
+    body,
+    active: 'home',
+    rightRail: homeRightRail(listings),
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Directory', path: '/directory' },
+      ...(opts.page > 1 ? [{ name: `Page ${opts.page}`, path }] : []),
+    ],
+    jsonLd: itemListJsonLd(origin, 'AIskimo directory', path, listings),
+    machineReadable: false,
   });
 }
 
 function formatHumanDate(iso?: string): string {
-  if (!iso) return '—';
+  if (!iso) return 'Unknown';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-export function renderListing(
-  origin: string,
-  listing: Listing,
-  pool: Listing[],
-  opts?: { safetyPage?: boolean },
-): string {
+export function safetyAnswerSentence(listing: Listing): string {
+  const report = listing.trust;
+  const label = report?.labelText ?? 'Not checked';
+  const coverage = report?.coverage;
+  const checked = formatHumanDate(report?.checkedAt);
+  const sec = report?.security.score;
+  const tru = report?.trust.score;
+  const secText = sec == null ? 'Not scored yet' : `${sec}/100`;
+  const truText = tru == null ? 'Not scored yet' : `${tru}/100`;
+  if (!report || report.label === 'not_checked') {
+    return `${listing.name} has not been checked by AIskimo yet. Security Score: ${secText}. Trust Score: ${truText}. Coverage: Unknown. Last checked: Unknown.`;
+  }
+  if (report.stale) {
+    return `${listing.name} has a stored scan from an older methodology. Treat the result as unknown until AIskimo rescans it. Last stored check: ${checked}. Security Score: ${secText}. Trust Score: ${truText}. Coverage: ${coverage ?? 'Unknown'}%.`;
+  }
+  if (report.label === 'high_concern') {
+    return `Based on AIskimo automated checks, ${listing.name} currently rates High concern. Security Score: ${secText}. Trust Score: ${truText}. Coverage: ${coverage ?? 'Unknown'}%. Last checked: ${checked}.`;
+  }
+  if (report.label === 'insufficient_evidence') {
+    return `There is insufficient automated evidence to call ${listing.name} safe. Security Score: ${secText}. Trust Score: ${truText}. Coverage: ${coverage ?? 'Unknown'}%. Last checked: ${checked}.`;
+  }
+  return `Based on AIskimo automated checks, ${listing.name} currently rates ${label}. Security Score: ${secText}. Trust Score: ${truText}. Coverage: ${coverage ?? 'Unknown'}%. Last checked: ${checked}.`;
+}
+
+export function renderListing(origin: string, listing: Listing, pool: Listing[]): string {
   const report = listing.trust;
   const alts = findAlternatives(listing, pool);
   const checked = formatHumanDate(report?.checkedAt);
   const changed = formatHumanDate(report?.lastChangedAt || report?.checkedAt);
   const label = report?.labelText ?? 'Not checked';
   const coverage = report?.coverage;
-
   const securityChecks = (report?.checks ?? []).filter((c) => c.pillar === 'security');
   const trustChecks = (report?.checks ?? []).filter((c) => c.pillar === 'trust');
-
-  const safetyAnswer = (() => {
-    if (!report) return `${listing.name} has not been checked by AIskimo yet.`;
-    if (report.label === 'high_concern')
-      return `${listing.name} shows High concern on automated AIskimo checks — review evidence before install.`;
-    if (report.stale && report.label === 'not_checked')
-      return `${listing.name} has a stored scan from an older methodology version. Scores are hidden until AIskimo rescans it. Use check-before-install for the current verdict (unknown until then).`;
-    if (report.label === 'insufficient_evidence' || report.label === 'not_checked')
-      return `There is insufficient automated evidence to call ${listing.name} “safe.” Treat it as unknown until coverage improves.`;
-    if (report.label === 'strong' || report.label === 'good')
-      return `${listing.name} currently rates ${label} on AIskimo’s automated Security and Trust scores (coverage ${coverage}%). This is not a certification — read the evidence and re-check when the product changes.`;
-    return `${listing.name} currently rates ${label} (coverage ${coverage ?? '—'}%). Read the evidence below before you install or grant permissions.`;
-  })();
-
   const badgeEligible = qualifiesForSecurityCheckedBadge(report);
+  const secMeta =
+    report?.security.score == null ? 'Not scored yet' : `${report.security.score}/100`;
+  const truMeta = report?.trust.score == null ? 'Not scored yet' : `${report.trust.score}/100`;
+  const base = origin.replace(/\/$/, '');
+  const listingUrl = `${base}/l/${listing.slug}`;
+
   const body = `
-    <p class="muted" style="margin:0;font-size:13px"><a href="/">Directory</a> / ${escapeHtml(listing.kind)}</p>
+    <p class="muted" style="margin:0;font-size:13px"><a href="/directory">Directory</a> / ${escapeHtml(listing.kind)}</p>
     ${masthead({
-      kicker: opts?.safetyPage ? `Is ${listing.name} safe? · AIskimo` : `${listing.kind} · AIskimo`,
-      title: opts?.safetyPage ? `Is ${listing.name} safe?` : listing.name,
-      lede: opts?.safetyPage ? escapeHtml(safetyAnswer) : escapeHtml(listing.description),
+      kicker: `${listing.kind} · AIskimo`,
+      title: listing.name,
+      lede: escapeHtml(listing.description),
       actions: `
         <a class="btn-primary" href="${escapeHtml(listing.url)}" rel="noopener nofollow">Visit site</a>
         ${listing.githubUrl ? `<a class="btn-ghost" href="${escapeHtml(listing.githubUrl)}" rel="noopener">GitHub</a>` : ''}
         <a class="btn-ghost" href="/alternatives/${encodeURIComponent(listing.slug)}">Alternatives</a>
-        <a class="btn-ghost" href="/tools/${encodeURIComponent(listing.slug)}/safety">Safety answer</a>
+        <a class="btn-ghost" href="/tools/${encodeURIComponent(listing.slug)}/safety">Is it safe?</a>
         ${badgeEligible ? `<a class="btn-ghost" href="/badge/${encodeURIComponent(listing.slug)}.svg">Embed badge</a>` : ''}
       `,
     })}
     <div class="pills">
       <span class="pill">${escapeHtml(label)}${report?.stale ? ' · Stale' : ''}</span>
-      <span class="pill">Coverage ${coverage ?? '—'}%</span>
-      ${listing.categories.map((c) => `<a class="pill" href="/category/${encodeURIComponent(c)}">${escapeHtml(c)}</a>`).join('')}
-      ${listing.builtWith.map((b) => `<a class="pill" href="/built-with/${encodeURIComponent(b)}">built with ${escapeHtml(b)}</a>`).join('')}
+      <span class="pill">Coverage ${coverage ?? 'Unknown'}%</span>
+      ${listing.categories
+        .map(
+          (c) =>
+            `<a class="pill" href="/category/${encodeURIComponent(c)}">${escapeHtml(categoryDisplayName(c))}</a>`,
+        )
+        .join('')}
+      ${listing.builtWith
+        .map((b) => `<a class="pill" href="/built-with/${encodeURIComponent(b)}">built with ${escapeHtml(b)}</a>`)
+        .join('')}
     </div>
 
     <div class="scores">
       ${scoreCard('Security Score', report?.security)}
       ${scoreCard('Trust Score', report?.trust)}
     </div>
-    <p class="faint" style="font-family:'JetBrains Mono',monospace;font-size:12px;margin:0">Last checked ${escapeHtml(checked)} · Last changed ${escapeHtml(changed)} · methodology v${escapeHtml(report?.version ?? '—')} · <a href="/methodology">How scoring works</a></p>
+    <p class="faint" style="font-family:'JetBrains Mono',monospace;font-size:12px;margin:0">Last checked ${escapeHtml(checked)} · Last changed ${escapeHtml(changed)} · methodology v${escapeHtml(report?.version ?? 'Unknown')} · <a href="/methodology">How scoring works</a></p>
     ${
       badgeEligible
-        ? `<p class="muted" style="font-size:13px">Embed: <code>&lt;a href="${origin}/l/${escapeHtml(listing.slug)}"&gt;&lt;img alt="Security checked by AIskimo" src="${origin}/badge/${escapeHtml(listing.slug)}.svg" /&gt;&lt;/a&gt;</code></p>`
+        ? `<p class="muted" style="font-size:13px">Embed: <code>&lt;a href="${listingUrl}"&gt;&lt;img alt="Security checked by AIskimo" src="${base}/badge/${escapeHtml(listing.slug)}.svg" /&gt;&lt;/a&gt;</code></p>`
         : '<p class="muted" style="font-size:13px">Security-checked badge is available only for Strong or Good listings that are not stale.</p>'
     }
 
@@ -346,7 +510,7 @@ export function renderListing(
 
     <section class="section">
       <h2>Alternatives by score</h2>
-      <p class="lead">Same category/kind, ranked by Security then Trust — not votes.</p>
+      <p class="lead">Same category or kind, ranked by Security then Trust, not votes.</p>
       <div class="list" style="margin-top:16px">
         ${alts.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No alternatives yet.</p>'}
       </div>
@@ -354,7 +518,7 @@ export function renderListing(
 
     <section class="section" id="dispute">
       <h2>Dispute or correct this result</h2>
-      <p class="lead">Think evidence is wrong or outdated? Tell us — stored privately, no automated emails.</p>
+      <p class="lead">Think evidence is wrong or outdated? Tell us. Stored privately, no automated emails.</p>
       <form class="form" method="post" action="/api/trust/disputes" style="margin-top:14px">
         <input type="hidden" name="listingSlug" value="${escapeHtml(listing.slug)}" />
         <label>Name<input name="name" /></label>
@@ -369,48 +533,164 @@ export function renderListing(
   `;
 
   return layout({
-    title: opts?.safetyPage
-      ? `Is ${listing.name} safe? · AIskimo`
-      : `${listing.name} — Security & Trust scores · AIskimo`,
-    description: `${listing.name}: ${label}. Security ${report?.security.score ?? 'n/a'}/100, Trust ${report?.trust.score ?? 'n/a'}/100. Evidence-backed checks by AIskimo, an AI×CYBER product.`,
-    path: opts?.safetyPage ? `/tools/${listing.slug}/safety` : `/l/${listing.slug}`,
+    title: `${listing.name} security score and trust score | AIskimo`,
+    description: `${listing.name}: ${label}. Security ${secMeta}, Trust ${truMeta}. Evidence-backed checks by AIskimo, an AI×CYBER product.`,
+    path: `/l/${listing.slug}`,
     origin,
     body,
     active: 'listing',
     rightRail: homeRightRail(pool),
     breadcrumbs: [
       { name: 'Home', path: '/' },
+      { name: 'Directory', path: '/directory' },
       { name: listing.name, path: `/l/${listing.slug}` },
     ],
     jsonLd: {
       '@context': 'https://schema.org',
       '@type': 'SoftwareApplication',
       name: listing.name,
-      url: listing.url,
+      url: listingUrl,
+      sameAs: [listing.url],
       description: listing.description,
       applicationCategory: listing.kind,
     },
   });
 }
 
-export function renderAlternatives(origin: string, listing: Listing, pool: Listing[]): string {
+function checksSection(
+  title: string,
+  checks: CheckResult[],
+  empty: string,
+): string {
+  if (!checks.length) {
+    return `<section class="section"><h2>${escapeHtml(title)}</h2><p class="lead">Unknown. ${escapeHtml(empty)}</p></section>`;
+  }
+  return `<section class="section">
+    <h2>${escapeHtml(title)}</h2>
+    <div style="margin-top:14px">${checks.map(checkBlock).join('')}</div>
+  </section>`;
+}
+
+/** Distinct "Is X safe?" answer page (not a near-duplicate of the listing). */
+export function renderSafetyPage(origin: string, listing: Listing, pool: Listing[]): string {
+  const report = listing.trust;
+  const answer = safetyAnswerSentence(listing);
+  const path = `/tools/${listing.slug}/safety`;
+  const indexable = isSafetyIndexable(listing);
+  const securityChecks = (report?.checks ?? []).filter((c) => c.pillar === 'security');
+  const trustChecks = (report?.checks ?? []).filter((c) => c.pillar === 'trust');
+  const perm = securityChecks.filter((c) =>
+    ['authentication', 'permissions'].includes(c.id),
+  );
+  const privacy = trustChecks.filter((c) =>
+    ['privacy_policy', 'data_retention', 'training_sharing'].includes(c.id),
+  );
+  const vulns = securityChecks.filter((c) =>
+    ['known_vulnerabilities', 'dependencies_integrity', 'maintenance'].includes(c.id),
+  );
+  const checkedBits = securityChecks
+    .concat(trustChecks)
+    .filter((c) => !perm.includes(c) && !privacy.includes(c) && !vulns.includes(c));
+  const alts = findAlternatives(listing, pool, 8).filter(isSafetyIndexable);
+  const limitations = report?.limitations ?? [];
+
+  const body = `
+    <p class="muted" style="margin:0;font-size:13px"><a href="/directory">Directory</a> / <a href="/l/${encodeURIComponent(listing.slug)}">${escapeHtml(listing.name)}</a> / Safety</p>
+    ${masthead({
+      kicker: 'Safety answer · AIskimo',
+      title: `Is ${listing.name} safe?`,
+      lede: escapeHtml(answer),
+      actions: `<a class="btn-primary" href="/l/${encodeURIComponent(listing.slug)}">Full evidence on the listing</a>
+        <a class="btn-ghost" href="/methodology">How scoring works</a>`,
+    })}
+    ${checksSection('What AIskimo checked', checkedBits, 'No completed check evidence is stored for this listing yet.')}
+    ${checksSection('Permissions and access', perm, 'No authentication or permissions evidence is stored.')}
+    ${checksSection('Privacy, training and retention', privacy, 'No privacy, training or retention evidence is stored.')}
+    ${checksSection('Known vulnerabilities and maintenance', vulns, 'No vulnerability or maintenance evidence is stored.')}
+    <section class="section">
+      <h2>What we did not check</h2>
+      ${
+        limitations.length
+          ? `<ul class="limitations">${limitations.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>`
+          : '<p class="lead">Unknown. No limitation notes are stored for this listing.</p>'
+      }
+    </section>
+    <section class="section">
+      <h2>Alternatives</h2>
+      ${
+        alts.length
+          ? `<div class="list" style="margin-top:16px">${alts
+              .map((l) => {
+                const sec = l.trust?.security.score;
+                const tru = l.trust?.trust.score;
+                return `<p><a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a>: Security ${sec ?? 'Not scored yet'}, Trust ${tru ?? 'Not scored yet'} · <a href="/tools/${encodeURIComponent(l.slug)}/safety">Is ${escapeHtml(l.name)} safe?</a></p>`;
+              })
+              .join('')}</div>`
+          : '<p class="lead">Unknown. No scanned alternatives with current evidence are available yet.</p>'
+      }
+    </section>
+    <section class="section">
+      <h2>How scoring works</h2>
+      <p class="lead">AIskimo publishes automated Security Score and Trust Score signals with stored evidence. Read the open methodology at <a href="/methodology">/methodology</a>. This page is not a certification.</p>
+    </section>
+  `;
+
+  return layout({
+    title: `Is ${listing.name} safe? Security and privacy check | AIskimo`,
+    description: answer,
+    path,
+    origin,
+    body,
+    active: 'listing',
+    noindex: !indexable,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: listing.name, path: `/l/${listing.slug}` },
+      { name: `Is ${listing.name} safe?`, path },
+    ],
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'WebPage',
+      name: `Is ${listing.name} safe?`,
+      url: `${origin.replace(/\/$/, '')}${path}`,
+      description: answer,
+      isPartOf: { '@type': 'WebSite', name: 'AIskimo', url: origin.replace(/\/$/, '') },
+    },
+  });
+}
+
+export function renderAlternatives(
+  origin: string,
+  listing: Listing,
+  pool: Listing[],
+  opts?: { noindex?: boolean },
+): string {
   const alts = findAlternatives(listing, pool, 30);
+  const path = `/alternatives/${listing.slug}`;
+  const noindex = opts?.noindex ?? !isAlternativesIndexable(listing, pool);
   const body = `
     ${masthead({
-      kicker: 'Alternatives · Aiskimo',
+      kicker: 'Alternatives · AIskimo',
       title: `Alternatives to ${listing.name}`,
-      lede: 'Ranked by Aiskimo Security Score then Trust Score using the same automated checks — not anonymous votes.',
+      lede: 'Ranked by AIskimo Security Score then Trust Score using the same automated checks, not anonymous votes.',
       actions: `<a class="btn-ghost" href="/l/${encodeURIComponent(listing.slug)}">Back to ${escapeHtml(listing.name)}</a>`,
     })}
     <div class="list">${alts.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No alternatives yet.</p>'}</div>
   `;
   return layout({
-    title: `Alternatives to ${listing.name} · Aiskimo`,
-    description: `AI tools and MCP servers comparable to ${listing.name}, ranked by explainable Security and Trust scores.`,
-    path: `/alternatives/${listing.slug}`,
+    title: `Alternatives to ${listing.name} compared on security | AIskimo`,
+    description: `AI tools and MCP servers comparable to ${listing.name}, ranked by explainable Security and Trust scores on AIskimo.`,
+    path,
     origin,
     body,
     active: 'home',
+    noindex,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: listing.name, path: `/l/${listing.slug}` },
+      { name: 'Alternatives', path },
+    ],
+    jsonLd: itemListJsonLd(origin, `Alternatives to ${listing.name}`, path, alts),
   });
 }
 
@@ -418,56 +698,80 @@ export function renderCategory(
   origin: string,
   category: string,
   listings: Listing[],
-  opts?: { noindex?: boolean },
+  opts?: { noindex?: boolean; page?: number; total?: number; pageSize?: number },
 ): string {
-  const sorted = [...listings].sort(
-    (a, b) => (b.trust?.security.score ?? -1) - (a.trust?.security.score ?? -1),
-  );
+  const page = opts?.page ?? 1;
+  const pageSize = opts?.pageSize ?? DIRECTORY_PAGE_SIZE;
+  const total = opts?.total ?? listings.length;
+  const display = categoryDisplayName(category);
+  const path = categoryPath(category, page);
+  const pages = totalPages(total, pageSize);
   const active: NavActive = category === 'mcp' ? 'mcp' : 'home';
   const body = `
     ${directoryTabs(category === 'mcp' ? 'mcp' : 'directory')}
     ${masthead({
       kicker: 'Category · AIskimo',
-      title: category,
-      lede: `${sorted.length} listings in this category, ordered by Security Score.`,
+      title: display,
+      lede: `${total} listings in this category, ordered by Security Score.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}`,
     })}
-    <div class="list">${sorted.map((l) => listingRow(l, origin)).join('') || '<p class="muted">Nothing in this category yet.</p>'}</div>
+    <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">Nothing in this category yet.</p>'}</div>
+    ${paginationNav({
+      page,
+      total,
+      pageSize,
+      hrefForPage: (p) => categoryPath(category, p),
+    })}
   `;
-  const empty = sorted.length === 0;
+  const empty = total === 0;
   return layout({
-    title: `${category} — AI Trust Index · AIskimo`,
-    description: `AIskimo directory category ${category}: AI tools with Security and Trust scores.`,
-    path: `/category/${category}`,
+    title:
+      page <= 1
+        ? `${display} AI tools | AIskimo`
+        : `${display} AI tools, page ${page} | AIskimo`,
+    description: `AIskimo directory: ${display}. AI tools with Security and Trust scores.`,
+    path,
     origin,
     body,
     active,
-    rightRail: homeRightRail(sorted),
+    rightRail: homeRightRail(listings),
     noindex: opts?.noindex || empty,
-    // Empty / 404 category pages must not advertise .md/.json alternates.
-    machineReadable: !empty && !opts?.noindex,
+    machineReadable: !empty && !opts?.noindex && page <= 1,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Directory', path: '/directory' },
+      { name: display, path: categoryPath(category, 1) },
+      ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
+    ],
+    jsonLd: itemListJsonLd(origin, display, path, listings),
   });
 }
 
 export function renderBuiltWith(origin: string, tool: string, pool: Listing[]): string {
   const listings = listingsBuiltWith(tool, pool);
   const empty = listings.length === 0;
+  const path = `/built-with/${tool}`;
   const body = `
     ${masthead({
-      kicker: 'Built with · Aiskimo',
+      kicker: 'Built with · AIskimo',
       title: `Built with ${tool}`,
-      lede: `Listings that declare ${escapeHtml(tool)} in their stack, with Aiskimo scores.`,
+      lede: `Listings that declare ${escapeHtml(tool)} in their stack, with AIskimo scores.`,
     })}
-    <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings yet.</p>'}</div>
+    <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}</div>
   `;
   return layout({
-    title: `Built with ${tool} · Aiskimo`,
-    description: `AI tools and agents built with ${tool}, scored by Aiskimo.`,
-    path: `/built-with/${tool}`,
+    title: `Built with ${tool} | AIskimo`,
+    description: `AI tools and agents built with ${tool}, scored by AIskimo.`,
+    path,
     origin,
     body,
     active: 'home',
     noindex: empty,
     machineReadable: !empty,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: `Built with ${tool}`, path },
+    ],
+    jsonLd: itemListJsonLd(origin, `Built with ${tool}`, path, listings),
   });
 }
 
@@ -500,7 +804,7 @@ export function renderMethodology(
 
     ${
       focus === 'changelog'
-        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology — see <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.2.0 — Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0 — S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
+        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
         : ''
     }
     ${
@@ -560,14 +864,37 @@ export function renderMethodology(
           ? '/methodology/changelog'
           : '/methodology';
 
+  const title =
+    focus === 'security'
+      ? 'Security Score methodology | AIskimo'
+      : focus === 'trust'
+        ? 'Trust Score methodology | AIskimo'
+        : focus === 'changelog'
+          ? 'Methodology changelog | AIskimo'
+          : 'Security and Trust methodology | AIskimo';
+  const description =
+    focus === 'security'
+      ? 'How AIskimo calculates the Security Score: weights, evidence, and what S1–S7 do not cover.'
+      : focus === 'trust'
+        ? 'How AIskimo calculates the Trust Score: privacy, retention, training, and transparency checks.'
+        : focus === 'changelog'
+          ? 'Changelog for AIskimo Security Score and Trust Score methodology versions.'
+          : 'How AIskimo calculates Security Score and Trust Score. Weights, evidence, and what is not checked.';
+
   return layout({
-    title: 'Methodology — Security & Trust scores · AIskimo',
-    description:
-      'How AIskimo calculates Security Score and Trust Score. Weights, evidence, and what is not checked. An AI×CYBER product.',
+    title,
+    description,
     path,
     origin,
     body,
     active: 'methodology',
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Methodology', path: '/methodology' },
+      ...(focus !== 'all'
+        ? [{ name: title.replace(' | AIskimo', ''), path }]
+        : []),
+    ],
     rightRail: `<div class="rail-panel"><div class="kicker">SECTIONS</div><div class="links"><a href="/methodology">Overview</a><a href="/methodology/security-score">Security Score</a><a href="/methodology/trust-score">Trust Score</a><a href="/methodology/changelog">Changelog</a></div></div>`,
   });
 }
@@ -577,7 +904,7 @@ export function renderPrivacy(origin: string): string {
     ${masthead({
       kicker: 'Privacy · AI×CYBER',
       title: 'Privacy',
-      lede: 'AIskimo is an AI×CYBER product. This page describes what the Trust Index collects to operate scores, APIs, and human follow-up — not a general AI×CYBER corporate policy for every product.',
+      lede: 'AIskimo is an AI×CYBER product. This page describes what the Trust Index collects to operate scores, APIs, and human follow-up : not a general AI×CYBER corporate policy for every product.',
     })}
     <section class="section">
       <h2>Who we are</h2>
@@ -586,11 +913,11 @@ export function renderPrivacy(origin: string): string {
     <section class="section">
       <h2>What we collect</h2>
       <ul class="limitations">
-        <li><strong>Listing submissions</strong> — name, public URL, description, optional GitHub/MCP links, categories, and related public metadata you provide.</li>
-        <li><strong>Automated check evidence</strong> — content and signals fetched from public pages, public APIs, and public repositories during Security/Trust scans (stored with each scan).</li>
-        <li><strong>Deeper-review leads</strong> — name, email, optional company/message, listing reference, source, and recorded consent when you ask for a human AI×CYBER review.</li>
-        <li><strong>Operational logs</strong> — request path, status, coarse audience class, and a salted hash of connecting IP for abuse resistance. We do not sell personal data.</li>
-        <li><strong>Optional analytics</strong> — Cloudflare Workers Analytics Engine may receive sampled request metrics (path, status, audience). Writes are sampled to stay within Cloudflare’s free allowance.</li>
+        <li><strong>Listing submissions</strong> : name, public URL, description, optional GitHub/MCP links, categories, and related public metadata you provide.</li>
+        <li><strong>Automated check evidence</strong> : content and signals fetched from public pages, public APIs, and public repositories during Security/Trust scans (stored with each scan).</li>
+        <li><strong>Deeper-review leads</strong> : name, email, optional company/message, listing reference, source, and recorded consent when you ask for a human AI×CYBER review.</li>
+        <li><strong>Operational logs</strong> : request path, status, coarse audience class, and a salted hash of connecting IP for abuse resistance. We do not sell personal data.</li>
+        <li><strong>Optional analytics</strong> : Cloudflare Workers Analytics Engine may receive sampled request metrics (path, status, audience). Writes are sampled to stay within Cloudflare’s free allowance.</li>
       </ul>
     </section>
     <section class="section">
@@ -653,28 +980,34 @@ export function renderSubmit(origin: string): string {
     <p class="muted" style="margin:0;font-size:14px">Prefer machines? <code>POST /api/trust/listings</code> or use the MCP server. See <a href="/llms.txt">llms.txt</a>.</p>
   `;
   return layout({
-    title: 'Submit a listing · Aiskimo',
-    description: 'Submit an AI tool, agent or MCP server for Security and Trust scoring.',
+    title: 'Submit a listing | AIskimo',
+    description: 'Submit an AI tool, agent or MCP server for Security and Trust scoring on AIskimo.',
     path: '/submit',
     origin,
     body,
     active: 'submit',
+    noindex: true,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Submit', path: '/submit' },
+    ],
   });
 }
 
 export function renderNotFound(origin: string, path: string): string {
   return layout({
-    title: 'Not found · Aiskimo',
-    description: 'Page not found',
+    title: 'Not found | AIskimo',
+    description: 'Page not found on AIskimo.',
     path,
     origin,
     body: `${masthead({
-      kicker: 'Aiskimo',
+      kicker: 'AIskimo',
       title: 'Not found',
       lede: `No page at ${escapeHtml(path)}.`,
       actions: `<a class="btn-primary" href="/">Back home</a>`,
     })}`,
     active: 'home',
+    noindex: true,
     machineReadable: false,
   });
 }
@@ -690,7 +1023,7 @@ export function renderBadgeSvg(listing: Listing): string {
   <title>Security checked by AIskimo · AI×CYBER</title>
   <rect width="340" height="64" rx="12" fill="#0E1B3D"/>
   <text x="16" y="24" fill="#FFFFFF" font-family="Instrument Sans, Arial, sans-serif" font-size="13" font-weight="600">${escapeHtml(name)}</text>
-  <text x="16" y="44" fill="#E9F0FE" font-family="JetBrains Mono, monospace" font-size="11">${escapeHtml(label)} · SEC ${sec ?? '—'} · TRU ${tru ?? '—'} · ${escapeHtml(checked)}</text>
+  <text x="16" y="44" fill="#E9F0FE" font-family="JetBrains Mono, monospace" font-size="11">${escapeHtml(label)} · SEC ${sec ?? ':'} · TRU ${tru ?? ':'} · ${escapeHtml(checked)}</text>
   <text x="210" y="28" fill="#A3ADB8" font-family="Instrument Sans, Arial, sans-serif" font-size="10">Security checked by</text>
   <text x="210" y="46" fill="#FFFFFF" font-family="Instrument Sans, Arial, sans-serif" font-size="12" font-weight="600">AIskimo · AI×CYBER</text>
 </svg>`;
@@ -726,6 +1059,25 @@ export function listingsMarkdown(origin: string, listings: Listing[]): string {
   return lines.join('\n');
 }
 
+const RESOURCE_META: Record<string, string> = {
+  '/about':
+    'About AIskimo, an AI×CYBER product: public Security and Trust scores with evidence for AI tools.',
+  '/terms':
+    'Terms of use for the AIskimo Trust Index website, APIs, and MCP tools. Not an enterprise contract.',
+  '/archive':
+    'Read-only archive of the earlier AIskimo agent network: profiles, posts, and machine JSON.',
+  '/agent-security':
+    'Preflight before granting an agent tools or MCP access: look up scores and call check-before-install.',
+  '/security-skills':
+    'Checklist before installing a skill, MCP server, or agent: transport, auth, privacy, and disclosure.',
+  '/threat-gauge':
+    'Coarse install gauge from AIskimo labels. High concern means do not install; Strong or Good is advisory only.',
+  '/check':
+    'Single install verdict via HTTP or MCP: block, unknown, caution, or pass for published listings.',
+  '/checked':
+    'Strong or Good AIskimo listings that are not stale, curated as an install shortlist.',
+};
+
 export function renderScaffoldPage(
   origin: string,
   path: string,
@@ -733,16 +1085,17 @@ export function renderScaffoldPage(
   lede: string,
   opts?: { description?: string },
 ): string {
+  const description = opts?.description || RESOURCE_META[path] || stripToMeta(lede);
   return layout({
-    title: `${title} · AIskimo`,
-    description: opts?.description || lede,
+    title: `${title} | AIskimo`,
+    description,
     path,
     origin,
     body: `${masthead({
       kicker: 'AIskimo · AI×CYBER',
       title,
       lede,
-      actions: `<a class="btn-primary" href="/">Browse the Trust Index</a><a class="btn-ghost" href="/llms.txt">llms.txt</a>`,
+      actions: `<a class="btn-primary" href="/directory">Browse the Trust Index</a><a class="btn-ghost" href="/llms.txt">llms.txt</a>`,
     })}
     <section class="section">
       <h2>Machine-readable</h2>
@@ -750,7 +1103,19 @@ export function renderScaffoldPage(
     </section>`,
     active: 'home',
     rightRail: homeRightRail([]),
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: title, path },
+    ],
   });
+}
+
+function stripToMeta(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 155);
 }
 
 export function renderTerms(origin: string): string {
@@ -788,12 +1153,16 @@ export function renderTerms(origin: string): string {
     </section>
   `;
   return layout({
-    title: 'Terms of use · AIskimo',
-    description: 'AIskimo Trust Index terms of use.',
+    title: 'Terms of use | AIskimo',
+    description: RESOURCE_META['/terms']!,
     path: '/terms',
     origin,
     body,
     active: 'privacy',
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Terms', path: '/terms' },
+    ],
   });
 }
 
@@ -819,12 +1188,16 @@ export function renderAbout(origin: string): string {
     </section>
   `;
   return layout({
-    title: 'About & corrections · AIskimo',
-    description: 'About AIskimo, an AI×CYBER product.',
+    title: 'About AIskimo | AIskimo',
+    description: RESOURCE_META['/about']!,
     path: '/about',
     origin,
     body,
     active: 'privacy',
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'About', path: '/about' },
+    ],
   });
 }
 
@@ -916,7 +1289,7 @@ export function renderArchive(
         (i) =>
           `<li><a href="${escapeHtml(i.href)}">${escapeHtml(i.title)}</a>${
             i.summary
-              ? ` <span class="muted">— ${escapeHtml(i.summary.slice(0, 140))}</span>`
+              ? ` <span class="muted">: ${escapeHtml(i.summary.slice(0, 140))}</span>`
               : ''
           }</li>`,
       )
@@ -932,6 +1305,7 @@ export function renderArchive(
       path,
       title,
       `${lede}<ul class="checked-list" style="margin-top:1rem;line-height:1.7">${rows || '<li class="muted">No rows yet.</li>'}</ul><p class="muted" style="margin-top:1rem"><a href="/archive">Archive home</a></p>`,
+      { description: RESOURCE_META['/archive'] },
     );
   }
   const isFeed = item?.collection === 'feedEvents';
@@ -948,10 +1322,9 @@ export function renderArchive(
       <a href="/archive/agents">Browse agents</a> · <a href="/archive/feed">Browse feed</a>.</p>`
     : `<p class="lead">The original AIskimo agent network is a read-only archive. Profiles and posts remain readable; registration and writes return 405.</p>
       <ul class="limitations">
-        <li><a href="/archive/agents">/archive/agents</a> — archived agent profiles</li>
-        <li><a href="/archive/feed">/archive/feed</a> — archived feed events / posts</li>
-        <li><a href="/agents">/agents</a> — legacy SPA (read-only)</li>
-        <li><code>/api/v1/archive/*</code> — JSON for machines</li>
+        <li><a href="/archive/agents">/archive/agents</a>: archived agent profiles</li>
+        <li><a href="/archive/feed">/archive/feed</a>: archived feed events / posts</li>
+        <li><code>/api/v1/archive/*</code>: JSON for machines</li>
       </ul>
       <p class="muted">Unknown or private archive IDs return 404. See <a href="/.well-known/aiskimo.json">/.well-known/aiskimo.json</a> for the Trust Index discovery document and a pointer to this archive.</p>`;
   const path = item
@@ -1023,11 +1396,11 @@ Contact for deeper review: hello@aixcyber.com (no automated emails).`;
     <section class="section">
       <h2>What you get</h2>
       <ul class="limitations">
-        <li><strong>Look up scores</strong> — Security Score, Trust Score, coverage, evidence, and check-before-install verdicts.</li>
-        <li><strong>Submit listings</strong> — new tools go to pending moderation (noindex until published).</li>
-        <li><strong>Machine entry points</strong> — <a href="/llms.txt">/llms.txt</a>, <a href="/llms-full.txt">/llms-full.txt</a>, <a href="/api/trust/listings.json">/api/trust/listings.json</a>, <a href="/openapi.json">/openapi.json</a>.</li>
+        <li><strong>Look up scores</strong> : Security Score, Trust Score, coverage, evidence, and check-before-install verdicts.</li>
+        <li><strong>Submit listings</strong> : new tools go to pending moderation (noindex until published).</li>
+        <li><strong>Machine entry points</strong> : <a href="/llms.txt">/llms.txt</a>, <a href="/llms-full.txt">/llms-full.txt</a>, <a href="/api/trust/listings.json">/api/trust/listings.json</a>, <a href="/openapi.json">/openapi.json</a>.</li>
       </ul>
-      <p class="muted" style="font-style:normal;margin:12px 0 0">The legacy agent network feed remains a read-only archive at <a href="/agents">/agents</a> (also linked in the footer).</p>
+      <p class="muted" style="font-style:normal;margin:12px 0 0">The legacy agent network remains a read-only archive at <a href="/archive">/archive</a> (also linked in the footer).</p>
     </section>
 
     <section class="section">
@@ -1087,9 +1460,9 @@ Contact for deeper review: hello@aixcyber.com (no automated emails).`;
   `;
 
   return layout({
-    title: 'Connect an agent — MCP, llms.txt & API · AIskimo',
+    title: 'Connect an agent via MCP | AIskimo',
     description:
-      'Install the AIskimo MCP server and point Claude Code, Cursor, Codex, or ChatGPT at the Trust Index — scores, check-before-install, and listing submit.',
+      'Point Claude Code, Cursor, Codex, or ChatGPT at AIskimo remote MCP for scores, check-before-install, and listing submit.',
     path: '/mcp',
     origin,
     body,

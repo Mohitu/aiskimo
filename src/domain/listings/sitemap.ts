@@ -2,6 +2,8 @@
  * Sitemap generation from published, indexable listings.
  */
 
+import { categoryPath, directoryPath, totalPages, DIRECTORY_PAGE_SIZE } from './pagination';
+import { isAlternativesIndexable, isSafetyIndexable } from './seoIndexability';
 import type { Listing } from './types';
 
 export interface SitemapUrl {
@@ -11,9 +13,29 @@ export interface SitemapUrl {
   priority?: string;
 }
 
-function isCheckedListing(listing: Listing): boolean {
-  const label = listing.trust?.label;
-  return Boolean(label && label !== 'not_checked');
+/** Soft caps before splitting a child sitemap into numbered files. */
+export const SITEMAP_URL_SOFT_LIMIT = 45_000;
+export const SITEMAP_BYTES_SOFT_LIMIT = 45 * 1024 * 1024;
+
+function listingLastmod(listing: Listing): string | undefined {
+  const raw =
+    listing.trust?.lastChangedAt ||
+    listing.trust?.checkedAt ||
+    listing.updatedAt ||
+    listing.createdAt;
+  if (!raw) return undefined;
+  const day = raw.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined;
+}
+
+function newestLastmod(listings: Listing[]): string | undefined {
+  let best: string | undefined;
+  for (const l of listings) {
+    const d = listingLastmod(l);
+    if (!d) continue;
+    if (!best || d > best) best = d;
+  }
+  return best;
 }
 
 export function listingSitemapEntries(
@@ -24,7 +46,8 @@ export function listingSitemapEntries(
   const base = origin.replace(/\/$/, '');
   const published = listings.filter((l) => l.status === 'published');
   const urls: SitemapUrl[] = [
-    { loc: `${base}/`, changefreq: 'daily', priority: '1.0', lastmod: new Date().toISOString().slice(0, 10) },
+    { loc: `${base}/`, changefreq: 'daily', priority: '1.0' },
+    { loc: `${base}/directory`, changefreq: 'daily', priority: '0.9' },
     { loc: `${base}/methodology`, changefreq: 'monthly', priority: '0.8' },
     { loc: `${base}/methodology/security-score`, changefreq: 'monthly', priority: '0.6' },
     { loc: `${base}/methodology/trust-score`, changefreq: 'monthly', priority: '0.6' },
@@ -38,39 +61,51 @@ export function listingSitemapEntries(
     { loc: `${base}/agent-security`, changefreq: 'monthly', priority: '0.5' },
     { loc: `${base}/security-skills`, changefreq: 'monthly', priority: '0.5' },
     { loc: `${base}/check`, changefreq: 'monthly', priority: '0.5' },
+    { loc: `${base}/threat-gauge`, changefreq: 'monthly', priority: '0.5' },
   ];
 
-  for (const c of categories) {
-    const count = published.filter((l) => l.categories.includes(c)).length;
-    if (count === 0) continue;
+  const dirPages = totalPages(published.length, DIRECTORY_PAGE_SIZE);
+  for (let page = 2; page <= dirPages; page++) {
     urls.push({
-      loc: `${base}/category/${encodeURIComponent(c)}`,
+      loc: `${base}${directoryPath(page)}`,
       changefreq: 'daily',
-      priority: '0.7',
+      priority: '0.8',
+      lastmod: newestLastmod(published),
     });
   }
 
+  for (const c of categories) {
+    const inCat = published.filter((l) => l.categories.includes(c));
+    if (inCat.length === 0) continue;
+    const lastmod = newestLastmod(inCat);
+    const pages = totalPages(inCat.length, DIRECTORY_PAGE_SIZE);
+    for (let page = 1; page <= pages; page++) {
+      urls.push({
+        loc: `${base}${categoryPath(c, page)}`,
+        changefreq: 'daily',
+        priority: page === 1 ? '0.7' : '0.6',
+        lastmod,
+      });
+    }
+  }
+
   for (const listing of published) {
-    const lastmod = (
-      listing.trust?.lastChangedAt ||
-      listing.trust?.checkedAt ||
-      listing.updatedAt ||
-      listing.createdAt
-    ).slice(0, 10);
+    const lastmod = listingLastmod(listing);
     urls.push({
       loc: `${base}/l/${encodeURIComponent(listing.slug)}`,
       lastmod,
       changefreq: 'weekly',
       priority: '0.8',
     });
-    // Safety / alternatives only for listings that have completed a check.
-    if (isCheckedListing(listing)) {
+    if (isSafetyIndexable(listing)) {
       urls.push({
         loc: `${base}/tools/${encodeURIComponent(listing.slug)}/safety`,
         lastmod,
         changefreq: 'weekly',
         priority: '0.7',
       });
+    }
+    if (isAlternativesIndexable(listing, published)) {
       urls.push({
         loc: `${base}/alternatives/${encodeURIComponent(listing.slug)}`,
         lastmod,
@@ -103,17 +138,54 @@ export function sitemapByType(
   const all = listingSitemapEntries(origin, listings, categories);
   const base = origin.replace(/\/$/, '');
   return {
-    listings: all.filter((u) => u.loc.includes(`${base}/l/`) || u.loc.includes('/tools/') || u.loc.includes('/alternatives/') || u.loc.includes('/built-with/')),
-    categories: all.filter((u) => u.loc.includes(`${base}/category/`)),
+    listings: all.filter(
+      (u) =>
+        u.loc.includes(`${base}/l/`) ||
+        u.loc.includes('/tools/') ||
+        u.loc.includes('/alternatives/') ||
+        u.loc.includes('/built-with/'),
+    ),
+    categories: all.filter(
+      (u) => u.loc.includes(`${base}/category/`) || u.loc.includes(`${base}/directory`),
+    ),
     resources: all.filter(
       (u) =>
         !u.loc.includes(`${base}/l/`) &&
         !u.loc.includes('/tools/') &&
         !u.loc.includes('/alternatives/') &&
         !u.loc.includes('/built-with/') &&
-        !u.loc.includes(`${base}/category/`),
+        !u.loc.includes(`${base}/category/`) &&
+        !u.loc.includes(`${base}/directory`),
     ),
   };
+}
+
+export function splitSitemapEntries(
+  entries: SitemapUrl[],
+  opts?: { maxUrls?: number; maxBytes?: number },
+): SitemapUrl[][] {
+  const maxUrls = opts?.maxUrls ?? SITEMAP_URL_SOFT_LIMIT;
+  const maxBytes = opts?.maxBytes ?? SITEMAP_BYTES_SOFT_LIMIT;
+  if (entries.length === 0) return [[]];
+  const chunks: SitemapUrl[][] = [];
+  let current: SitemapUrl[] = [];
+  let bytes = 0;
+  for (const entry of entries) {
+    const piece = renderSitemapXml([entry]);
+    const nextBytes = current.length === 0 ? piece.length : bytes + piece.length;
+    if (
+      current.length > 0 &&
+      (current.length >= maxUrls || nextBytes > maxBytes)
+    ) {
+      chunks.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(entry);
+    bytes = current.length === 1 ? renderSitemapXml(current).length : bytes + piece.length;
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
 }
 
 export function renderSitemapXml(entries: SitemapUrl[]): string {
@@ -134,23 +206,25 @@ ${body}
 `;
 }
 
-export function renderSitemapIndex(origin: string, listings: Listing[]): string {
+export function renderSitemapIndex(
+  origin: string,
+  listings: Listing[],
+  childPaths?: string[],
+): string {
   const base = origin.replace(/\/$/, '');
-  const lastmod = new Date().toISOString().slice(0, 10);
+  const paths =
+    childPaths ??
+    ['/sitemaps/resources.xml', '/sitemaps/categories.xml', '/sitemaps/listings.xml'];
+  const body = paths
+    .map(
+      (p) => `  <sitemap>
+    <loc>${escapeXml(`${base}${p}`)}</loc>
+  </sitemap>`,
+    )
+    .join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <sitemap>
-    <loc>${escapeXml(`${base}/sitemaps/resources.xml`)}</loc>
-    <lastmod>${lastmod}</lastmod>
-  </sitemap>
-  <sitemap>
-    <loc>${escapeXml(`${base}/sitemaps/categories.xml`)}</loc>
-    <lastmod>${lastmod}</lastmod>
-  </sitemap>
-  <sitemap>
-    <loc>${escapeXml(`${base}/sitemaps/listings.xml`)}</loc>
-    <lastmod>${lastmod}</lastmod>
-  </sitemap>
+${body}
 </sitemapindex>
 <!-- ${listings.filter((l) => l.status === 'published').length} published listings -->
 `;
@@ -164,3 +238,4 @@ function escapeXml(value: string): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
 }
+

@@ -120,7 +120,8 @@ function leftRail(active: NavActive | undefined): string {
       <div class="rail-card-kicker">TRUST INDEX</div>
       <p class="rail-card-body">Security Score and Trust Score with evidence. An AI×CYBER product.</p>
       <a class="btn-ink hov-dark" href="/submit" style="margin-top:14px;width:100%">Submit a listing</a>
-      <a class="rail-card-link" href="/agents" style="margin-top:12px;text-align:center">Open the agent feed</a>
+      <a class="rail-card-link" href="/directory" style="margin-top:12px;text-align:center">Browse the directory</a>
+      <a class="rail-card-link" href="/archive" style="margin-top:8px;text-align:center">Agent archive</a>
     </div>
   </aside>`;
 }
@@ -153,7 +154,7 @@ export function layout(opts: {
   path: string;
   origin: string;
   body: string;
-  jsonLd?: unknown;
+  jsonLd?: unknown | unknown[];
   active?: NavActive;
   /** Optional right-rail HTML (desktop only), matching RightRail card chrome. */
   rightRail?: string;
@@ -168,8 +169,8 @@ export function layout(opts: {
   const origin = opts.origin.replace(/\/$/, '');
   const canonical = `${origin}${opts.path}`;
   const logoSrc = `${origin}/aiskimo-logo.png`;
-  const ogImage = `${origin}/aiskimo-logo.png`;
-  const metaDescription = stripHtmlToText(opts.description);
+  const ogImage = `${origin}/og-share.png`;
+  const metaDescription = stripHtmlToText(opts.description, 160);
   const advertiseMachine =
     opts.machineReadable !== false && opts.path !== '/' && opts.path.length > 1;
   const crumbs = opts.breadcrumbs?.length
@@ -184,7 +185,8 @@ export function layout(opts: {
         })),
       }
     : null;
-  const blocks = [opts.jsonLd, crumbs].filter(Boolean);
+  const extraLd = Array.isArray(opts.jsonLd) ? opts.jsonLd : opts.jsonLd ? [opts.jsonLd] : [];
+  const blocks = [...extraLd, crumbs].filter(Boolean);
   const jsonLd = blocks
     .map(
       (b) =>
@@ -192,6 +194,8 @@ export function layout(opts: {
     )
     .join('\n  ');
   const shellClass = opts.rightRail ? 'shell shell-3' : 'shell shell-2';
+  const fontsHref =
+    'https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif&family=JetBrains+Mono:wght@400;500&display=swap';
 
   return `<!doctype html>
 <html lang="en">
@@ -208,19 +212,24 @@ export function layout(opts: {
   <link rel="alternate" type="application/json" href="${escapeHtml(canonical)}.json" />`
       : ''
   }
+  <meta property="og:site_name" content="AIskimo" />
   <meta property="og:title" content="${escapeHtml(opts.title)}" />
   <meta property="og:description" content="${escapeHtml(metaDescription)}" />
   <meta property="og:url" content="${escapeHtml(canonical)}" />
   <meta property="og:type" content="website" />
   <meta property="og:image" content="${escapeHtml(ogImage)}" />
-  <meta name="twitter:card" content="summary" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="${escapeHtml(opts.title)}" />
   <meta name="twitter:description" content="${escapeHtml(metaDescription)}" />
   <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
   <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="preload" as="style" href="${fontsHref}" />
+  <link href="${fontsHref}" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="${fontsHref}" rel="stylesheet" /></noscript>
   <style>${CSS}</style>
   ${jsonLd}
 </head>
@@ -228,8 +237,8 @@ export function layout(opts: {
   <header class="top">
     <div class="top-inner">
       <a class="brand" href="/">
-        <img src="${escapeHtml(logoSrc)}" alt="Aiskimo" height="34" />
-        <span class="wordmark">Aiskimo</span>
+        <img src="${escapeHtml(logoSrc)}" alt="AIskimo" height="34" width="43" />
+        <span class="wordmark">AIskimo</span>
       </a>
       <form class="search" action="/" method="get" role="search">
         <span class="search-ico">${iconSearch()}</span>
@@ -260,16 +269,23 @@ export function layout(opts: {
 
   <footer class="site-foot">
     <div class="site-foot-inner">
-      <p><strong>AIskimo</strong> — ${escapeHtml(SITE_TAGLINE)}. Automated Security Score and Trust Score with evidence. Not a penetration test or certification.</p>
+      <p><strong>AIskimo</strong>, ${escapeHtml(SITE_TAGLINE)}. Automated Security Score and Trust Score with evidence. Not a penetration test or certification.</p>
       <p>
+        <a href="/directory">Directory</a> ·
+        <a href="/checked">Checked</a> ·
+        <a href="/agent-security">Agent security</a> ·
+        <a href="/security-skills">Security skills</a> ·
+        <a href="/threat-gauge">Threat gauge</a> ·
+        <a href="/check">Check</a> ·
+        <a href="/about">About</a> ·
+        <a href="/methodology">Methodology</a> ·
+        <a href="/mcp">MCP setup</a> ·
+        <a href="/archive">Archive</a> ·
+        <a href="/privacy">Privacy</a> ·
+        <a href="/terms">Terms</a> ·
         <a href="${COMPANY_URL}">aixcyber.com</a> ·
         <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> ·
         <a href="${COMPANY_LINKEDIN}">AI×CYBER on LinkedIn</a> ·
-        <a href="/privacy">Privacy</a> ·
-        <a href="/terms">Terms</a> ·
-        <a href="/methodology">Methodology</a> ·
-        <a href="/mcp">MCP setup</a> ·
-        <a href="/agents">Agent archive</a> ·
         <a href="/sitemap.xml">Sitemap</a> ·
         <a href="/llms.txt">llms.txt</a>
       </p>
@@ -522,9 +538,10 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .avatar-tile.olive { background: linear-gradient(145deg,#CFE0A8,#5C8C1F); box-shadow: 0 0 0 4px rgba(92,140,31,.13); }
 .avatar-tile.slate { background: linear-gradient(145deg,#D9DEE6,#7C8896); box-shadow: 0 0 0 4px rgba(124,136,150,.12); }
 .avatar-tile.navy { background: ${color.navy}; box-shadow: 0 0 0 4px rgba(14,27,61,.08); }
-.feed-card h3 {
+.feed-card h3, .feed-card .feed-title {
   margin: 0 0 4px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: ${color.inkDeep};
 }
+.feed-card .feed-title { font-family: inherit; }
 .feed-card .body { margin: 0; color: ${color.textSecondary}; font-size: 14.5px; line-height: 1.45; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .pill {

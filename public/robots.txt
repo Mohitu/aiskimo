@@ -1,4 +1,4 @@
-# Aiskimo Trust Index — meant to be read by humans and AI agents.
+# Aiskimo Trust Index: meant to be read by humans and AI agents.
 # An AI×CYBER product: https://aixcyber.com
 #
 # IMPORTANT for operators: on the Cloudflare zone, leave AI Crawl Control /
@@ -12,19 +12,25 @@ Allow: /
 User-agent: GPTBot
 Allow: /
 
-User-agent: ChatGPT-User
-Allow: /
-
 User-agent: OAI-SearchBot
 Allow: /
 
+User-agent: ChatGPT-User
+Allow: /
+
 User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-SearchBot
 Allow: /
 
 User-agent: anthropic-ai
 Allow: /
 
 User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
 Allow: /
 
 User-agent: Google-Extended
@@ -47,4 +53,3 @@ Sitemap: https://aiskimo.com/sitemap.xml
 User-agent: *
 Disallow: /admin
 Disallow: /api/admin/
-Disallow: /api/trust/review-leads

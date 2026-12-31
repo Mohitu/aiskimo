@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { listingSitemapEntries, renderSitemapIndex, renderSitemapXml } from './sitemap';
+import {
+  listingSitemapEntries,
+  renderSitemapIndex,
+  renderSitemapXml,
+  splitSitemapEntries,
+} from './sitemap';
 import type { Listing } from './types';
 import { emptyReport } from '@/domain/trust/aggregate';
 import type { DualTrustReport } from '@/domain/trust/types';
@@ -30,14 +35,29 @@ const sample: Listing = {
 
 describe('sitemap', () => {
   it('includes listing, alternatives, category and built-with URLs for checked listings', () => {
-    const entries = listingSitemapEntries('https://aiskimo.com', [sample], ['saas', 'mcp']);
+    const peers = [1, 2, 3].map((i) => ({
+      ...sample,
+      id: `p${i}`,
+      slug: `peer-${i}`,
+      name: `Peer ${i}`,
+      categories: ['saas'] as string[],
+    }));
+    const entries = listingSitemapEntries(
+      'https://aiskimo.com',
+      [sample, ...peers],
+      ['saas', 'mcp'],
+    );
     const locs = entries.map((e) => e.loc);
     expect(locs).toContain('https://aiskimo.com/');
+    expect(locs).toContain('https://aiskimo.com/directory');
     expect(locs).toContain('https://aiskimo.com/l/demo-tool');
     expect(locs).toContain('https://aiskimo.com/alternatives/demo-tool');
     expect(locs).toContain('https://aiskimo.com/tools/demo-tool/safety');
     expect(locs).toContain('https://aiskimo.com/category/saas');
     expect(locs).toContain('https://aiskimo.com/built-with/openai');
+    expect(locs).toContain('https://aiskimo.com/threat-gauge');
+    const home = entries.find((e) => e.loc === 'https://aiskimo.com/');
+    expect(home?.lastmod).toBeUndefined();
   });
 
   it('omits safety and alternatives for unchecked listings', () => {
@@ -69,5 +89,21 @@ describe('sitemap', () => {
     const pending = { ...sample, status: 'pending' as const, slug: 'pending-one' };
     const entries = listingSitemapEntries('https://aiskimo.com', [pending], []);
     expect(entries.every((e) => !e.loc.includes('pending-one'))).toBe(true);
+  });
+
+  it('splits child sitemaps before soft URL limits', () => {
+    const many = Array.from({ length: 5 }, (_, i) => ({
+      loc: `https://aiskimo.com/l/item-${i}`,
+      lastmod: '2026-06-01',
+    }));
+    const chunks = splitSitemapEntries(many, { maxUrls: 2 });
+    expect(chunks.length).toBe(3);
+    expect(chunks[0]).toHaveLength(2);
+    expect(chunks[2]).toHaveLength(1);
+  });
+
+  it('omits generation date from sitemap index children', () => {
+    const index = renderSitemapIndex('https://aiskimo.com', [sample]);
+    expect(index).not.toContain('<lastmod>');
   });
 });

@@ -1,5 +1,5 @@
 /**
- * Cloudflare Worker — AIskimo Trust Index SSR + API against Hexdiv Postgres.
+ * Cloudflare Worker : AIskimo Trust Index SSR + API against Hexdiv Postgres.
  * Requires Wrangler 4+ (see worker/package.json).
  */
 
@@ -9,15 +9,29 @@ import {
   renderSitemapIndex,
   renderSitemapXml,
   sitemapByType,
+  splitSitemapEntries,
 } from '../../src/domain/listings/sitemap';
 import { renderLlmsFullTxt, renderLlmsTxt } from '../../src/domain/listings/llmsTxt';
+import { findAlternatives } from '../../src/domain/listings/alternatives';
+import {
+  DIRECTORY_PAGE_SIZE,
+  isPageInRange,
+  parsePageParam,
+} from '../../src/domain/listings/pagination';
+import {
+  isAlternativesIndexable,
+  isSafetyIndexable,
+} from '../../src/domain/listings/seoIndexability';
 import { archiveRedirectFor, canonicalRedirect } from '../../src/domain/archive/redirects';
 import { qualifiesForSecurityCheckedBadge } from '../../src/domain/trust/types';
 import { METHODOLOGY } from '../../src/domain/trust/methodology';
 import {
+  countPublished,
   getBySlug,
   listByCategory,
+  listByCategoryPage,
   listPublished,
+  listPublishedPage,
   publishListing,
   purgeExpiredReviewLeads,
   recheckListing,
@@ -63,6 +77,7 @@ import {
   renderBadgeSvg,
   renderBuiltWith,
   renderCategory,
+  renderDirectory,
   renderHome,
   renderListing,
   renderMethodology,
@@ -71,10 +86,12 @@ import {
   renderArchive,
   renderMcp,
   renderPrivacy,
+  renderSafetyPage,
   renderScaffoldPage,
   renderSubmit,
   renderSuspendedBadgeSvg,
   renderTerms,
+  safetyAnswerSentence,
 } from '../../src/ssr/pages';
 
 export interface Env {
@@ -91,9 +108,9 @@ export interface Env {
   ADMIN_TOKEN?: string;
   /** Optional salt mixed into request-log IP hashes (defaults to PUBLIC_ORIGIN). */
   LOG_IP_SALT?: string;
-  /** Cloudflare Web Analytics token — injected once per SSR HTML page. */
+  /** Cloudflare Web Analytics token : injected once per SSR HTML page. */
   CF_WEB_ANALYTICS_TOKEN?: string;
-  /** Analytics Engine dataset binding — optional at runtime; missing/broken is a no-op. */
+  /** Analytics Engine dataset binding : optional at runtime; missing/broken is a no-op. */
   AISKIMO_AE?: {
     writeDataPoint: (data: { blobs?: string[]; doubles?: number[]; indexes?: string[] }) => void;
   };
@@ -106,9 +123,13 @@ const SECURITY_HEADERS: Record<string, string> = {
   'permissions-policy': 'geolocation=(), microphone=(), camera=()',
 };
 
+/** Set for the duration of each fetch so preview hosts get X-Robots-Tag. */
+let activeRequestHost = '';
+
 function withSecurity(res: Response): Response {
   const headers = new Headers(res.headers);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+  if (activeRequestHost.endsWith('.workers.dev')) headers.set('X-Robots-Tag', 'noindex');
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
@@ -147,7 +168,7 @@ function createSql(env: Env): Sql & { end?: () => Promise<void> } {
   return {
     query: makeQuery(sql),
     async transaction<T>(fn: (tx: Sql) => Promise<T>): Promise<T> {
-      // postgres.js rejects raw BEGIN after the pool has been used — use sql.begin.
+      // postgres.js rejects raw BEGIN after the pool has been used : use sql.begin.
       return sql.begin(async (tx) => fn({ query: makeQuery(tx) })) as Promise<T>;
     },
     async end() {
@@ -209,7 +230,7 @@ function writeAnalyticsPoint(
   try {
     ae.writeDataPoint(data);
   } catch {
-    /* Binding absent, local discard, or runtime error — never fail the request. */
+    /* Binding absent, local discard, or runtime error : never fail the request. */
   }
 }
 
@@ -286,7 +307,7 @@ function toSubmission(body: Record<string, unknown>): ListingSubmission {
     mcpEndpoint: body.mcpEndpoint ? String(body.mcpEndpoint) : undefined,
     builtWith,
     website: body.website ? String(body.website) : undefined,
-    // Ignore client submittedBy for authority — repo forces human/seed.
+    // Ignore client submittedBy for authority : repo forces human/seed.
   };
 }
 
@@ -305,14 +326,28 @@ function toLead(body: Record<string, unknown>): ReviewLeadSubmission & {
   };
 }
 
-async function serveSpa(env: Env, req: Request): Promise<Response> {
+async function serveSpa(env: Env, req: Request, opts?: { noindex?: boolean }): Promise<Response> {
   const asset = await env.ASSETS.fetch(req);
-  if (asset.status !== 404) return asset;
+  if (asset.status !== 404) {
+    if (!opts?.noindex) return asset;
+    const headers = new Headers(asset.headers);
+    headers.set('X-Robots-Tag', 'noindex, follow');
+    return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
+  }
   const index = await env.ASSETS.fetch(new URL('/index.html', req.url));
-  return new Response(index.body, {
-    status: 200,
-    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60' },
-  });
+  let body = await index.text();
+  if (opts?.noindex && !/name="robots"/i.test(body)) {
+    body = body.replace(
+      /<head([^>]*)>/i,
+      '<head$1>\n  <meta name="robots" content="noindex,follow" />',
+    );
+  }
+  const headers: Record<string, string> = {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'public, max-age=60',
+  };
+  if (opts?.noindex) headers['X-Robots-Tag'] = 'noindex, follow';
+  return new Response(body, { status: 200, headers });
 }
 
 export default {
@@ -341,6 +376,7 @@ export default {
     let path = url.pathname;
     const method = req.method.toUpperCase();
     const pub = publicOrigin(req, env);
+    activeRequestHost = url.hostname;
 
     // Canonical trailing-slash / uppercase
     const canon = canonicalRedirect(pub, path, url.search);
@@ -366,10 +402,20 @@ export default {
       }
     }
 
-    // SPA surfaces
-    if (path === '/agents' || path.startsWith('/agents/') || path === '/admin' || path.startsWith('/admin/')) {
-      const res = await serveSpa(env, req);
+    // SPA surfaces: /agents shell is noindex; unknown /agents/* soft-404s become hard 404.
+    if (path === '/agents' || path === '/admin' || path.startsWith('/admin/')) {
+      const res = await serveSpa(env, req, { noindex: true });
       await logRequest(env, req, path, res.status, 'spa');
+      return withSecurity(res);
+    }
+    if (path.startsWith('/agents/')) {
+      const asset = await env.ASSETS.fetch(req);
+      if (asset.status !== 404) {
+        await logRequest(env, req, path, asset.status, 'spa');
+        return withSecurity(asset);
+      }
+      const res = html(renderNotFound(pub, path), env, 404, 60);
+      await logRequest(env, req, path, 404, 'spa');
       return withSecurity(res);
     }
 
@@ -383,6 +429,8 @@ export default {
         path.startsWith('/api/admin/listings') ||
         path.startsWith('/api/v1/archive') ||
         path === '/' ||
+        path === '/directory' ||
+        path.startsWith('/directory/') ||
         path.startsWith('/methodology') ||
         path === '/privacy' ||
         path === '/terms' ||
@@ -564,7 +612,7 @@ export default {
           await logRequest(env, req, path, result.status, 'api');
           return withSecurity(res);
         }
-        // Pending moderation — thank-you, not public listing redirect
+        // Pending moderation : thank-you, not public listing redirect
         if (isForm) {
           const res = page(
             `<!doctype html><html><body style="font-family:Instrument Sans,system-ui;padding:2rem"><h1>Thanks</h1><p>Your listing was received and is pending review. Contact <a href="mailto:hello@aixcyber.com">hello@aixcyber.com</a>.</p><a href="/">Back</a></body></html>`,
@@ -718,7 +766,7 @@ export default {
         return withSecurity(res);
       }
 
-      // Archive API — dedicated agents/feed_events/threads tables; private archive rows stay 404
+      // Archive API : dedicated agents/feed_events/threads tables; private archive rows stay 404
       if (path.startsWith('/api/v1/archive') && method === 'GET') {
         try {
           if (path === '/api/v1/archive/agents') {
@@ -851,8 +899,19 @@ export default {
       }
 
       if (path === '/sitemap.xml' && method === 'GET') {
-        const listings = await listPublished(sql!, 5000);
-        const res = new Response(renderSitemapIndex(pub, listings), {
+        const listings = await listPublished(sql!, 50_000);
+        const parts = sitemapByType(pub, listings, [...LISTING_CATEGORIES]);
+        const childPaths: string[] = [];
+        for (const key of ['resources', 'categories', 'listings'] as const) {
+          const chunks = splitSitemapEntries(parts[key]);
+          if (chunks.length <= 1) childPaths.push(`/sitemaps/${key}.xml`);
+          else {
+            for (let i = 0; i < chunks.length; i++) {
+              childPaths.push(`/sitemaps/${key}-${i + 1}.xml`);
+            }
+          }
+        }
+        const res = new Response(renderSitemapIndex(pub, listings, childPaths), {
           headers: {
             'content-type': 'application/xml; charset=utf-8',
             'cache-control': 'public, max-age=300',
@@ -862,12 +921,22 @@ export default {
         return withSecurity(res);
       }
 
-      const sitemapChild = path.match(/^\/sitemaps\/(listings|categories|resources)\.xml$/);
+      const sitemapChild = path.match(
+        /^\/sitemaps\/(listings|categories|resources)(?:-(\d+))?\.xml$/,
+      );
       if (sitemapChild && method === 'GET') {
-        const listings = await listPublished(sql!, 5000);
+        const listings = await listPublished(sql!, 50_000);
         const parts = sitemapByType(pub, listings, [...LISTING_CATEGORIES]);
         const key = sitemapChild[1] as keyof typeof parts;
-        const res = new Response(renderSitemapXml(parts[key]), {
+        const chunks = splitSitemapEntries(parts[key]);
+        const partNum = sitemapChild[2] ? Number(sitemapChild[2]) : 1;
+        const chunk = chunks[partNum - 1];
+        if (!chunk) {
+          const res = new Response('Not found\n', { status: 404 });
+          await logRequest(env, req, path, 404, 'seo');
+          return withSecurity(res);
+        }
+        const res = new Response(renderSitemapXml(chunk), {
           headers: {
             'content-type': 'application/xml; charset=utf-8',
             'cache-control': 'public, max-age=300',
@@ -878,7 +947,7 @@ export default {
       }
 
       if (path === '/llms.txt' && method === 'GET') {
-        const listings = await listPublished(sql!, 500);
+        const listings = await listPublished(sql!, 50_000);
         const res = new Response(renderLlmsTxt(pub, listings), {
           headers: {
             'content-type': 'text/plain; charset=utf-8',
@@ -890,8 +959,9 @@ export default {
       }
 
       if (path === '/llms-full.txt' && method === 'GET') {
-        const listings = await listPublished(sql!, 2000);
-        const res = new Response(renderLlmsFullTxt(pub, listings), {
+        const listings = await listPublished(sql!, 50_000);
+        const page = parsePageParam(url.searchParams.get('page')) ?? 1;
+        const res = new Response(renderLlmsFullTxt(pub, listings, { page }), {
           headers: {
             'content-type': 'text/plain; charset=utf-8',
             'cache-control': 'public, max-age=300',
@@ -984,11 +1054,36 @@ export default {
       if (method === 'GET' || method === 'HEAD') {
         if (path === '/') {
           const q = url.searchParams.get('q')?.trim() || '';
+          const totalPublished = q ? undefined : await countPublished(sql!);
           const listings = q
             ? await searchPublished(sql!, q, 200)
-            : await listPublished(sql!, 500);
-          const body = renderHome(pub, listings, { query: q, noindex: Boolean(q) });
+            : await listPublished(sql!, 100);
+          const body = renderHome(pub, listings, {
+            query: q,
+            noindex: Boolean(q),
+            totalPublished,
+          });
           const res = page(body, 200, q ? 0 : 60);
+          await logRequest(env, req, path, 200, 'ssr');
+          return withSecurity(res);
+        }
+
+        const directoryPageMatch = path.match(/^\/directory(?:\/page\/(\d+))?$/);
+        if (directoryPageMatch) {
+          const pageNum = parsePageParam(directoryPageMatch[1] ?? url.searchParams.get('page'));
+          if (pageNum == null) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return withSecurity(res);
+          }
+          const { listings, total } = await listPublishedPage(sql!, pageNum, DIRECTORY_PAGE_SIZE);
+          if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || (total > 0 && listings.length === 0)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return withSecurity(res);
+          }
+          const body = renderDirectory(pub, listings, { page: pageNum, total });
+          const res = page(body, 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
           return withSecurity(res);
         }
@@ -1049,7 +1144,7 @@ export default {
             '## Checks',
             ...(listing.trust?.checks ?? []).map(
               (c) =>
-                `- **${c.id}** (${c.status}): ${c.summary} — ${c.points}/${c.maxPoints}`,
+                `- **${c.id}** (${c.status}): ${c.summary} : ${c.points}/${c.maxPoints}`,
             ),
             '',
           ].join('\n');
@@ -1125,7 +1220,7 @@ export default {
           return withSecurity(res);
         }
 
-        // HTML routes must not treat /category/x.md (etc.) as HTML slugs — leave those for SEO handlers below.
+        // HTML routes must not treat /category/x.md (etc.) as HTML slugs : leave those for SEO handlers below.
         const isSeoTwinPath = /\.(md|json)$/i.test(path);
 
         const listingMatch = !isSeoTwinPath ? path.match(/^\/l\/([^/]+)$/) : null;
@@ -1149,9 +1244,8 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return withSecurity(res);
           }
-          const res = page(
-            renderListing(pub, listing, await listPublished(sql!, 500), { safetyPage: true }),
-          );
+          const pool = await listPublished(sql!, 500);
+          const res = page(renderSafetyPage(pub, listing, pool), 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
           return withSecurity(res);
         }
@@ -1164,12 +1258,21 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return withSecurity(res);
           }
-          const res = page(renderAlternatives(pub, listing, await listPublished(sql!, 500)), 200, 120);
+          const pool = await listPublished(sql!, 500);
+          const res = page(
+            renderAlternatives(pub, listing, pool, {
+              noindex: !isAlternativesIndexable(listing, pool),
+            }),
+            200,
+            120,
+          );
           await logRequest(env, req, path, 200, 'ssr');
           return withSecurity(res);
         }
 
-        const catMatch = !isSeoTwinPath ? path.match(/^\/category\/([^/]+)$/) : null;
+        const catMatch = !isSeoTwinPath
+          ? path.match(/^\/category\/([^/]+)(?:\/page\/(\d+))?$/)
+          : null;
         if (catMatch) {
           const category = decodeURIComponent(catMatch[1]);
           if (!(LISTING_CATEGORIES as readonly string[]).includes(category)) {
@@ -1177,13 +1280,36 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return withSecurity(res);
           }
-          const listings = await listByCategory(sql!, category);
-          if (listings.length === 0) {
-            const res = page(renderCategory(pub, category, listings, { noindex: true }), 404);
+          const pageNum = parsePageParam(catMatch[2] ?? url.searchParams.get('page'));
+          if (pageNum == null) {
+            const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return withSecurity(res);
           }
-          const res = page(renderCategory(pub, category, listings), 200, 120);
+          const { listings, total } = await listByCategoryPage(
+            sql!,
+            category,
+            pageNum,
+            DIRECTORY_PAGE_SIZE,
+          );
+          if (total === 0) {
+            const res = page(
+              renderCategory(pub, category, listings, { noindex: true, page: 1, total: 0 }),
+              404,
+            );
+            await logRequest(env, req, path, 404, 'ssr');
+            return withSecurity(res);
+          }
+          if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || listings.length === 0) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return withSecurity(res);
+          }
+          const res = page(
+            renderCategory(pub, category, listings, { page: pageNum, total }),
+            200,
+            120,
+          );
           await logRequest(env, req, path, 200, 'ssr');
           return withSecurity(res);
         }
@@ -1357,7 +1483,7 @@ export default {
               !l.trust?.stale && (l.trust?.label === 'strong' || l.trust?.label === 'good'),
           );
           const links = curated
-            .map((l) => `<li><a href="/l/${encodeURIComponent(l.slug)}">${l.name}</a> — ${l.trust?.labelText}</li>`)
+            .map((l) => `<li><a href="/l/${encodeURIComponent(l.slug)}">${l.name}</a> : ${l.trust?.labelText}</li>`)
             .join('');
           const lede =
             curated.length === 0
@@ -1377,11 +1503,11 @@ export default {
         const scaffolds: Record<string, [string, string]> = {
           '/agent-security': [
             'Agent security',
-            `<p class="lead">A practical preflight before you grant an agent tools, browser control, or MCP access. AIskimo scores are passive signals from public pages and repos — not a penetration test, red-team report, or certification.</p>
+            `<p class="lead">A practical preflight before you grant an agent tools, browser control, or MCP access. AIskimo scores are passive signals from public pages and repos : not a penetration test, red-team report, or certification.</p>
 <section class="section"><h2>Before you grant access</h2>
 <ol style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
 <li>Look up the product in the <a href="/">Trust Index directory</a> or via MCP <code>aiskimo_trust_search</code> / <code>aiskimo_trust_get</code>.</li>
-<li>Read <strong>Security Score</strong> and <strong>Trust Score</strong> with coverage. Below ~60% coverage the label is Insufficient evidence — treat it as unknown.</li>
+<li>Read <strong>Security Score</strong> and <strong>Trust Score</strong> with coverage. Below ~60% coverage the label is Insufficient evidence : treat it as unknown.</li>
 <li>Call <code>GET /api/trust/check-before-install?url=</code> (or MCP <code>aiskimo_check_before_install</code>) for a pass / caution / block / unknown verdict.</li>
 <li>Prefer Strong or Good listings on <a href="/checked">/checked</a> that are not stale.</li>
 <li>Still verify the vendor yourself for secrets, production data, and high-privilege tools.</li>
@@ -1399,27 +1525,27 @@ export default {
             `<p class="lead">A short skill checklist you can paste into agent instructions before installing a skill, MCP server, or agent product. Maps to AIskimo Security (S1–S7) and Trust (T1–T6) evidence where available.</p>
 <section class="section"><h2>Checklist</h2>
 <ul style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
-<li><strong>Transport</strong> — HTTPS only; prefer HSTS and modern TLS on the product origin.</li>
-<li><strong>Auth</strong> — login, SSO, or API-key requirements are documented and visible on public pages.</li>
-<li><strong>Permissions</strong> — requested tools match least privilege; high-risk MCP tools (shell, arbitrary HTTP, filesystem write) are justified.</li>
-<li><strong>Advisories</strong> — linked public repos show no open critical CVE-class issues in our scan window.</li>
-<li><strong>Privacy</strong> — a privacy page exists; retention / deletion language is readable.</li>
-<li><strong>Training &amp; sharing</strong> — if the product trains models on user data, that is disclosed with a control; silence here is scored unknown, not pass.</li>
-<li><strong>Disclosure</strong> — security.txt or a security contact is findable.</li>
-<li><strong>Publisher</strong> — company or maintainer identity is clear enough to contact.</li>
+<li><strong>Transport</strong> : HTTPS only; prefer HSTS and modern TLS on the product origin.</li>
+<li><strong>Auth</strong> : login, SSO, or API-key requirements are documented and visible on public pages.</li>
+<li><strong>Permissions</strong> : requested tools match least privilege; high-risk MCP tools (shell, arbitrary HTTP, filesystem write) are justified.</li>
+<li><strong>Advisories</strong> : linked public repos show no open critical CVE-class issues in our scan window.</li>
+<li><strong>Privacy</strong> : a privacy page exists; retention / deletion language is readable.</li>
+<li><strong>Training &amp; sharing</strong> : if the product trains models on user data, that is disclosed with a control; silence here is scored unknown, not pass.</li>
+<li><strong>Disclosure</strong> : security.txt or a security contact is findable.</li>
+<li><strong>Publisher</strong> : company or maintainer identity is clear enough to contact.</li>
 </ul></section>
 <section class="section"><h2>Automate</h2>
 <p class="lead">Use <a href="/mcp">MCP</a> <code>lookup</code> / <code>search</code> for full check evidence, or <code>GET /api/trust/check-before-install?url=</code> for a single pass/caution/block/unknown verdict (not the full S1–S7 / T1–T6 suite). Weights: <a href="/methodology">methodology</a>.</p></section>`,
           ],
           '/threat-gauge': [
             'Threat gauge',
-            `<p class="lead">Use AIskimo labels as a coarse install gauge — not a live threat-intel feed, CVE stream, or malware scanner.</p>
+            `<p class="lead">Use AIskimo labels as a coarse install gauge : not a live threat-intel feed, CVE stream, or malware scanner.</p>
 <section class="section"><h2>How to read labels</h2>
 <ul style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
-<li><strong>High concern</strong> — do not install until a human review clears it.</li>
-<li><strong>Insufficient evidence / Not checked / Stale</strong> — treat as unknown; gather more evidence or recheck.</li>
-<li><strong>Caution</strong> — review stored check evidence before granting tools or secrets.</li>
-<li><strong>Strong or Good</strong> — advisory pass only; still apply your own risk tolerance.</li>
+<li><strong>High concern</strong> : do not install until a human review clears it.</li>
+<li><strong>Insufficient evidence / Not checked / Stale</strong> : treat as unknown; gather more evidence or recheck.</li>
+<li><strong>Caution</strong> : review stored check evidence before granting tools or secrets.</li>
+<li><strong>Strong or Good</strong> : advisory pass only; still apply your own risk tolerance.</li>
 </ul></section>
 <section class="section"><h2>Coverage and staleness</h2>
 <p class="lead">A high score with low coverage is weaker evidence than a mid score with high coverage. Stale listings kept their last score but should be rechecked after product changes. Pair this page with <a href="/methodology">/methodology</a> and <a href="/checked">/checked</a>.</p></section>`,
@@ -1434,10 +1560,10 @@ export default {
 <p class="lead">Install from <a href="/mcp">/mcp</a> and call <code>aiskimo_check_before_install</code> with a URL or slug.</p></section>
 <section class="section"><h2>Verdicts</h2>
 <ul class="limitations">
-<li><strong>block</strong> — High concern or hard fail signals; do not install on that evidence alone.</li>
-<li><strong>unknown</strong> — pending, unpublished, stale, old methodology, or insufficient coverage.</li>
-<li><strong>caution</strong> — published, non-stale Caution label; review evidence first.</li>
-<li><strong>pass</strong> — published, non-stale Strong or Good only. Advisory — not a warranty.</li>
+<li><strong>block</strong> : High concern or hard fail signals; do not install on that evidence alone.</li>
+<li><strong>unknown</strong> : pending, unpublished, stale, old methodology, or insufficient coverage.</li>
+<li><strong>caution</strong> : published, non-stale Caution label; review evidence first.</li>
+<li><strong>pass</strong> : published, non-stale Strong or Good only. Advisory : not a warranty.</li>
 </ul>
 <p class="muted">OpenAPI: <a href="/openapi.json">/openapi.json</a> · Discovery: <a href="/.well-known/aiskimo.json">/.well-known/aiskimo.json</a></p></section>`,
           ],
@@ -1488,25 +1614,58 @@ export default {
               await logRequest(env, req, path, 404, 'seo');
               return withSecurity(res);
             }
-            const lines = [
-              `# ${listing.name}`,
-              '',
-              listing.description,
-              '',
-              `- Kind: ${listing.kind}`,
-              `- URL: ${listing.url}`,
-              `- Label: ${listing.trust?.labelText ?? 'Not checked'}`,
-              `- Security: ${listing.trust?.security.score ?? 'n/a'}`,
-              `- Trust: ${listing.trust?.trust.score ?? 'n/a'}`,
-              `- Coverage: ${listing.trust?.coverage ?? 'n/a'}%`,
-              `- Stale: ${listing.trust?.stale ? 'yes' : 'no'}`,
-              `- Canonical: ${pub}/l/${listing.slug}`,
-              '',
-            ];
+            const pool = await listPublished(sql!, 500);
+            let lines: string[];
+            let canonical: string;
+            if (safetyMd) {
+              canonical = `${pub}/tools/${listing.slug}/safety`;
+              lines = [
+                `# Is ${listing.name} safe?`,
+                '',
+                safetyAnswerSentence(listing),
+                '',
+                `- Listing: ${pub}/l/${listing.slug}`,
+                `- Indexable: ${isSafetyIndexable(listing) ? 'yes' : 'no'}`,
+                `- Canonical: ${canonical}`,
+                '',
+              ];
+            } else if (altMd) {
+              canonical = `${pub}/alternatives/${listing.slug}`;
+              const alts = findAlternatives(listing, pool, 30);
+              lines = [
+                `# Alternatives to ${listing.name}`,
+                '',
+                ...alts.map(
+                  (l) =>
+                    `- [${l.name}](${pub}/l/${l.slug}): Security ${l.trust?.security.score ?? 'Not scored yet'}, Trust ${l.trust?.trust.score ?? 'Not scored yet'}`,
+                ),
+                '',
+                `- Canonical: ${canonical}`,
+                '',
+              ];
+            } else {
+              canonical = `${pub}/l/${listing.slug}`;
+              lines = [
+                `# ${listing.name}`,
+                '',
+                listing.description,
+                '',
+                `- Kind: ${listing.kind}`,
+                `- URL: ${listing.url}`,
+                `- Label: ${listing.trust?.labelText ?? 'Not checked'}`,
+                `- Security: ${listing.trust?.security.score ?? 'Not scored yet'}`,
+                `- Trust: ${listing.trust?.trust.score ?? 'Not scored yet'}`,
+                `- Coverage: ${listing.trust?.coverage ?? 'n/a'}%`,
+                `- Stale: ${listing.trust?.stale ? 'yes' : 'no'}`,
+                `- Canonical: ${canonical}`,
+                `- Safety: ${pub}/tools/${listing.slug}/safety`,
+                '',
+              ];
+            }
             const res = new Response(lines.join('\n'), {
               headers: {
                 'content-type': 'text/markdown; charset=utf-8',
-                link: `<${pub}/l/${listing.slug}>; rel="canonical"`,
+                link: `<${canonical}>; rel="canonical"`,
               },
             });
             await logRequest(env, req, path, 200, 'seo');
@@ -1520,7 +1679,7 @@ export default {
               '',
               ...listings.map(
                 (l) =>
-                  `- [${l.name}](${pub}/l/${l.slug}) — ${l.trust?.labelText ?? 'Not checked'}`,
+                  `- [${l.name}](${pub}/l/${l.slug}) : ${l.trust?.labelText ?? 'Not checked'}`,
               ),
               '',
             ].join('\n');
@@ -1538,12 +1697,17 @@ export default {
             const listings = (await listPublished(sql!, 500)).filter((l) =>
               l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
             );
+            if (listings.length === 0) {
+              const res = new Response('Not found\n', { status: 404 });
+              await logRequest(env, req, path, 404, 'seo');
+              return withSecurity(res);
+            }
             const text = [
               `# Built with ${tool}`,
               '',
               ...listings.map(
                 (l) =>
-                  `- [${l.name}](${pub}/l/${l.slug}) — ${l.trust?.labelText ?? 'Not checked'}`,
+                  `- [${l.name}](${pub}/l/${l.slug}): ${l.trust?.labelText ?? 'Not checked'}`,
               ),
               '',
             ].join('\n');
@@ -1609,7 +1773,7 @@ export default {
                   basePath === '/archive/agents'
                     ? `${pub}/archive/agents/${encodeURIComponent(i.doc_id)}`
                     : `${pub}/archive/posts/${encodeURIComponent(i.doc_id)}`;
-                return `- [${label}](${href})${p.content ? ` — ${String(p.content).slice(0, 120)}` : ''}`;
+                return `- [${label}](${href})${p.content ? ` : ${String(p.content).slice(0, 120)}` : ''}`;
               }),
               '',
             ].join('\n');
@@ -1662,7 +1826,7 @@ export default {
                   '',
                   `Canonical HTML: ${pub}${basePath}`,
                   '',
-                  'AIskimo — an AI×CYBER product. See /llms.txt and /methodology for full methodology.',
+                  'AIskimo : an AI×CYBER product. See /llms.txt and /methodology for full methodology.',
                   '',
                 ].join('\n');
           const res = new Response(text, {
@@ -1693,11 +1857,53 @@ export default {
               await logRequest(env, req, path, 404, 'seo');
               return withSecurity(res);
             }
-            const res = Response.json({
-              canonical: `${pub}/l/${listing.slug}`,
-              product: 'AIskimo',
-              company: 'AI×CYBER',
-              listing,
+            const pool = await listPublished(sql!, 500);
+            let payload: Record<string, unknown>;
+            if (safetyJson) {
+              payload = {
+                canonical: `${pub}/tools/${listing.slug}/safety`,
+                product: 'AIskimo',
+                company: 'AI×CYBER',
+                kind: 'safety_answer',
+                answer: safetyAnswerSentence(listing),
+                indexable: isSafetyIndexable(listing),
+                listingSlug: listing.slug,
+                listingUrl: `${pub}/l/${listing.slug}`,
+                label: listing.trust?.label ?? null,
+                security: listing.trust?.security.score ?? null,
+                trust: listing.trust?.trust.score ?? null,
+                coverage: listing.trust?.coverage ?? null,
+                checkedAt: listing.trust?.checkedAt ?? null,
+              };
+            } else if (altJson) {
+              const alts = findAlternatives(listing, pool, 30);
+              payload = {
+                canonical: `${pub}/alternatives/${listing.slug}`,
+                product: 'AIskimo',
+                company: 'AI×CYBER',
+                kind: 'alternatives',
+                listingSlug: listing.slug,
+                indexable: isAlternativesIndexable(listing, pool),
+                alternatives: alts.map((l) => ({
+                  slug: l.slug,
+                  name: l.name,
+                  security: l.trust?.security.score ?? null,
+                  trust: l.trust?.trust.score ?? null,
+                  url: `${pub}/l/${l.slug}`,
+                })),
+              };
+            } else {
+              payload = {
+                canonical: `${pub}/l/${listing.slug}`,
+                product: 'AIskimo',
+                company: 'AI×CYBER',
+                listing,
+              };
+            }
+            const res = Response.json(payload, {
+              headers: {
+                link: `<${String(payload.canonical)}>; rel="canonical"`,
+              },
             });
             await logRequest(env, req, path, 200, 'seo');
             return withSecurity(res);
@@ -1719,6 +1925,11 @@ export default {
             const listings = (await listPublished(sql!, 500)).filter((l) =>
               l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
             );
+            if (listings.length === 0) {
+              const res = Response.json({ error: 'not_found' }, { status: 404 });
+              await logRequest(env, req, path, 404, 'seo');
+              return withSecurity(res);
+            }
             const res = Response.json({
               canonical: `${pub}/built-with/${tool}`,
               builtWith: tool,
@@ -1797,9 +2008,51 @@ export default {
         const body = [
           'User-agent: *',
           'Allow: /',
-          'Disallow: /submit',
-          'Disallow: /admin',
+          '',
+          'User-agent: GPTBot',
+          'Allow: /',
+          '',
+          'User-agent: OAI-SearchBot',
+          'Allow: /',
+          '',
+          'User-agent: ChatGPT-User',
+          'Allow: /',
+          '',
+          'User-agent: ClaudeBot',
+          'Allow: /',
+          '',
+          'User-agent: Claude-SearchBot',
+          'Allow: /',
+          '',
+          'User-agent: anthropic-ai',
+          'Allow: /',
+          '',
+          'User-agent: PerplexityBot',
+          'Allow: /',
+          '',
+          'User-agent: Perplexity-User',
+          'Allow: /',
+          '',
+          'User-agent: Google-Extended',
+          'Allow: /',
+          '',
+          'User-agent: Googlebot',
+          'Allow: /',
+          '',
+          'User-agent: Bingbot',
+          'Allow: /',
+          '',
+          'User-agent: Applebot',
+          'Allow: /',
+          '',
+          'User-agent: CCBot',
+          'Allow: /',
+          '',
           `Sitemap: ${pub}/sitemap.xml`,
+          '',
+          'User-agent: *',
+          'Disallow: /admin',
+          'Disallow: /api/admin/',
           '',
         ].join('\n');
         await logRequest(env, req, path, 200, 'seo');

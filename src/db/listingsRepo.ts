@@ -49,7 +49,7 @@ export async function listPublished(sql: Sql, limit = 500): Promise<Listing[]> {
   const { rows } = await sql.query<ListingRow>(
     `SELECT * FROM listings
      WHERE status = 'published'
-     ORDER BY updated_at DESC
+     ORDER BY security_score DESC NULLS LAST, updated_at DESC
      LIMIT $1`,
     [limit],
   );
@@ -58,6 +58,34 @@ export async function listPublished(sql: Sql, limit = 500): Promise<Listing[]> {
     out.push(rowToListing(row, await loadReport(sql, row.latest_scan_id)));
   }
   return out;
+}
+
+export async function countPublished(sql: Sql): Promise<number> {
+  const { rows } = await sql.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM listings WHERE status = 'published'`,
+  );
+  return Number(rows[0]?.n ?? 0);
+}
+
+/** 1-based page of published listings ranked by Security Score. */
+export async function listPublishedPage(
+  sql: Sql,
+  page: number,
+  pageSize: number,
+): Promise<{ listings: Listing[]; total: number }> {
+  const total = await countPublished(sql);
+  const offset = Math.max(0, (page - 1) * pageSize);
+  const { rows } = await sql.query<ListingRow>(
+    `SELECT * FROM listings
+     WHERE status = 'published'
+     ORDER BY security_score DESC NULLS LAST, updated_at DESC
+     LIMIT $1 OFFSET $2`,
+    [pageSize, offset],
+  );
+  const listings = await Promise.all(
+    rows.map(async (row) => rowToListing(row, await loadReport(sql, row.latest_scan_id))),
+  );
+  return { listings, total };
 }
 
 export async function searchPublished(
@@ -102,6 +130,36 @@ export async function listByCategory(sql: Sql, category: string, limit = 200): P
   return Promise.all(
     rows.map(async (row) => rowToListing(row, await loadReport(sql, row.latest_scan_id))),
   );
+}
+
+export async function countByCategory(sql: Sql, category: string): Promise<number> {
+  const { rows } = await sql.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM listings
+     WHERE status = 'published' AND $1 = ANY(categories)`,
+    [category],
+  );
+  return Number(rows[0]?.n ?? 0);
+}
+
+export async function listByCategoryPage(
+  sql: Sql,
+  category: string,
+  page: number,
+  pageSize: number,
+): Promise<{ listings: Listing[]; total: number }> {
+  const total = await countByCategory(sql, category);
+  const offset = Math.max(0, (page - 1) * pageSize);
+  const { rows } = await sql.query<ListingRow>(
+    `SELECT * FROM listings
+     WHERE status = 'published' AND $1 = ANY(categories)
+     ORDER BY security_score DESC NULLS LAST, updated_at DESC
+     LIMIT $2 OFFSET $3`,
+    [category, pageSize, offset],
+  );
+  const listings = await Promise.all(
+    rows.map(async (row) => rowToListing(row, await loadReport(sql, row.latest_scan_id))),
+  );
+  return { listings, total };
 }
 
 async function takenSlugs(sql: Sql): Promise<Set<string>> {

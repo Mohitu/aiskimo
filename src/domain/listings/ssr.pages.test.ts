@@ -68,7 +68,9 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('Connect an agent');
     expect(html).toContain('href="/mcp"');
     expect(html).toContain('Agent archive');
-    expect(html).toContain('href="/agents"');
+    expect(html).toContain('href="/archive"');
+    expect(html).toContain('href="/directory"');
+    expect(html).toContain('href="/threat-gauge"');
     expect(html).toContain('bottom-nav');
     expect(html).toContain('mix-blend-mode: multiply');
     expect(html).toContain('Submit a listing');
@@ -76,6 +78,8 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('>Docs<');
     expect(html).toContain('class="feed-card');
     expect(html).toContain('class="mast"');
+    expect(html).toContain('og:site_name');
+    expect(html).toContain('summary_large_image');
     expect(html).not.toContain('Fraunces');
     expect(html).not.toContain('IBM Plex');
     expect(html).not.toContain('radial-gradient');
@@ -89,6 +93,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('Request a deeper security review');
     expect(html).toContain('/methodology');
     expect(html).toContain('hello@aixcyber.com');
+    expect(html).toContain('security score and trust score | AIskimo');
   });
 
   it('methodology and badge keep product credit', () => {
@@ -117,7 +122,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('ChatGPT');
     expect(html).toContain('/llms.txt');
     expect(html).toContain('/api/trust/listings.json');
-    expect(html).toContain('/agents');
+    expect(html).toContain('/archive');
     expect(html).toContain('/api/mcp');
     expect(html).toContain('com.aiskimo/trust-index');
     expect(html).not.toContain('npx -y aiskimo-mcp');
