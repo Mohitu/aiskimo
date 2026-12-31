@@ -425,6 +425,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
 
   const permTag = parsePermissionTagPath(path);
   if (permTag) {
+    // No soft catalogue cap — Firebase path is legacy; prefer Cloudflare Worker.
     const pool = await publishedListings(50_000);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300');
