@@ -16,13 +16,14 @@ function check(
   pillar: CheckResult['pillar'],
   status: CheckResult['status'],
   maxPoints: number,
+  summary?: string,
 ): CheckResult {
   const { points, scoringNote } = pointsForStatus(status, maxPoints);
   return {
     id,
     pillar,
     status,
-    summary: status,
+    summary: summary ?? status,
     evidence: {},
     points: status === 'skip' || status === 'unknown' ? 0 : points,
     maxPoints,

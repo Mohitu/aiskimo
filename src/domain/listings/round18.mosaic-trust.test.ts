@@ -297,23 +297,26 @@ function chromeExecutablePath(): string | null {
 
 describe.runIf(chromeExecutablePath() != null)('Round 18 mosaic overlap Playwright', () => {
   it('has zero intersecting tile rects at 1440px and 390px', async () => {
-    const listings = Array.from({ length: 24 }, (_, i) =>
+    const listings24 = Array.from({ length: 24 }, (_, i) =>
       listingFromChecks(`tool-${i}`, [...fullSecurityPass, ...fullTrustPass]),
     );
+    const listings100 = Array.from({ length: 100 }, (_, i) =>
+      listingFromChecks(`dir-${i}`, [...fullSecurityPass, ...fullTrustPass]),
+    );
     const pages = [
-      { name: 'home-1440', w: 1440, h: 900, html: renderHome('https://aiskimo.com', listings, { totalPublished: 24 }) },
+      { name: 'home-1440', w: 1440, h: 900, html: renderHome('https://aiskimo.com', listings24, { totalPublished: 24 }) },
       {
         name: 'dir-1440',
         w: 1440,
         h: 900,
-        html: renderDirectory('https://aiskimo.com', listings, { page: 1, total: 24 }),
+        html: renderDirectory('https://aiskimo.com', listings100, { page: 1, total: 100 }),
       },
-      { name: 'home-390', w: 390, h: 844, html: renderHome('https://aiskimo.com', listings, { totalPublished: 24 }) },
+      { name: 'home-390', w: 390, h: 844, html: renderHome('https://aiskimo.com', listings24, { totalPublished: 24 }) },
       {
         name: 'dir-390',
         w: 390,
         h: 844,
-        html: renderDirectory('https://aiskimo.com', listings, { page: 1, total: 24 }),
+        html: renderDirectory('https://aiskimo.com', listings100, { page: 1, total: 100 }),
       },
     ];
 
@@ -362,8 +365,8 @@ describe.runIf(chromeExecutablePath() != null)('Round 18 mosaic overlap Playwrig
         if (entry.w === 390) {
           expect(result.scrollWidth, entry.name).toBeLessThanOrEqual(390);
         } else {
-          // Zero overlaps beat coverage; still aim under ~8% blank on desktop.
-          expect(result.uncovered, `${entry.name} uncovered`).toBeLessThanOrEqual(0.15);
+          // Zero overlaps beat coverage; desktop mosaic should stay under 8% blank.
+          expect(result.uncovered, `${entry.name} uncovered`).toBeLessThanOrEqual(0.08);
         }
         await context.close();
       }

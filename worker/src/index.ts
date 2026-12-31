@@ -30,6 +30,7 @@ import { asCacheKv } from '../../src/domain/listings/cacheKv';
 import {
   getCachedSsrPage,
   mosaicCacheBucket,
+  mosaicCacheRequest,
   ssrCacheHeaders,
 } from '../../src/domain/listings/mosaicCache';
 import { loadPeerPoolForListing } from '../../src/domain/listings/altsCandidateIndex';
@@ -557,9 +558,6 @@ export default {
         path.startsWith('/api/mcp') ||
         path.startsWith('/api/admin/') ||
         path.startsWith('/api/v1/archive') ||
-        path === '/' ||
-        path === '/directory' ||
-        path.startsWith('/directory/') ||
         path === '/search' ||
         path.startsWith('/use/') ||
         path.startsWith('/methodology') ||
@@ -589,6 +587,10 @@ export default {
         (path.endsWith('.json') && !path.startsWith('/.well-known/'));
 
       if (needsDb) sql = createSql(env);
+      const requireSql = () => {
+        if (!sql) sql = createSql(env);
+        return sql;
+      };
 
       // Legacy SSE transport is retired (Workers cancels long-lived streams). Point clients at Streamable HTTP.
       if (path === '/mcp/sse' || path.startsWith('/mcp/sse/')) {
@@ -1214,13 +1216,14 @@ export default {
           }
           const cache =
             typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
-          // Cache lookup BEFORE any DB work so HIT skips Postgres entirely.
+          // Cache lookup BEFORE connecting to Postgres so HIT skips the DB entirely.
           const cached = await getCachedSsrPage(
             cache,
             `page:home:${mosaicCacheBucket()}`,
             async () => {
-              const totalPublished = await countPublished(sql!);
-              const listings = await listPublished(sql!, 100);
+              const db = requireSql();
+              const totalPublished = await countPublished(db);
+              const listings = await listPublished(db, 100);
               return renderHome(pub, listings, { totalPublished });
             },
           );
@@ -1296,12 +1299,10 @@ export default {
           const cache =
             typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
           const cacheKey = `page:dir:${pageNum}:${mosaicCacheBucket()}`;
-          // HIT path: no DB. MISS path loads the page then stores HTML.
+          // Cache lookup BEFORE connecting to Postgres so HIT skips the DB entirely.
           if (cache) {
             try {
-              const hit = await cache.match(
-                new Request(`https://aiskimo-ssr-cache.internal/${encodeURIComponent(cacheKey)}`),
-              );
+              const hit = await cache.match(mosaicCacheRequest(cacheKey));
               if (hit) {
                 const body = await hit.text();
                 if (body) {
@@ -1317,7 +1318,8 @@ export default {
               /* fall through to MISS */
             }
           }
-          const { listings, total } = await listPublishedPage(sql!, pageNum, DIRECTORY_PAGE_SIZE);
+          const db = requireSql();
+          const { listings, total } = await listPublishedPage(db, pageNum, DIRECTORY_PAGE_SIZE);
           if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || (total > 0 && listings.length === 0)) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
@@ -1327,7 +1329,7 @@ export default {
           if (cache) {
             try {
               await cache.put(
-                new Request(`https://aiskimo-ssr-cache.internal/${encodeURIComponent(cacheKey)}`),
+                mosaicCacheRequest(cacheKey),
                 new Response(body, {
                   headers: {
                     'content-type': 'text/html; charset=utf-8',

@@ -655,7 +655,7 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-auto-rows: 168px;
   grid-auto-flow: dense;
-  gap: 12px;
+  gap: 8px;
   align-items: stretch;
   width: 100%;
   max-width: 100%;
@@ -725,7 +725,8 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: ${color.inkDeep};
   line-height: 1.25;
   overflow-wrap: anywhere; word-break: break-word; min-width: 0;
-  display: block;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .mosaic-tile.size-large .mosaic-title, .mosaic-tile.size-wide .mosaic-title { font-size: 20px; }
 .mosaic-body {

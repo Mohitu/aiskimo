@@ -121,9 +121,88 @@ export function expandLastTileToFillRow(_ranked: RankedListing[]): void {
   /* intentionally empty */
 }
 
+function applyMosaicSize(tile: RankedListing, size: MosaicSize): void {
+  const { cols, rows } = mosaicDims(size);
+  tile.mosaicSize = size;
+  tile.mosaicCols = cols;
+  tile.mosaicRows = rows;
+  tile.compact = size === 'small' ? tile.compact : false;
+}
+
+const MOSAIC_SIZES: readonly MosaicSize[] = ['large', 'wide', 'tall', 'small'];
+
+/** Simulate CSS `grid-auto-flow: dense` on a 4-column track. */
+export function simulateDenseMosaicHoles(
+  tiles: Array<{ mosaicCols: number; mosaicRows: number }>,
+): number {
+  const occ: boolean[][] = [];
+  const ensure = (row: number) => {
+    while (occ.length <= row) occ.push([false, false, false, false]);
+  };
+  const fits = (row: number, col: number, cols: number, rows: number) => {
+    if (col + cols > 4) return false;
+    for (let y = 0; y < rows; y++) {
+      ensure(row + y);
+      for (let x = 0; x < cols; x++) {
+        if (occ[row + y]![col + x]) return false;
+      }
+    }
+    return true;
+  };
+  for (const tile of tiles) {
+    let placed = false;
+    for (let row = 0; !placed; row++) {
+      ensure(row);
+      for (let col = 0; col <= 4 - tile.mosaicCols; col++) {
+        if (!fits(row, col, tile.mosaicCols, tile.mosaicRows)) continue;
+        for (let y = 0; y < tile.mosaicRows; y++) {
+          for (let x = 0; x < tile.mosaicCols; x++) occ[row + y]![col + x] = true;
+        }
+        placed = true;
+        break;
+      }
+    }
+  }
+  let holes = 0;
+  for (const row of occ) {
+    for (const cell of row) if (!cell) holes += 1;
+  }
+  return holes;
+}
+
+/**
+ * Adjust fixed size classes so dense packing leaves as few empty cells as possible.
+ * Compact empty-description tiles stay 1×1.
+ */
+export function fillMosaicRows(ranked: RankedListing[]): void {
+  if (ranked.length === 0) return;
+  let holes = simulateDenseMosaicHoles(ranked);
+  for (let pass = 0; pass < 48 && holes > 0; pass++) {
+    let best: { index: number; size: MosaicSize; holes: number } | null = null;
+    for (let i = ranked.length - 1; i >= 0; i--) {
+      const tile = ranked[i]!;
+      if (tile.compact) continue;
+      if (pass < 24 && tile.rank <= 3) continue;
+      const original = tile.mosaicSize;
+      for (const size of MOSAIC_SIZES) {
+        if (size === original) continue;
+        applyMosaicSize(tile, size);
+        const nextHoles = simulateDenseMosaicHoles(ranked);
+        applyMosaicSize(tile, original);
+        if (nextHoles < holes && (!best || nextHoles < best.holes)) {
+          best = { index: i, size, holes: nextHoles };
+        }
+      }
+    }
+    if (!best) break;
+    applyMosaicSize(ranked[best.index]!, best.size);
+    holes = best.holes;
+  }
+}
+
 export function assignMosaicRanks(listings: Listing[], rankOffset = 0): RankedListing[] {
   const sorted = sortByTrustScore(listings);
-  return sorted.map((listing, i) => {
+  const ranked = sorted.map((listing, i) => {
     const rank = rankOffset + i + 1;
     let layout = mosaicLayoutForRank(rank, i);
     if (!hasDescription(listing)) {
@@ -139,6 +218,14 @@ export function assignMosaicRanks(listings: Listing[], rankOffset = 0): RankedLi
       rowFill: false,
     };
   });
+  fillMosaicRows(ranked);
+  for (const tile of ranked) {
+    if (!hasDescription(tile)) {
+      applyMosaicSize(tile, 'small');
+      tile.compact = true;
+    }
+  }
+  return ranked;
 }
 
 /** Display bands for mosaic score badges (owner palette). */
