@@ -108,8 +108,9 @@ export function useTagPath(tag: UseTag, page = 1): string {
   return page <= 1 ? base : `${base}/page/${page}`;
 }
 
+/** Short, complete page title stem (no trailing ranking clause). */
 export function useTagTitle(tag: UseTag): string {
-  return `Best AI tools for ${USE_TAG_LABELS[tag].toLowerCase()}, ranked by trust score`;
+  return `AI tools for ${USE_TAG_LABELS[tag].toLowerCase()}`;
 }
 
 function haystackFor(listing: Listing): string {

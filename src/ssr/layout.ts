@@ -306,25 +306,6 @@ export function layout(opts: {
       });
     }
 
-    // Masonry: span each tile by measured height on an 8px auto-row grid.
-    const mosaic = document.querySelector('.mosaic');
-    if (!mosaic || typeof ResizeObserver === 'undefined') return;
-    const ROW = 8;
-    const GAP = 12;
-    const fit = (tile) => {
-      tile.style.gridRowEnd = 'span 1';
-      const h = tile.getBoundingClientRect().height;
-      const span = Math.max(1, Math.ceil((h + GAP) / (ROW + GAP)));
-      tile.style.gridRowEnd = 'span ' + span;
-    };
-    const tiles = mosaic.querySelectorAll('.mosaic-tile');
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) fit(entry.target);
-    });
-    tiles.forEach((tile) => {
-      fit(tile);
-      ro.observe(tile);
-    });
   })();
   </script>
   <!--cf-web-analytics-->
@@ -670,12 +651,12 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 }
 .mosaic {
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  /* Fine row track so JS can span tiles by measured height (true masonry). */
-  grid-auto-rows: 8px;
+  /* 4-col desktop: large 2x2, wide 2x1, tall 1x2, small 1x1. CSS only; no JS spans. */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 168px;
   grid-auto-flow: dense;
   gap: 12px;
-  align-items: start;
+  align-items: stretch;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -685,50 +666,38 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   display: flex; flex-direction: column; gap: 8px;
   padding: 16px 18px; color: inherit; text-decoration: none;
   transition: border-color .16s ease, box-shadow .16s ease;
-  min-height: 0; min-width: 0; max-width: 100%; box-sizing: border-box;
+  min-height: 0; min-width: 0; max-width: 100%; height: 100%;
+  box-sizing: border-box;
   overflow: hidden;
-  grid-column: span var(--mosaic-cols, 3);
-  grid-row: span var(--mosaic-rows, 1);
   justify-content: flex-start;
 }
-.mosaic-tile:not(.is-rich):not(.is-compact) {
-  /* Keep tags under the blurb; empty grid-row height sits below the tile chrome. */
-  gap: 7px;
-}
+.mosaic-tile.size-large { grid-column: span 2; grid-row: span 2; }
+.mosaic-tile.size-wide { grid-column: span 2; grid-row: span 1; }
+.mosaic-tile.size-tall { grid-column: span 1; grid-row: span 2; }
+.mosaic-tile.size-small { grid-column: span 1; grid-row: span 1; }
+.mosaic-tile:not(.is-rich):not(.is-compact) { gap: 7px; }
 .mosaic-tile:hover, .mosaic-tile:focus-visible {
   color: inherit; border-color: #cfdcec;
   box-shadow: 0 12px 28px -16px rgba(16,38,72,.24);
   outline: none;
 }
 .mosaic-tile:focus-visible { box-shadow: 0 0 0 3px rgba(47,107,232,.28), 0 12px 28px -16px rgba(16,38,72,.24); }
-.mosaic-tile.cols-12 { grid-column: span 12; }
-.mosaic-tile.cols-11 { grid-column: span 11; }
-.mosaic-tile.cols-10 { grid-column: span 10; }
-.mosaic-tile.cols-9 { grid-column: span 9; }
-.mosaic-tile.cols-8 { grid-column: span 8; }
-.mosaic-tile.cols-7 { grid-column: span 7; }
-.mosaic-tile.cols-6 { grid-column: span 6; }
-.mosaic-tile.cols-5 { grid-column: span 5; }
-.mosaic-tile.cols-4 { grid-column: span 4; }
-.mosaic-tile.cols-3 { grid-column: span 3; }
-.mosaic-tile.cols-2 { grid-column: span 2; }
-.mosaic-tile.is-row-fill { grid-column: span var(--mosaic-cols, 12); }
-/* Initial row hints before ResizeObserver measures real height (8px tracks). */
-.mosaic-tile.rows-2 { grid-row: span 18; min-height: 0; }
-.mosaic-tile.rows-1 { grid-row: span 10; }
 .mosaic-tile.is-rich {
-  min-height: 0; height: auto;
-  align-self: start;
+  min-height: 0;
 }
-.mosaic-tile.is-rich .mosaic-rich-grid { flex: 1 1 auto; min-height: 0; }
+.mosaic-tile.is-rich .mosaic-rich-grid { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .mosaic-tile.is-compact {
   padding: 12px 14px; gap: 6px; min-height: 0;
-  align-self: start; height: auto;
-  grid-row: span 8;
 }
 .mosaic-tile.is-compact .mosaic-title { font-size: 15px; }
 .mosaic-tile.is-compact .mosaic-body { display: none; }
 .mosaic-tile.is-compact .mosaic-pills { margin-top: 2px; }
+.mosaic-tile.size-small .mosaic-findings,
+.mosaic-tile.size-small .mosaic-coverage,
+.mosaic-tile.size-small .mosaic-subscores,
+.mosaic-tile.size-small .mosaic-safety { display: none; }
+.mosaic-tile.size-wide .mosaic-findings { display: none; }
+.mosaic-tile.size-tall .mosaic-rich-grid { grid-template-columns: 1fr; }
 .mosaic-kicker {
   margin: 0; font-family: ${font.mono}; font-size: 9.5px; letter-spacing: .08em;
   text-transform: uppercase; color: ${color.blueDark};
@@ -758,17 +727,18 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   overflow-wrap: anywhere; word-break: break-word; min-width: 0;
   display: block;
 }
-.mosaic-tile.size-hero .mosaic-title, .mosaic-tile.size-wide .mosaic-title { font-size: 20px; }
+.mosaic-tile.size-large .mosaic-title, .mosaic-tile.size-wide .mosaic-title { font-size: 20px; }
 .mosaic-body {
   margin: 0; color: ${color.textSecondary}; font-size: 14px; line-height: 1.45;
   min-width: 0;
   overflow-wrap: break-word; word-break: normal; hyphens: none;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   overflow: hidden;
-  /* Prefer breaking only between words when the clamp truncates. */
   text-wrap: pretty;
 }
-.mosaic-tile.is-rich .mosaic-body { -webkit-line-clamp: 5; }
+.mosaic-tile.size-large .mosaic-body { -webkit-line-clamp: 4; }
+.mosaic-tile.size-tall .mosaic-body { -webkit-line-clamp: 5; }
+.mosaic-tile.is-rich .mosaic-body { -webkit-line-clamp: 4; }
 .mosaic-tile.is-rich .mosaic-rich-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
@@ -1058,29 +1028,28 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .mosaic-subscores { gap: 8px; font-size: 12px; }
   .mosaic-tile.is-compact { min-height: 0; }
   .mosaic {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-rows: 8px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: auto;
     gap: 10px;
     width: 100%; max-width: 100%; min-width: 0;
   }
-  /* Clamp column spans to the 2-col mobile track; row spans stay JS-measured. */
-  .mosaic-tile {
+  /* Single column: natural heights, no row/col spans. */
+  .mosaic-tile,
+  .mosaic-tile.size-large,
+  .mosaic-tile.size-wide,
+  .mosaic-tile.size-tall,
+  .mosaic-tile.size-small,
+  .mosaic-tile.is-compact {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    height: auto;
     min-width: 0; max-width: 100%;
   }
   .mosaic-tile.is-rich .mosaic-rich-grid { grid-template-columns: 1fr; }
-  .mosaic-tile.cols-12,
-  .mosaic-tile.cols-6,
-  .mosaic-tile.cols-4,
-  .mosaic-tile.size-hero,
-  .mosaic-tile.size-wide { grid-column: span 2; min-height: 0; }
-  .mosaic-tile.cols-3,
-  .mosaic-tile.cols-2,
-  .mosaic-tile.size-mid,
-  .mosaic-tile.size-compact,
-  .mosaic-tile.is-compact { grid-column: span 1; min-height: 0; }
-  /* Lone / row-fill tiles still take the full mobile row. */
-  .mosaic-tile.cols-12.is-compact,
-  .mosaic-tile.is-row-fill { grid-column: span 2; }
+  .mosaic-tile.size-small .mosaic-findings,
+  .mosaic-tile.size-small .mosaic-coverage,
+  .mosaic-tile.size-small .mosaic-subscores,
+  .mosaic-tile.size-small .mosaic-safety { display: revert; }
 }
 @media (max-width: 420px) {
   /* Keep Connect visible; hide Submit (still in bottom nav). */

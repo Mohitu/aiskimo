@@ -104,7 +104,7 @@ describe('useTags', () => {
     expect(design.map((l) => l.slug)).toEqual(['a']);
     expect(useTagPath('gaming')).toBe('/use/gaming');
     expect(useTagPath('gaming', 2)).toBe('/use/gaming/page/2');
-    expect(useTagTitle('gaming')).toBe('Best AI tools for gaming, ranked by trust score');
+    expect(useTagTitle('gaming')).toBe('AI tools for gaming');
   });
 
   it('indexes /use/<tag> only with ≥6 matching listings', () => {

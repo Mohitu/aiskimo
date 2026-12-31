@@ -1,9 +1,10 @@
 /**
- * Dual-score aggregation — docs/methodology.md / methodology v0.4.
+ * Dual-score aggregation — docs/methodology.md / methodology v0.5.
  *
  * Score = 100 × Σ(weight × value) / Σ(weights of known applicable)
  * Coverage = Σ(weights known) / Σ(weights all applicable)
  * Unknown / incomplete reduces coverage only; it must not tank Trust.
+ * High concern requires a serious FAIL (not soft policy/header gaps).
  */
 
 import {
@@ -132,6 +133,68 @@ function isIncompleteCheck(c: CheckResult): boolean {
 }
 
 /**
+ * Serious FAIL evidence (v0.5). Soft gaps (privacy, disclosure, headers)
+ * are WARN and never trigger High concern by themselves.
+ */
+export function isSeriousFail(c: CheckResult): boolean {
+  if (c.status !== 'fail' || isIncompleteCheck(c)) return false;
+  if (c.id === 'transport_security') return true;
+  if (c.id === 'known_vulnerabilities') {
+    const ev = c.evidence ?? {};
+    if (ev.kev === true || ev.malicious === true || ev.critical === true) return true;
+    const items = Array.isArray(ev.items) ? ev.items : [];
+    if (
+      items.some(
+        (it) =>
+          typeof it === 'object' &&
+          it != null &&
+          String((it as { severity?: string }).severity || '').toLowerCase() === 'critical',
+      )
+    ) {
+      return true;
+    }
+    // Legacy stored fail without severity detail: treat critical-worded summaries as serious.
+    if (/critical|exploited|malicious|typosquat/i.test(c.summary)) return true;
+    return false;
+  }
+  if (c.id === 'dependencies_integrity' && /malicious|typosquat/i.test(c.summary)) return true;
+  if (
+    (c.id === 'authentication' || c.id === 'permissions') &&
+    /secret|credential|api.?key.?exposed|exfiltrat/i.test(c.summary)
+  ) {
+    return true;
+  }
+  if (c.id === 'maintenance' && c.evidence?.archived === true) {
+    // Serious only when the report also has a critical advisory (caller may pass siblings).
+    return false;
+  }
+  return false;
+}
+
+/** True when any check is a serious FAIL, or archived+critical vuln together. */
+export function hasSeriousFail(checks: CheckResult[]): boolean {
+  if (checks.some(isSeriousFail)) return true;
+  const archived = checks.some(
+    (c) => c.id === 'maintenance' && (c.status === 'fail' || c.status === 'warn') && c.evidence?.archived === true,
+  );
+  const criticalVuln = checks.some(
+    (c) =>
+      c.id === 'known_vulnerabilities' &&
+      (c.status === 'fail' || c.status === 'warn') &&
+      (c.evidence?.critical === true ||
+        /critical|exploited/i.test(c.summary) ||
+        (Array.isArray(c.evidence?.items) &&
+          c.evidence.items.some(
+            (it) =>
+              typeof it === 'object' &&
+              it != null &&
+              String((it as { severity?: string }).severity || '').toLowerCase() === 'critical',
+          ))),
+  );
+  return archived && criticalVuln;
+}
+
+/**
  * Trust Score credibility gate (methodology v0.4):
  * - Incomplete / unknown checks reduce coverage and at most soft-cap Trust (90).
  *   They must never multiply Trust down toward zero.
@@ -187,7 +250,7 @@ export function applyTrustCredibility(
 
 /**
  * Combined label — first matching rule in methodology order.
- * High concern requires a real FAIL. Low coverage is Limited evidence.
+ * High concern requires a serious FAIL (v0.5). Low coverage is Limited evidence.
  */
 export function combineLabel(
   security: PillarScore,
@@ -197,8 +260,7 @@ export function combineLabel(
   const checks = allChecks ?? [...security.checks, ...trust.checks];
   if (checks.length === 0) return 'not_checked';
 
-  const anyFail = checks.some((c) => c.status === 'fail' && !isIncompleteCheck(c));
-  if (anyFail) return 'high_concern';
+  if (hasSeriousFail(checks)) return 'high_concern';
 
   if (security.coverage < 60 || trust.coverage < 60) return 'insufficient_evidence';
 
@@ -236,6 +298,30 @@ export const deriveCombinedLabel = (
   checks?: CheckResult[],
 ): CombinedLabel => combineLabel(security, trust, checks);
 
+/**
+ * Coerce legacy soft FAILs (privacy / disclosure / headers / archived-alone /
+ * non-critical advisories) to WARN so rescored stored checks match v0.5.
+ */
+export function coerceSoftFails(checks: CheckResult[]): CheckResult[] {
+  return checks.map((c) => {
+    if (c.status !== 'fail') return c;
+    const softId =
+      c.id === 'privacy_policy' ||
+      c.id === 'security_disclosure' ||
+      c.id === 'web_security_config' ||
+      (c.id === 'maintenance' && c.evidence?.archived === true);
+    const softAdvisory =
+      c.id === 'known_vulnerabilities' &&
+      c.evidence?.kev !== true &&
+      c.evidence?.malicious !== true &&
+      c.evidence?.critical !== true &&
+      !/critical|exploited|malicious|typosquat/i.test(c.summary);
+    if (!softId && !softAdvisory) return c;
+    const { points, scoringNote } = pointsForStatus('warn', c.maxPoints);
+    return { ...c, status: 'warn' as const, points, scoringNote };
+  });
+}
+
 export function buildDualReport(
   checks: CheckResult[],
   checkedAt: string = new Date().toISOString(),
@@ -247,17 +333,18 @@ export function buildDualReport(
     limitations?: string[];
   } = {},
 ): DualTrustReport {
-  const security = scorePillar('security', checks);
-  const trustRaw = scorePillar('trust', checks);
-  const trust = applyTrustCredibility(trustRaw, security, checks);
-  const label = combineLabel(security, trust, checks);
+  const normalized = coerceSoftFails(checks);
+  const security = scorePillar('security', normalized);
+  const trustRaw = scorePillar('trust', normalized);
+  const trust = applyTrustCredibility(trustRaw, security, normalized);
+  const label = combineLabel(security, trust, normalized);
   security.summary = summaryForPillar('security', security.score, security.coverage, label);
   trust.summary = summaryForPillar('trust', trust.score, trust.coverage, label);
 
   return {
     security,
     trust,
-    checks,
+    checks: normalized,
     label,
     labelText: labelText(label),
     coverage: Math.min(security.coverage, trust.coverage),

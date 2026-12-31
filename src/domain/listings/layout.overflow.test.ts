@@ -98,23 +98,22 @@ function chromeAvailable(): boolean {
 describe('Round 13 mobile overflow CSS contract', () => {
   const html = renderDirectory('https://aiskimo.com', listings, { page: 1, total: listings.length });
 
-  it('ships a 2-col mobile mosaic with minmax(0,1fr) and span clamps', () => {
+  it('ships a single-column mobile mosaic with natural heights', () => {
     expect(html).toMatch(/@media \(max-width:\s*760px\)/);
-    expect(html).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
+    expect(html).toMatch(/\.mosaic\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+    expect(html).toContain('grid-auto-rows: auto');
     expect(html).toContain('align-items: stretch');
     expect(html).toContain('overflow-wrap: anywhere');
     expect(html).toMatch(/\.mosaic-tile\s*\{[^}]*min-width:\s*0/);
     expect(html).toContain('flex-direction: column');
-    // Stacked search at full width on mobile
     expect(html).toMatch(
       /\.hero-search-form\s*\{[^}]*flex-direction:\s*column[^}]*width:\s*100%/,
     );
   });
 
-  it('marks empty-description tiles compact and expands a row-fill last tile', () => {
+  it('marks empty-description tiles compact', () => {
     expect(html).toContain('is-compact');
-    expect(html).toMatch(/cols-\d+/);
-    // Delta / Epsilon have empty descriptions → compact path (no mosaic-body required)
+    expect(html).toContain('size-small');
     expect(html).toContain('Delta');
     expect(html).toContain('Epsilon');
   });
@@ -185,13 +184,9 @@ describe.runIf(chromeAvailable())('Round 13 Playwright 390px overflow', () => {
         expect(metrics.mainW, `${entry.name} maincol width`).toBeLessThanOrEqual(390);
         expect(metrics.mosaicW, `${entry.name} mosaic width`).toBeLessThanOrEqual(390);
         expect(metrics.shellAlign).toBe('stretch');
-        // Two equal fr tracks — each must be well under half the viewport.
+        // Single-column mobile mosaic.
         const tracks = (metrics.mosaicCols || '').split(/\s+/).filter(Boolean);
-        expect(tracks.length).toBe(2);
-        for (const t of tracks) {
-          const px = parseFloat(t);
-          expect(px, `${entry.name} track ${t}`).toBeLessThanOrEqual(200);
-        }
+        expect(tracks.length).toBe(1);
         await context.close();
       }
     } finally {

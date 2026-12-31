@@ -74,7 +74,7 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toContain('Top by trust');
     expect(html).not.toContain('Top by security');
     expect(html).toMatch(/use-chips-more[^>]*aria-expanded="false"/);
-    expect(html).toMatch(/cols-\d/);
+    expect(html).toMatch(/size-(large|wide|tall|small)/);
     // Rich top tiles expose findings, coverage, dual scores, and a safety report link.
     expect(html).toContain('mosaic-findings');
     expect(html).toContain('mosaic-coverage');
@@ -103,7 +103,7 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toMatch(/class="mosaic-tile size-/);
     expect(html).not.toContain('class="rrail"');
     expect(html).toContain('min(100%, 720px)');
-    expect(html).toContain('repeat(2, minmax(0, 1fr))');
+    expect(html).toContain('repeat(4, minmax(0, 1fr))');
     expect(html).toContain('align-items: stretch');
   });
 
@@ -116,7 +116,7 @@ describe('Round 11 mosaic layout SSR', () => {
       noindex: true,
     });
     expect(thin).toContain('noindex');
-    expect(thin).toContain('Best AI tools for gaming');
+    expect(thin).toContain('AI tools for gaming');
     expect(thin).toContain(`href="https://aiskimo.com/l/${gaming[0].slug}"`);
 
     const richPool = [1, 2, 3].map((i) =>

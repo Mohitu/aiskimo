@@ -59,8 +59,24 @@ function scoreCard(title: string, pillar: PillarScore | undefined): string {
   </div>`;
 }
 
+function isRateLimitEvidence(key: string, value: unknown): boolean {
+  if (/429|rate.?limit/i.test(key)) return true;
+  if (value === 429 || value === '429') return true;
+  if (typeof value === 'string' && /HTTP\s*429|status\s*[:=]?\s*429|rate\s*limit/i.test(value)) return true;
+  if (typeof value === 'number' && value === 429) return true;
+  return false;
+}
+
+function evidenceLooksRateLimited(evidence: Record<string, unknown>): boolean {
+  if (evidence.incomplete === true && (evidence.status === 429 || evidence.status === 503)) return true;
+  return Object.entries(evidence).some(([k, v]) => isRateLimitEvidence(k, v));
+}
+
 function formatEvidence(evidence: Record<string, unknown>): string {
-  const entries = Object.entries(evidence ?? {});
+  const entries = Object.entries(evidence ?? {}).filter(([key, value]) => !isRateLimitEvidence(key, value));
+  if (evidenceLooksRateLimited(evidence ?? {})) {
+    return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">Check not completed (rate limited); will retry.</p>`;
+  }
   if (!entries.length) return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">No extra evidence stored.</p>`;
   const items = entries
     .map(([key, value]) => {
@@ -77,18 +93,29 @@ function formatEvidence(evidence: Record<string, unknown>): string {
       } else {
         shown = JSON.stringify(value);
       }
+      // Never echo raw 429 / rate-limit blobs into the page.
+      if (/429|rate\s*limit/i.test(shown)) return '';
       const label = key.replace(/_/g, ' ');
       return `<li><span class="ev-key">${escapeHtml(label)}</span> <span class="ev-val">${escapeHtml(shown.slice(0, 400))}</span></li>`;
     })
+    .filter(Boolean)
     .join('');
+  if (!items) {
+    return `<p class="muted" style="margin:.5rem 0 0;font-size:.85rem">Check not completed (rate limited); will retry.</p>`;
+  }
   return `<ul class="evidence-list">${items}</ul>`;
 }
 
 /** Humanize incomplete / rate-limit summaries on listing & safety pages. */
 export function displayCheckSummary(c: CheckResult): string {
-  if (c.evidence?.incomplete === true) return 'Check not completed.';
-  if (/HTTP\s*429|status\s*[:=]?\s*429|GitHub API returned\s*429|rate\s*limit|Advisories query returned/i.test(c.summary)) {
+  if (c.evidence?.incomplete === true || evidenceLooksRateLimited(c.evidence ?? {})) {
+    if (evidenceLooksRateLimited(c.evidence ?? {}) || /429|rate\s*limit/i.test(c.summary)) {
+      return 'Check not completed (rate limited); will retry.';
+    }
     return 'Check not completed.';
+  }
+  if (/HTTP\s*429|status\s*[:=]?\s*429|GitHub API returned\s*429|rate\s*limit|Advisories query returned/i.test(c.summary)) {
+    return 'Check not completed (rate limited); will retry.';
   }
   return c.summary;
 }
@@ -96,7 +123,11 @@ export function displayCheckSummary(c: CheckResult): string {
 function checkBlock(c: CheckResult): string {
   const title = CHECK_TITLES[c.id] ?? c.id;
   const summary = displayCheckSummary(c);
-  const statusLabel = c.evidence?.incomplete === true || summary === 'Check not completed.' ? 'unknown' : c.status;
+  const rateLimited = /rate limited/i.test(summary) || evidenceLooksRateLimited(c.evidence ?? {});
+  const statusLabel =
+    c.evidence?.incomplete === true || rateLimited || summary.startsWith('Check not completed')
+      ? 'unknown'
+      : c.status;
   return `<article class="check">
     <header>
       <strong>${escapeHtml(title)}</strong>
@@ -309,17 +340,15 @@ function mosaicTile(l: RankedListing, origin: string): string {
     l.rank <= 3
       ? `<p class="mosaic-kicker">Top by trust</p>`
       : '';
-  const style = `--mosaic-cols:${l.mosaicCols};--mosaic-rows:${l.mosaicRows}`;
-  const sizeClass = `size-${l.mosaicSize} cols-${l.mosaicCols} rows-${l.mosaicRows}${l.compact ? ' is-compact' : ''}${l.rowFill ? ' is-row-fill' : ''}`;
+  const sizeClass = `size-${l.mosaicSize}${l.compact ? ' is-compact' : ''}`;
   const cat = l.categories[0] ? categoryDisplayName(l.categories[0]) : l.kind;
 
-  if (l.compact) {
-    // Always show category + one use tag so empty-desc tiles aren't blank.
+  if (l.compact || l.mosaicSize === 'small') {
     const pills: string[] = [`<span class="pill">${escapeHtml(cat)}</span>`];
     if (tags[0]) {
       pills.push(`<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[tags[0]])}</span>`);
     }
-    return `<a class="mosaic-tile ${sizeClass} hov-card" style="${style}" href="${href}">
+    return `<a class="mosaic-tile ${sizeClass} hov-card" href="${href}">
       <div class="mosaic-top">
         <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
         ${scoreBadgeHtml(l)}
@@ -329,26 +358,22 @@ function mosaicTile(l: RankedListing, origin: string): string {
     </a>`;
   }
 
-  // Large tiles only (half-row+): fill empty area with findings / scores.
-  // Narrow top-tier cols-2 tiles stay content-sized without the rich panel.
-  const richHero = l.mosaicCols >= 4 && (l.mosaicSize === 'hero' || l.mosaicSize === 'wide' || l.mosaicRows === 2);
-  // Budget by columns so narrow tiles clamp in JS (word-safe) before CSS line-clamp.
+  const richHero = l.mosaicSize === 'large';
   const descBudget =
-    l.mosaicCols <= 2 ? 64 : l.mosaicCols <= 3 ? 88 : l.mosaicSize === 'hero' ? 150 : l.mosaicSize === 'wide' ? 110 : 84;
+    l.mosaicSize === 'large' ? 140 : l.mosaicSize === 'wide' ? 96 : l.mosaicSize === 'tall' ? 110 : 64;
   const desc = clipAtWord(l.description, descBudget);
   const status = scanStatusLabel(l);
   const pills = `<div class="mosaic-pills" aria-label="Tags">
       <span class="pill">${escapeHtml(cat)}</span>
       ${tags
-        .slice(0, 2)
+        .slice(0, l.mosaicSize === 'tall' ? 1 : 2)
         .map((t) => `<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[t])}</span>`)
         .join('')}
       <span class="pill scan-pill">${escapeHtml(status)}</span>
     </div>`;
 
   if (richHero) {
-    // Article (not <a>) so listing + safety report can be separate links.
-    return `<article class="mosaic-tile ${sizeClass} is-rich hov-card" style="${style}">
+    return `<article class="mosaic-tile ${sizeClass} is-rich hov-card">
     ${topKicker}
     <div class="mosaic-top">
       <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
@@ -370,7 +395,7 @@ function mosaicTile(l: RankedListing, origin: string): string {
   </article>`;
   }
 
-  return `<a class="mosaic-tile ${sizeClass} hov-card" style="${style}" href="${href}">
+  return `<a class="mosaic-tile ${sizeClass} hov-card" href="${href}">
     ${topKicker}
     <div class="mosaic-top">
       <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
@@ -712,7 +737,10 @@ export function renderDirectory(
     </section>
   `;
   return layout({
-    title: `AI tool directory, page ${opts.page} | AIskimo`,
+    title:
+      opts.page <= 1
+        ? 'AI tool directory | AIskimo'
+        : `AI tool directory, page ${opts.page} | AIskimo`,
     description: `Browse ${opts.total} published AI tools, agents and MCP servers with Security and Trust scores on AIskimo.`,
     path,
     origin,
@@ -804,8 +832,11 @@ export function renderUseTag(
   `;
   const empty = opts.total === 0;
   return layout({
-    title: `${title}, page ${opts.page} | AIskimo`,
-    description: `Best AI tools for ${label.toLowerCase()}, ranked by AIskimo trust score.`,
+    title:
+      opts.page <= 1
+        ? `${title} | AIskimo`
+        : `${title}, page ${opts.page} | AIskimo`,
+    description: `AI tools for ${label.toLowerCase()}, ranked by AIskimo trust score.`,
     path,
     origin,
     body,
@@ -1145,7 +1176,8 @@ export function renderCategory(
   `;
   const empty = total === 0;
   return layout({
-    title: `${display} AI tools, page ${page} | AIskimo`,
+    title:
+      page <= 1 ? `${display} AI tools | AIskimo` : `${display} AI tools, page ${page} | AIskimo`,
     description: `AIskimo directory: ${display}. AI tools with Security and Trust scores.`,
     path,
     origin,
@@ -1157,7 +1189,7 @@ export function renderCategory(
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
       { name: display, path: categoryPath(category, 1) },
-      { name: `Page ${page}`, path },
+      ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
     ],
     jsonLd: itemListJsonLd(origin, display, path, listings),
   });
@@ -1193,7 +1225,10 @@ export function renderBuiltWith(
     })}
   `;
   return layout({
-    title: `Built with ${tool}, page ${page} | AIskimo`,
+    title:
+      page <= 1
+        ? `Built with ${tool} | AIskimo`
+        : `Built with ${tool}, page ${page} | AIskimo`,
     description: `AI tools and agents built with ${tool}, scored by AIskimo.`,
     path,
     origin,
@@ -1204,7 +1239,7 @@ export function renderBuiltWith(
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: `Built with ${tool}`, path: builtWithPath(tool, 1) },
-      { name: `Page ${page}`, path },
+      ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
     ],
     jsonLd: itemListJsonLd(origin, `Built with ${tool}`, path, listings),
   });
@@ -1239,7 +1274,7 @@ export function renderMethodology(
 
     ${
       focus === 'changelog'
-        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.4.0: Incomplete checks soft-cap Trust (max 90) instead of dragging it toward zero; High concern requires a FAIL; low coverage is Limited evidence; bounded WARN/FAIL penalties; Trust stays near Security without a FAIL.</li><li>v0.3.0: Trust Score capped by evidence coverage and discounted for Security WARN/FAIL; Trust 100 requires full dual coverage with no warnings; ranking ties break on Security then coverage; advisories HTTP 429 is incomplete evidence (not a finding) with retry/backoff.</li><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
+        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.5.0: Missing privacy/disclosure/headers and archived-alone are WARN; High concern requires a serious FAIL (no HTTPS, critical/exploited advisories, secrets, malicious/typosquat, archived+critical); soft gaps no longer dominate the High concern rate.</li><li>v0.4.0: Incomplete checks soft-cap Trust (max 90) instead of dragging it toward zero; low coverage is Limited evidence; bounded WARN/FAIL penalties; Trust stays near Security without a FAIL.</li><li>v0.3.0: Trust Score capped by evidence coverage and discounted for Security WARN/FAIL; Trust 100 requires full dual coverage with no warnings; ranking ties break on Security then coverage; advisories HTTP 429 is incomplete evidence (not a finding) with retry/backoff.</li><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
         : ''
     }
     ${

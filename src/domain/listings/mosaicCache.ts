@@ -1,9 +1,9 @@
 /**
- * Edge Cache API helper for mosaic HTML fragments.
- * Avoids AISKIMO_CACHE KV writes (Free-plan write budget).
+ * Edge Cache API helpers for SSR page HTML.
+ * Lookups happen *before* DB work so hits skip Postgres entirely.
  */
 
-export const MOSAIC_CACHE_TTL_SECONDS = 300;
+export const SSR_CACHE_TTL_SECONDS = 300;
 
 export type MosaicCacheStorage = {
   match(request: RequestInfo): Promise<Response | undefined>;
@@ -12,18 +12,25 @@ export type MosaicCacheStorage = {
 
 /** Stable internal URL key for Cache API entries. */
 export function mosaicCacheRequest(key: string): Request {
-  return new Request(`https://aiskimo-mosaic-cache.internal/${encodeURIComponent(key)}`);
+  return new Request(`https://aiskimo-ssr-cache.internal/${encodeURIComponent(key)}`);
 }
+
+/** Time-bucket so keys rotate with TTL without needing invalidation writes. */
+export function mosaicCacheBucket(nowMs = Date.now(), ttlSeconds = SSR_CACHE_TTL_SECONDS): number {
+  return Math.floor(nowMs / (ttlSeconds * 1000));
+}
+
+export const MOSAIC_CACHE_TTL_SECONDS = SSR_CACHE_TTL_SECONDS;
 
 /**
  * Return cached mosaic HTML or build + store for TTL seconds.
- * Failures fall through to a fresh build (never throw for cache misses).
+ * Prefer {@link getCachedSsrPage} for full-page caching that skips DB.
  */
 export async function getCachedMosaicHtml(
   cache: MosaicCacheStorage | undefined,
   key: string,
   build: () => string,
-  ttlSeconds = MOSAIC_CACHE_TTL_SECONDS,
+  ttlSeconds = SSR_CACHE_TTL_SECONDS,
 ): Promise<string> {
   if (!cache) return build();
   const req = mosaicCacheRequest(key);
@@ -34,7 +41,7 @@ export async function getCachedMosaicHtml(
       if (text) return text;
     }
   } catch {
-    // ignore cache read errors
+    /* ignore */
   }
 
   const html = build();
@@ -49,12 +56,62 @@ export async function getCachedMosaicHtml(
       }),
     );
   } catch {
-    // ignore cache write errors
+    /* ignore */
   }
   return html;
 }
 
-/** Time-bucket so keys rotate with TTL without needing invalidation writes. */
-export function mosaicCacheBucket(nowMs = Date.now(), ttlSeconds = MOSAIC_CACHE_TTL_SECONDS): number {
-  return Math.floor(nowMs / (ttlSeconds * 1000));
+export type CachedSsrPageResult = {
+  body: string;
+  cacheStatus: 'HIT' | 'MISS';
+};
+
+/**
+ * Full-page SSR cache. On HIT, `build` is never called (caller must not hit DB first).
+ */
+export async function getCachedSsrPage(
+  cache: MosaicCacheStorage | undefined,
+  key: string,
+  build: () => string | Promise<string>,
+  ttlSeconds = SSR_CACHE_TTL_SECONDS,
+): Promise<CachedSsrPageResult> {
+  if (!cache) {
+    return { body: await build(), cacheStatus: 'MISS' };
+  }
+  const req = mosaicCacheRequest(key);
+  try {
+    const hit = await cache.match(req);
+    if (hit) {
+      const text = await hit.text();
+      if (text) return { body: text, cacheStatus: 'HIT' };
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const body = await build();
+  try {
+    await cache.put(
+      req,
+      new Response(body, {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': `public, max-age=${ttlSeconds}`,
+          'x-aiskimo-cache': 'MISS',
+        },
+      }),
+    );
+  } catch {
+    /* ignore */
+  }
+  return { body, cacheStatus: 'MISS' };
+}
+
+export function ssrCacheHeaders(cacheStatus: 'HIT' | 'MISS', cacheSeconds = 60): Record<string, string> {
+  return {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': `public, max-age=${cacheSeconds}`,
+    'x-aiskimo-cache': cacheStatus,
+    'server-timing': `cache;desc=${cacheStatus.toLowerCase()}`,
+  };
 }

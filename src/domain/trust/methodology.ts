@@ -65,15 +65,17 @@ export const METHODOLOGY = {
     'Unknown or incomplete evidence (including our own GitHub API rate limits) reduces coverage / confidence only. It never multiplies Trust toward zero.',
     'Not applicable (skip) is excluded from both score and coverage, with a recorded reason.',
     'Coverage = sum of weights of known applicable checks ÷ sum of weights of all applicable checks. Below 60% → Limited evidence.',
-    'Trust Score starts from known Trust checks, soft-caps at 90 when coverage is under 100%, then subtracts bounded penalties for real Security WARN (−4, max −16) and FAIL (−12, max −36). Without a FAIL, Trust stays within 15 points of Security. Trust 100 requires 100% dual coverage and no WARN/FAIL.',
+    'Trust Score starts from known Trust checks, soft-caps at 90 when coverage is under 100%, then subtracts bounded penalties for Security WARN (−4, max −16) and FAIL (−12, max −36). Without a FAIL, Trust stays within 15 points of Security. Trust 100 requires 100% dual coverage and no WARN/FAIL.',
+    'Missing privacy policy, missing security disclosure, and weak security headers are WARN (bounded penalties), not FAIL.',
+    'FAIL is reserved for serious evidence: no HTTPS / invalid TLS, exposed secrets, critical or exploited advisories, malicious / typosquat signals, or an archived repo with critical vulnerabilities.',
     'Directory ranking uses Trust Score, then Security Score, then coverage, then slug.',
-    'Combined labels (in order): Not checked, High concern (requires a real FAIL), Limited evidence, Strong, Good, Caution; plus a Stale flag.',
+    'Combined labels (in order): Not checked, High concern (requires a serious FAIL), Limited evidence, Strong, Good, Caution; plus a Stale flag.',
     'Failed rescans keep the last successful result and record the failed attempt.',
   ],
   securityIntro:
     'Security Score (S1–S7) measures transport security, authentication, permissions, known vulnerabilities, dependency integrity, maintenance, and web security configuration.',
   trustIntro:
-    'Trust Score (T1–T6) measures publisher identity, privacy policy, data retention/deletion, training and sharing, security disclosure, and ownership transparency. Incomplete checks (including rate-limited advisories) lower confidence and soft-cap Trust; they do not tank the score. Only real WARN/FAIL findings subtract.',
+    'Trust Score (T1–T6) measures publisher identity, privacy policy, data retention/deletion, training and sharing, security disclosure, and ownership transparency. Incomplete checks (including rate-limited advisories) lower confidence and soft-cap Trust; they do not tank the score. Soft documentation gaps are WARN; only serious FAIL findings drive High concern.',
   checks: [
     secDoc(
       'transport_security',

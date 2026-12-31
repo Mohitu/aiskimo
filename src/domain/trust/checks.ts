@@ -295,7 +295,8 @@ export async function checkWebSecurityConfig(
 
   const hasHsts = present.includes('strict-transport-security');
   if (present.length === 0) {
-    return sec('web_security_config', 'fail', 'No common security headers observed.', {
+    // Soft finding: missing headers are WARN, not FAIL (v0.5).
+    return sec('web_security_config', 'warn', 'No common security headers observed.', {
       present,
       missing,
       values,
@@ -616,7 +617,8 @@ export async function checkKnownVulnerabilities(
   }
   const critical = open.filter((a) => (a.severity || '').toLowerCase() === 'critical');
   const high = open.filter((a) => (a.severity || '').toLowerCase() === 'high');
-  const status: CheckStatus = critical.length || high.length ? 'fail' : 'warn';
+  // FAIL only for critical / exploited / malicious; high-only is WARN (v0.5).
+  const status: CheckStatus = critical.length ? 'fail' : 'warn';
   return sec(
     'known_vulnerabilities',
     status,
@@ -625,6 +627,7 @@ export async function checkKnownVulnerabilities(
       count: open.length,
       kev: false,
       malicious: false,
+      critical: critical.length > 0,
       items: open.slice(0, 10).map((a) => ({
         id: a.ghsa_id,
         severity: a.severity,
@@ -763,7 +766,8 @@ export async function checkMaintenance(
     updated_at?: string;
   };
   if (data.archived) {
-    return sec('maintenance', 'fail', 'Repository is archived.', {
+    // Archived alone is WARN; serious only when paired with critical vulns at label time.
+    return sec('maintenance', 'warn', 'Repository is archived.', {
       archived: true,
       pushedAt: data.pushed_at,
     });
@@ -877,7 +881,8 @@ export async function checkPrivacyPolicy(
       probedUrl: result.probedUrl,
     });
   }
-  return trust('privacy_policy', 'fail', 'No privacy policy link or common path found.', {
+  // Soft finding: missing privacy policy is WARN, not FAIL (v0.5).
+  return trust('privacy_policy', 'warn', 'No privacy policy link or common path found.', {
     linkOnHomepage: false,
     textMention: false,
   });
@@ -1147,7 +1152,8 @@ export async function checkSecurityDisclosure(
       { reachable: false },
     );
   }
-  return trust('security_disclosure', 'fail', 'No security.txt or obvious disclosure contact found.', {
+  // Soft finding: missing security.txt / disclosure is WARN, not FAIL (v0.5).
+  return trust('security_disclosure', 'warn', 'No security.txt or obvious disclosure contact found.', {
     pathsChecked: paths,
   });
 }

@@ -58,16 +58,17 @@ describe('dual score aggregate', () => {
   it('buildDualReport separates pillars and discounts Trust for Security fails', () => {
     const report = buildDualReport(
       [
-        check('transport_security', 'security', 'pass', 10),
-        check('web_security_config', 'security', 'fail', 5),
+        check('transport_security', 'security', 'fail', 10, 'Site is not served over HTTPS.'),
+        check('web_security_config', 'security', 'pass', 5),
         check('privacy_policy', 'trust', 'pass', 15),
       ],
       '2026-01-01T00:00:00.000Z',
     );
-    // security known weight 15, points 10 → score 67; coverage 100
-    expect(report.security.score).toBe(67);
-    // Trust raw 100, then −FAIL penalty; 100 reserved for clean full coverage
+    // security known weight 15, points 5 → score 33; coverage 100
+    expect(report.security.score).toBe(33);
+    // Trust raw 100, then −FAIL penalty; soft header gaps no longer FAIL
     expect(report.trust.score).toBe(100 - TRUST_SECURITY_FAIL_PENALTY);
+    expect(report.label).toBe('high_concern');
     expect(report.methodologyPath).toBe('/methodology');
     expect(report.limitations.length).toBeGreaterThan(0);
     expect(report.version).toBeTruthy();

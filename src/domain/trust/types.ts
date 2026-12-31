@@ -118,7 +118,7 @@ export interface DualTrustReport {
 }
 
 /** Bump when check IDs/weights/scoring semantics change — scores recompute from stored checks. */
-export const TRUST_CHECK_VERSION = '0.4.0';
+export const TRUST_CHECK_VERSION = '0.5.0';
 
 export const DEFAULT_LIMITATIONS: string[] = [
   'No penetration test, authenticated scan, or source-code audit was performed.',

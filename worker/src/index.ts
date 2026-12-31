@@ -28,8 +28,9 @@ import {
 import { getPublishedCatalogue } from '../../src/db/catalogueCache';
 import { asCacheKv } from '../../src/domain/listings/cacheKv';
 import {
-  getCachedMosaicHtml,
+  getCachedSsrPage,
   mosaicCacheBucket,
+  ssrCacheHeaders,
 } from '../../src/domain/listings/mosaicCache';
 import { loadPeerPoolForListing } from '../../src/domain/listings/altsCandidateIndex';
 import {
@@ -115,7 +116,6 @@ import {
 import { staticPageJson, staticPageMarkdown } from '../../src/ssr/staticMachine';
 import {
   listingsMarkdown,
-  mosaicGrid,
   renderAlternatives,
   renderBadgeSvg,
   renderBuiltWith,
@@ -1212,26 +1212,22 @@ export default {
             // Prefer dedicated /search so GET forms and crawlers share one URL.
             return secure(Response.redirect(`${pub}/search?q=${encodeURIComponent(q)}`, 302));
           }
-          const totalPublished = await countPublished(sql!);
-          const listings = await listPublished(sql!, 100);
           const cache =
             typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
-          const mosaicStamp = await sha256Hex(
-            listings
-              .slice(0, 24)
-              .map((l) => `${l.slug}:${l.trust?.trust.score ?? 'x'}:${l.updatedAt}`)
-              .join('|'),
-          );
-          const mosaicHtml = await getCachedMosaicHtml(
+          // Cache lookup BEFORE any DB work so HIT skips Postgres entirely.
+          const cached = await getCachedSsrPage(
             cache,
-            `home:${mosaicCacheBucket()}:${totalPublished}:${mosaicStamp.slice(0, 20)}`,
-            () => mosaicGrid(listings.slice(0, 24), pub),
+            `page:home:${mosaicCacheBucket()}`,
+            async () => {
+              const totalPublished = await countPublished(sql!);
+              const listings = await listPublished(sql!, 100);
+              return renderHome(pub, listings, { totalPublished });
+            },
           );
-          const body = renderHome(pub, listings, {
-            totalPublished,
-            mosaicHtml,
+          const res = new Response(injectAnalytics(cached.body, env), {
+            status: 200,
+            headers: ssrCacheHeaders(cached.cacheStatus, 60),
           });
-          const res = page(body, 200, 60);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -1297,25 +1293,56 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
+          const cache =
+            typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
+          const cacheKey = `page:dir:${pageNum}:${mosaicCacheBucket()}`;
+          // HIT path: no DB. MISS path loads the page then stores HTML.
+          if (cache) {
+            try {
+              const hit = await cache.match(
+                new Request(`https://aiskimo-ssr-cache.internal/${encodeURIComponent(cacheKey)}`),
+              );
+              if (hit) {
+                const body = await hit.text();
+                if (body) {
+                  const res = new Response(injectAnalytics(body, env), {
+                    status: 200,
+                    headers: ssrCacheHeaders('HIT', 120),
+                  });
+                  await logRequest(env, req, path, 200, 'ssr');
+                  return secure(res);
+                }
+              }
+            } catch {
+              /* fall through to MISS */
+            }
+          }
           const { listings, total } = await listPublishedPage(sql!, pageNum, DIRECTORY_PAGE_SIZE);
           if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || (total > 0 && listings.length === 0)) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const cache =
-            typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
-          const rankOffset = (pageNum - 1) * DIRECTORY_PAGE_SIZE;
-          const mosaicStamp = await sha256Hex(
-            listings.map((l) => `${l.slug}:${l.trust?.trust.score ?? 'x'}:${l.updatedAt}`).join('|'),
-          );
-          const mosaicHtml = await getCachedMosaicHtml(
-            cache,
-            `dir:${pageNum}:${mosaicCacheBucket()}:${total}:${mosaicStamp.slice(0, 20)}`,
-            () => mosaicGrid(listings, pub, rankOffset),
-          );
-          const body = renderDirectory(pub, listings, { page: pageNum, total, mosaicHtml });
-          const res = page(body, 200, 120);
+          const body = renderDirectory(pub, listings, { page: pageNum, total });
+          if (cache) {
+            try {
+              await cache.put(
+                new Request(`https://aiskimo-ssr-cache.internal/${encodeURIComponent(cacheKey)}`),
+                new Response(body, {
+                  headers: {
+                    'content-type': 'text/html; charset=utf-8',
+                    'cache-control': 'public, max-age=300',
+                  },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+          }
+          const res = new Response(injectAnalytics(body, env), {
+            status: 200,
+            headers: ssrCacheHeaders('MISS', 120),
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }

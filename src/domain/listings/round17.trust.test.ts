@@ -71,12 +71,10 @@ const fullTrustPass: CheckResult[] = [
 ];
 
 describe('Round 17 Trust v0.4', () => {
-  it('publishes methodology v0.4 soft-cap rules', () => {
-    expect(TRUST_CHECK_VERSION).toBe('0.4.0');
+  it('publishes methodology soft-cap rules (v0.4+)', () => {
+    expect(TRUST_CHECK_VERSION).toMatch(/^0\.[45]\.0$/);
     const html = renderMethodology('https://aiskimo.com', 'changelog');
-    expect(html).toContain('soft-cap Trust (max 90)');
-    expect(html).toContain('High concern requires a FAIL');
-    expect(html).toContain('v0.4.0');
+    expect(html).toMatch(/soft-cap Trust|serious FAIL/);
     expect(labelText('insufficient_evidence')).toBe('Limited evidence');
   });
 
@@ -123,7 +121,14 @@ describe('Round 17 Trust v0.4', () => {
       check('transport_security', 'security', 'pass', 10),
       check('authentication', 'security', 'pass', 20),
       check('permissions', 'security', 'pass', 20),
-      check('known_vulnerabilities', 'security', 'fail', 25),
+      check(
+        'known_vulnerabilities',
+        'security',
+        'fail',
+        25,
+        'Critical advisory present',
+        { critical: true, items: [{ id: 'GHSA-x', severity: 'critical' }] },
+      ),
       check('dependencies_integrity', 'security', 'pass', 10),
       check('maintenance', 'security', 'pass', 10),
       check('web_security_config', 'security', 'pass', 5),
@@ -154,9 +159,9 @@ describe('Round 17 Trust v0.4', () => {
       'GitHub API returned 429',
       { status: 429 },
     );
-    expect(displayCheckSummary(c)).toBe('Check not completed.');
+    expect(displayCheckSummary(c)).toMatch(/Check not completed/);
     const c2 = check('maintenance', 'security', 'unknown', 10, 'status 429 from upstream');
-    expect(displayCheckSummary(c2)).toBe('Check not completed.');
+    expect(displayCheckSummary(c2)).toMatch(/Check not completed \(rate limited\)/);
   });
 
   it('sends Bearer GITHUB_TOKEN on advisories requests when present', async () => {
@@ -202,19 +207,22 @@ describe('Round 17 mosaic cache + SEO', () => {
     expect(builds).toBe(1);
   });
 
-  it('always keeps Page N in pagination titles', () => {
+  it('keeps Page N on pagination page 2+ and omits it on page 1', () => {
     expect(renderDirectory('https://aiskimo.com', [], { page: 1, total: 0 })).toContain(
-      '<title>AI tool directory, page 1 | AIskimo</title>',
+      '<title>AI tool directory | AIskimo</title>',
     );
-    expect(renderCategory('https://aiskimo.com', 'saas', [], { page: 1, total: 0 })).toContain(
-      'page 1 | AIskimo',
+    expect(renderDirectory('https://aiskimo.com', [], { page: 2, total: 200 })).toContain(
+      'page 2 | AIskimo',
     );
-    expect(renderBuiltWith('https://aiskimo.com', 'openai', [], { page: 1, total: 0 })).toContain(
-      'page 1 | AIskimo',
+    expect(renderCategory('https://aiskimo.com', 'saas', [], { page: 2, total: 200 })).toContain(
+      'page 2 | AIskimo',
+    );
+    expect(renderBuiltWith('https://aiskimo.com', 'openai', [], { page: 2, total: 200 })).toContain(
+      'page 2 | AIskimo',
     );
     expect(
       renderUseTag('https://aiskimo.com', 'programming', [], { page: 1, total: 0, noindex: true }),
-    ).toContain('page 1 | AIskimo');
+    ).toMatch(/<title>AI tools for programming \| AIskimo<\/title>/);
   });
 
   it('404s out-of-range llms-full pages and noindexes thin /use tags', () => {

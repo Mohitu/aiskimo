@@ -80,10 +80,10 @@ const fullTrustPass: CheckResult[] = [
 ];
 
 describe('Round 16 Trust credibility', () => {
-  it('publishes Trust credibility rules (superseded by v0.4 soft-cap)', () => {
-    expect(TRUST_CHECK_VERSION).toMatch(/^0\.[34]\.0$/);
+  it('publishes Trust credibility rules (superseded by later soft-cap versions)', () => {
+    expect(TRUST_CHECK_VERSION).toMatch(/^0\.[345]\.0$/);
     const html = renderMethodology('https://aiskimo.com', 'changelog');
-    expect(html).toMatch(/Trust Score of 100 requires|soft-cap Trust/);
+    expect(html).toMatch(/Trust Score of 100 requires|soft-cap Trust|serious FAIL/);
   });
 
   it('never awards Trust 100 with incomplete coverage or security warnings', () => {
@@ -242,14 +242,13 @@ describe('Round 16 polish + mosaic sizing', () => {
     expect(clipAtWord('Built for teams and enterprises worldwide', 24)).not.toMatch(/\band…$/);
   });
 
-  it('keeps narrow top-tier tiles at rows=1 so dense can fill gaps', () => {
-    // Pattern [6,4,2] → ranks 1–3
-    expect(mosaicLayoutForRank(1, 0)).toMatchObject({ cols: 6, rows: 2 });
-    expect(mosaicLayoutForRank(2, 1)).toMatchObject({ cols: 4, rows: 2 });
-    expect(mosaicLayoutForRank(3, 2)).toMatchObject({ cols: 2, rows: 1 });
+  it('keeps CSS-only fixed mosaic sizes with dense packing', () => {
+    expect(mosaicLayoutForRank(1, 0)).toMatchObject({ size: 'large', cols: 2, rows: 2 });
+    expect(mosaicLayoutForRank(2, 1)).toMatchObject({ size: 'wide', cols: 2, rows: 1 });
+    expect(mosaicLayoutForRank(3, 2)).toMatchObject({ size: 'tall', cols: 1, rows: 2 });
     const html = renderDirectory('https://aiskimo.com', [], { page: 1, total: 0 });
     expect(html).toContain('grid-auto-flow: dense');
-    expect(html).toMatch(/\.mosaic\s*\{[^}]*align-items:\s*start/);
+    expect(html).toContain('size-large');
     expect(html).toMatch(/\.mast h1\s*\{[^}]*text-wrap:\s*balance/);
   });
 });

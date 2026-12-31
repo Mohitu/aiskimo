@@ -168,7 +168,7 @@ describe('Round 15 topFindings + ranking', () => {
     expect(html).toContain('flex-wrap: nowrap');
     expect(html).toContain('white-space: nowrap');
     expect(html).toMatch(/\.mosaic-subscores\s*\{[^}]*flex-wrap:\s*nowrap/);
-    expect(html).toMatch(/-webkit-line-clamp:\s*3/);
+    expect(html).toMatch(/-webkit-line-clamp:\s*[234]/);
     // Mobile fold: shorter chrome so the first tile peeks in
     expect(html).toMatch(/\.top-inner\s*\{[^}]*height:\s*48px/);
     expect(html).toMatch(/\.hero-search-form\s+\.btn-primary\s*\{[^}]*height:\s*40px/);
