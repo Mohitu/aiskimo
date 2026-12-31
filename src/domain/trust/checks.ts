@@ -955,35 +955,13 @@ export async function checkTrainingSharing(
       evidence,
     );
   }
-  // No privacy/training text and no trackers → Unknown, not a free Pass.
-  if (!policy.policyText && !mentionsTraining && !shares && unique.length === 0) {
-    return trust(
-      'training_sharing',
-      'unknown',
-      'No privacy policy or training/sharing disclosure found on sampled pages.',
-      evidence,
-    );
-  }
-  if (!mentionsTraining && unique.length <= 1 && (policy.policyText || shares)) {
-    return trust(
-      'training_sharing',
-      'pass',
-      `Limited third-party tracker surface (${unique.length}); privacy page present without training misuse signal.`,
-      evidence,
-    );
-  }
-  if (unique.length >= 3 || (shares && !optOut)) {
-    return trust(
-      'training_sharing',
-      'warn',
-      `Sharing/tracker disclosure incomplete or controls limited (${unique.join(', ') || 'n/a'}).`,
-      evidence,
-    );
-  }
+  // Never mention model training → Unknown (even when a privacy page exists).
   return trust(
     'training_sharing',
-    'warn',
-    'Training/sharing disclosure is incomplete on the sampled pages.',
+    'unknown',
+    policy.policyText
+      ? 'Privacy page found but it never mentions model training; training/sharing status is unknown.'
+      : 'No training/sharing disclosure found on sampled pages.',
     evidence,
   );
 }

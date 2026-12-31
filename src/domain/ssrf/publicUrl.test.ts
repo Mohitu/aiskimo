@@ -31,6 +31,20 @@ describe('assertPublicHttpsUrl', () => {
     ).rejects.toThrow(/private_resolved/);
   });
 
+  it('fails closed when DNS returns no addresses', async () => {
+    await expect(
+      assertPublicHttpsUrlResolved('https://missing.example/', 'url', async () => []),
+    ).rejects.toThrow(/dns_empty/);
+  });
+
+  it('fails closed when DNS lookup throws', async () => {
+    await expect(
+      assertPublicHttpsUrlResolved('https://broken.example/', 'url', async () => {
+        throw new Error('SERVFAIL');
+      }),
+    ).rejects.toThrow(/dns_failed/);
+  });
+
   it('does not treat hostnames starting with fc/fd as IPv6 ULA', () => {
     expect(() => assertPublicHttpsUrl('https://fcbarcelona.com/')).not.toThrow();
     expect(() => assertPublicHttpsUrl('https://fdcorp.example/')).not.toThrow();

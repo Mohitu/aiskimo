@@ -72,7 +72,8 @@ npm run migrate:firestore -- --project aiskimo
    - Account ID
    - API token: Workers Scripts Edit, Hyperdrive Edit (or write), Account read, Analytics Engine, zone route edit for `aiskimo.com`
    - Hyperdrive config targeting the Hexdiv TLS URL; put its id in `worker/wrangler.toml` `[[hyperdrive]]` (Worker prefers `env.HYPERDRIVE` over `DATABASE_URL`)
-   - Analytics Engine binding `AISKIMO_AE` / dataset `aiskimo_requests` is enabled in wrangler (writes no-op if binding absent)
+   - Analytics Engine binding `AISKIMO_AE` / dataset `aiskimo_requests` is enabled in wrangler (writes no-op if binding absent). Free-plan budget ≈ **100k writes/day**; the Worker samples ~10% of successful HTML/SEO hits and always records API + error statuses
+   - Hyperdrive `id` in `worker/wrangler.toml` is `PLACEHOLDER_HEXDIV_HYPERDRIVE_ID` (`00000000-0000-4000-8000-ffffffffffff`) until you paste the real config UUID at deploy
    - Confirm **AI bot blocking OFF** on the zone
 3. **Firebase (legacy until cutover)**
    - Read access / ADC to run `migrate:firestore`

@@ -15,16 +15,24 @@
  *
  * Usage:
  *   node scripts/migrate-firestore-to-postgres.mjs --project aiskimo
+ *   node scripts/migrate-firestore-to-postgres.mjs --dry-run
  */
 
-import { initializeApp, applicationDefault, cert } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
-import pg from 'pg';
 import { readFileSync } from 'node:fs';
+import { isKnownPublicSubcollection, runDryRunFixtures } from './migrate-firestore-helpers.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : fallback;
+}
+
+const dryRun = process.argv.includes('--dry-run');
+
+if (dryRun) {
+  const result = runDryRunFixtures();
+  console.log('migrate-firestore dry-run ok');
+  console.log(JSON.stringify({ mode: 'dry-run', ...result.plan, fixtures: result.fixtures }));
+  process.exit(0);
 }
 
 const project = arg('--project', process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT);
@@ -38,6 +46,10 @@ if (!project) {
   console.error('--project or GCLOUD_PROJECT required');
   process.exit(1);
 }
+
+const { initializeApp, applicationDefault, cert } = await import('firebase-admin/app');
+const { getFirestore } = await import('firebase-admin/firestore');
+const { default: pg } = await import('pg');
 
 initializeApp({
   credential: process.env.GOOGLE_APPLICATION_CREDENTIALS
@@ -113,20 +125,6 @@ async function archiveCollection(name, { isPrivate = false, table = null, mapRow
     n++;
   }
   return { fs: snap.size, pg: n };
-}
-
-/**
- * Subcollections default to private unless they were public in Firestore rules.
- * Known public: agents/*/faq, agents/*/jobs, feedEvents/*/comments.
- */
-function isKnownPublicSubcollection(pathPrefix, subName) {
-  if (/^agents\/[^/]+$/.test(pathPrefix) && (subName === 'faq' || subName === 'jobs')) {
-    return true;
-  }
-  if (/^feedEvents\/[^/]+$/.test(pathPrefix) && subName === 'comments') {
-    return true;
-  }
-  return false;
 }
 
 /** Copy every subcollection under a document into firestore_archive. */

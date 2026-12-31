@@ -64,15 +64,20 @@ PUBLIC_ORIGIN = "https://aiskimo.com"
 # Workers Analytics Engine — dataset is created on first write in production.
 # Local/CI: Miniflare accepts the binding and discards points (no Cloudflare account needed).
 # Runtime still no-ops if env.AISKIMO_AE is missing.
+#
+# Free-plan write budget (Cloudflare Workers Analytics Engine): treat as ~100,000 writes/day.
+# The Worker samples successful HTML/SEO requests (~10%) and always records API + error statuses
+# so we stay under the free allowance. See writeAnalyticsPoint / shouldSampleAnalytics in index.ts.
 [[analytics_engine_datasets]]
 binding = "AISKIMO_AE"
 dataset = "aiskimo_requests"
 
 # Cloudflare Hyperdrive → Hexdiv Postgres (db.hexdiv.com:6432, TLS / sslmode=require).
-# Production: replace `id` with the Hyperdrive config that targets the Hexdiv URL
-#   postgresql://hx_…:…@db.hexdiv.com:6432/hx_…?sslmode=require
-# Local/CI: `localConnectionString` (or DATABASE_URL secret) is used; the UUID is a placeholder.
+# Production: replace PLACEHOLDER_HEXDIV_HYPERDRIVE_ID below with the real Hyperdrive config UUID
+# that targets: postgresql://hx_…:…@db.hexdiv.com:6432/hx_…?sslmode=require
+# Local/CI: `localConnectionString` (or DATABASE_URL secret) is used; the UUID is unused locally.
 [[hyperdrive]]
 binding = "HYPERDRIVE"
-id = "00000000-0000-0000-0000-000000000000"
+# PLACEHOLDER_HEXDIV_HYPERDRIVE_ID — Mohit fills this at deploy (must be a real Hyperdrive UUID).
+id = "00000000-0000-4000-8000-ffffffffffff"
 localConnectionString = "postgresql://aiskimo:aiskimo@127.0.0.1:5432/aiskimo?sslmode=disable"

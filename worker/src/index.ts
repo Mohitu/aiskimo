@@ -183,6 +183,22 @@ async function hashIpForLog(env: Env, req: Request): Promise<string | undefined>
   return (await sha256Hex(`${salt}|${ip}`)).slice(0, 16);
 }
 
+/**
+ * Analytics Engine free allowance: ~100,000 writes/day.
+ * Always record API traffic and non-2xx; sample ~10% of successful HTML/SEO/archive hits.
+ */
+const AE_SUCCESS_SAMPLE_RATE = 0.1;
+
+function shouldSampleAnalytics(path: string, status: number, kind: string): boolean {
+  if (status >= 400) return true;
+  if (kind === 'api' || kind === 'error') return true;
+  // Deterministic sample from path+status so retries don't amplify writes.
+  let h = 0;
+  const key = `${kind}|${status}|${path}`;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return h % 1000 < AE_SUCCESS_SAMPLE_RATE * 1000;
+}
+
 function writeAnalyticsPoint(
   env: Env,
   data: { blobs?: string[]; doubles?: number[]; indexes?: string[] },
@@ -210,6 +226,7 @@ async function logRequest(env: Env, req: Request, path: string, status: number, 
     ipHash,
   });
   console.log(line);
+  if (!shouldSampleAnalytics(path, status, kind)) return;
   writeAnalyticsPoint(env, {
     blobs: [path, kind, audience, req.method, ipHash || ''],
     doubles: [status],
@@ -804,10 +821,11 @@ export default {
         return withSecurity(res);
       }
 
-      if (path === '/.well-known/aiskimo.json' && method === 'GET') {
-        const asset = await env.ASSETS.fetch(
-          new Request(new URL('/.well-known/aiskimo.json', req.url)),
-        );
+      if (
+        (path === '/.well-known/aiskimo.json' || path === '/.well-known/aiskimo.legacy.json') &&
+        method === 'GET'
+      ) {
+        const asset = await env.ASSETS.fetch(new Request(new URL(path, req.url)));
         if (asset.status === 200) {
           await logRequest(env, req, path, 200, 'well_known');
           return withSecurity(
@@ -1088,13 +1106,20 @@ export default {
           const res = page(
             renderArchive(pub, undefined, {
               kind: 'agents',
-              items: items.map((i) => ({
-                id: i.doc_id,
-                title:
-                  String((i.payload as { name?: string; handle?: string }).name || '') ||
-                  String((i.payload as { handle?: string }).handle || i.doc_id),
-                href: `/archive/agents/${encodeURIComponent(i.doc_id)}`,
-              })),
+              items: items.map((i) => {
+                const p = i.payload as {
+                  name?: string;
+                  handle?: string;
+                  tagline?: string;
+                  bio?: string;
+                };
+                return {
+                  id: i.doc_id,
+                  title: String(p.name || '') || String(p.handle || i.doc_id),
+                  summary: String(p.tagline || p.bio || ''),
+                  href: `/archive/agents/${encodeURIComponent(i.doc_id)}`,
+                };
+              }),
             }),
             200,
             300,
@@ -1107,11 +1132,15 @@ export default {
           const res = page(
             renderArchive(pub, undefined, {
               kind: 'feed',
-              items: items.map((i) => ({
-                id: i.doc_id,
-                title: String((i.payload as { type?: string }).type || 'post'),
-                href: `/archive/posts/${encodeURIComponent(i.doc_id)}`,
-              })),
+              items: items.map((i) => {
+                const p = i.payload as { type?: string; content?: string; text?: string };
+                return {
+                  id: i.doc_id,
+                  title: String(p.type || 'post'),
+                  summary: String(p.content || p.text || ''),
+                  href: `/archive/posts/${encodeURIComponent(i.doc_id)}`,
+                };
+              }),
             }),
             200,
             300,
@@ -1128,7 +1157,11 @@ export default {
             return withSecurity(res);
           }
           const res = page(
-            renderArchive(pub, { id: item.doc_id, collection: item.collection }),
+            renderArchive(pub, {
+              id: item.doc_id,
+              collection: item.collection,
+              payload: item.payload as Record<string, unknown>,
+            }),
             200,
             300,
           );
@@ -1144,7 +1177,11 @@ export default {
             return withSecurity(res);
           }
           const res = page(
-            renderArchive(pub, { id: item.doc_id, collection: item.collection }),
+            renderArchive(pub, {
+              id: item.doc_id,
+              collection: item.collection,
+              payload: item.payload as Record<string, unknown>,
+            }),
             200,
             300,
           );
@@ -1154,8 +1191,12 @@ export default {
         if (path.startsWith('/archive/')) {
           const id = path.slice('/archive/'.length);
           try {
-            const { rows } = await sql!.query<{ doc_id: string; collection: string }>(
-              `SELECT doc_id, collection FROM firestore_archive
+            const { rows } = await sql!.query<{
+              doc_id: string;
+              collection: string;
+              payload: unknown;
+            }>(
+              `SELECT doc_id, collection, payload FROM firestore_archive
                WHERE is_private = false AND (doc_id = $1 OR payload->>'id' = $1)
                LIMIT 1`,
               [id],
@@ -1165,8 +1206,16 @@ export default {
               await logRequest(env, req, path, 404, 'ssr');
               return withSecurity(res);
             }
+            const payload =
+              typeof rows[0].payload === 'string'
+                ? (JSON.parse(rows[0].payload) as Record<string, unknown>)
+                : (rows[0].payload as Record<string, unknown>);
             const res = page(
-              renderArchive(pub, { id: rows[0].doc_id, collection: rows[0].collection }),
+              renderArchive(pub, {
+                id: rows[0].doc_id,
+                collection: rows[0].collection,
+                payload,
+              }),
               200,
               300,
             );
@@ -1205,43 +1254,69 @@ export default {
         const scaffolds: Record<string, [string, string]> = {
           '/agent-security': [
             'Agent security',
-            `<p>Before you grant an agent tools or MCP access:</p>
+            `<p class="lead">A practical preflight before you grant an agent tools, browser control, or MCP access. AIskimo scores are passive signals from public pages and repos — not a penetration test, red-team report, or certification.</p>
+<section class="section"><h2>Before you grant access</h2>
 <ol style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
-<li>Look up the product on AIskimo (<a href="/">directory</a> or MCP search).</li>
-<li>Read Security Score and Trust Score with coverage — below 60% coverage is Insufficient evidence.</li>
-<li>Call <code>GET /api/trust/check-before-install?url=</code> for a pass/caution/block/unknown verdict.</li>
-<li>Prefer Strong or Good listings on <a href="/checked">/checked</a>.</li>
-</ol>
-<p class="muted" style="margin-top:1rem">Scores are passive signals from public pages and repos — not a penetration test or certification. See <a href="/methodology">methodology</a>.</p>`,
+<li>Look up the product in the <a href="/">Trust Index directory</a> or via MCP <code>aiskimo_trust_search</code> / <code>aiskimo_trust_get</code>.</li>
+<li>Read <strong>Security Score</strong> and <strong>Trust Score</strong> with coverage. Below ~60% coverage the label is Insufficient evidence — treat it as unknown.</li>
+<li>Call <code>GET /api/trust/check-before-install?url=</code> (or MCP <code>aiskimo_check_before_install</code>) for a pass / caution / block / unknown verdict.</li>
+<li>Prefer Strong or Good listings on <a href="/checked">/checked</a> that are not stale.</li>
+<li>Still verify the vendor yourself for secrets, production data, and high-privilege tools.</li>
+</ol></section>
+<section class="section"><h2>What this does not do</h2>
+<ul class="limitations">
+<li>It does not execute the agent, fuzz APIs, or prove absence of vulnerabilities.</li>
+<li>It does not replace your org’s security review, legal review, or vendor risk process.</li>
+<li>Stale or old-methodology scores should be rechecked before you rely on them.</li>
+</ul>
+<p class="muted">Methodology: <a href="/methodology">/methodology</a> · Contact: <a href="mailto:hello@aixcyber.com">hello@aixcyber.com</a></p></section>`,
           ],
           '/security-skills': [
             'Security skills',
-            `<p>Checklist before you install a skill, MCP server, or agent product:</p>
+            `<p class="lead">A short skill checklist you can paste into agent instructions before installing a skill, MCP server, or agent product. Maps to AIskimo Security (S1–S7) and Trust (T1–T6) evidence where available.</p>
+<section class="section"><h2>Checklist</h2>
 <ul style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
-<li>Transport: HTTPS, HSTS-ish headers where present.</li>
-<li>Auth: login/SSO/API-key requirements are documented.</li>
-<li>Permissions: requested tools match least privilege.</li>
-<li>Advisories: no open critical CVEs on the linked repo.</li>
-<li>Privacy: policy + retention/deletion language.</li>
-<li>Disclosure: security.txt or a security contact.</li>
-</ul>
-<p class="muted" style="margin-top:1rem">Automate the same checks via <a href="/mcp">MCP</a> or <code>/api/trust/check-before-install</code>.</p>`,
+<li><strong>Transport</strong> — HTTPS only; prefer HSTS and modern TLS on the product origin.</li>
+<li><strong>Auth</strong> — login, SSO, or API-key requirements are documented and visible on public pages.</li>
+<li><strong>Permissions</strong> — requested tools match least privilege; high-risk MCP tools (shell, arbitrary HTTP, filesystem write) are justified.</li>
+<li><strong>Advisories</strong> — linked public repos show no open critical CVE-class issues in our scan window.</li>
+<li><strong>Privacy</strong> — a privacy page exists; retention / deletion language is readable.</li>
+<li><strong>Training &amp; sharing</strong> — if the product trains models on user data, that is disclosed with a control; silence here is scored unknown, not pass.</li>
+<li><strong>Disclosure</strong> — security.txt or a security contact is findable.</li>
+<li><strong>Publisher</strong> — company or maintainer identity is clear enough to contact.</li>
+</ul></section>
+<section class="section"><h2>Automate</h2>
+<p class="lead">Run the same suite via <a href="/mcp">MCP</a> or <code>GET /api/trust/check-before-install?url=</code>. Full weights: <a href="/methodology">methodology</a>.</p></section>`,
           ],
           '/threat-gauge': [
             'Threat gauge',
-            `<p>Use AIskimo labels as a coarse install gauge — not a live threat feed:</p>
+            `<p class="lead">Use AIskimo labels as a coarse install gauge — not a live threat-intel feed, CVE stream, or malware scanner.</p>
+<section class="section"><h2>How to read labels</h2>
 <ul style="margin:0.75rem 0 0;padding-left:1.2rem;line-height:1.7">
-<li><strong>High concern</strong> → do not install.</li>
-<li><strong>Insufficient evidence / Not checked / Stale</strong> → treat as unknown.</li>
-<li><strong>Caution</strong> → review evidence before grant.</li>
-<li><strong>Strong or Good</strong> → advisory pass only.</li>
-</ul>
-<p class="muted" style="margin-top:1rem">Pair with <a href="/methodology">/methodology</a> and recheck when the product changes.</p>`,
+<li><strong>High concern</strong> — do not install until a human review clears it.</li>
+<li><strong>Insufficient evidence / Not checked / Stale</strong> — treat as unknown; gather more evidence or recheck.</li>
+<li><strong>Caution</strong> — review stored check evidence before granting tools or secrets.</li>
+<li><strong>Strong or Good</strong> — advisory pass only; still apply your own risk tolerance.</li>
+</ul></section>
+<section class="section"><h2>Coverage and staleness</h2>
+<p class="lead">A high score with low coverage is weaker evidence than a mid score with high coverage. Stale listings kept their last score but should be rechecked after product changes. Pair this page with <a href="/methodology">/methodology</a> and <a href="/checked">/checked</a>.</p></section>`,
           ],
           '/check': [
             'Check before install',
-            `<p>Paste a product URL into <code>GET ${pub}/api/trust/check-before-install?url=</code> or install the MCP server from <a href="/mcp">/mcp</a>.</p>
-<p style="margin-top:0.75rem">Verdicts: <strong>block</strong>, <strong>unknown</strong>, <strong>caution</strong>, <strong>pass</strong>. Only published, non-stale listings can return pass or caution. Pending or old-methodology scores return unknown until rescanned.</p>`,
+            `<p class="lead">Ask AIskimo for a single install verdict before you grant permissions or ship a dependency.</p>
+<section class="section"><h2>HTTP</h2>
+<pre class="evidence">GET ${pub}/api/trust/check-before-install?url=https://example.com</pre>
+<p class="muted" style="margin-top:.75rem">Or <code>?slug=chatgpt</code> when you already know the listing slug.</p></section>
+<section class="section"><h2>MCP</h2>
+<p class="lead">Install from <a href="/mcp">/mcp</a> and call <code>aiskimo_check_before_install</code> with a URL or slug.</p></section>
+<section class="section"><h2>Verdicts</h2>
+<ul class="limitations">
+<li><strong>block</strong> — High concern or hard fail signals; do not install on that evidence alone.</li>
+<li><strong>unknown</strong> — pending, unpublished, stale, old methodology, or insufficient coverage.</li>
+<li><strong>caution</strong> — published, non-stale Caution label; review evidence first.</li>
+<li><strong>pass</strong> — published, non-stale Strong or Good only. Advisory — not a warranty.</li>
+</ul>
+<p class="muted">OpenAPI: <a href="/openapi.json">/openapi.json</a> · Discovery: <a href="/.well-known/aiskimo.json">/.well-known/aiskimo.json</a></p></section>`,
           ],
         };
         if (scaffolds[path]) {
@@ -1267,6 +1342,8 @@ export default {
           '/threat-gauge',
           '/check',
           '/archive',
+          '/archive/agents',
+          '/archive/feed',
         ]);
 
         const mdMatch = path.match(/^(.+)\.md$/);
@@ -1277,6 +1354,8 @@ export default {
           const safetyMd = basePath.match(/^\/tools\/([^/]+)\/safety$/);
           const altMd = basePath.match(/^\/alternatives\/([^/]+)$/);
           const catMd = basePath.match(/^\/category\/([^/]+)$/);
+          const archiveAgentMd = basePath.match(/^\/archive\/agents\/([^/]+)$/);
+          const archivePostMd = basePath.match(/^\/archive\/posts\/([^/]+)$/);
           if (listingMd || safetyMd || altMd) {
             const slug = decodeURIComponent((listingMd || safetyMd || altMd)![1]);
             const listing = await getBySlug(sql!, slug);
@@ -1323,6 +1402,72 @@ export default {
             ].join('\n');
             const res = new Response(text, {
               headers: { 'content-type': 'text/markdown; charset=utf-8' },
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
+          if (archiveAgentMd || archivePostMd) {
+            const key = decodeURIComponent((archiveAgentMd || archivePostMd)![1]);
+            const item = archiveAgentMd
+              ? await archiveAgentByKey(sql!, key)
+              : await archiveFeedEvent(sql!, key);
+            if (!item) {
+              const res = new Response('Not found\n', { status: 404 });
+              await logRequest(env, req, path, 404, 'seo');
+              return withSecurity(res);
+            }
+            const p = item.payload as Record<string, unknown>;
+            const title =
+              String(p.name || p.handle || p.type || item.doc_id);
+            const body = String(p.content || p.text || p.description || p.tagline || '');
+            const text = [
+              `# ${title}`,
+              '',
+              body,
+              '',
+              `- Archive id: ${item.doc_id}`,
+              `- Collection: ${item.collection}`,
+              `- Canonical: ${pub}${basePath}`,
+              `- API: ${pub}${
+                archivePostMd
+                  ? `/api/v1/archive/agents/posts/${item.doc_id}`
+                  : `/api/v1/archive/agents/${item.doc_id}`
+              }`,
+              '',
+            ].join('\n');
+            const res = new Response(text, {
+              headers: {
+                'content-type': 'text/markdown; charset=utf-8',
+                link: `<${pub}${basePath}>; rel="canonical"`,
+              },
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
+          if (basePath === '/archive/agents' || basePath === '/archive/feed') {
+            const items =
+              basePath === '/archive/agents'
+                ? await archiveListAgents(sql!, 40)
+                : await archiveListFeed(sql!, 40);
+            const text = [
+              `# ${basePath === '/archive/agents' ? 'Archived agents' : 'Archived feed'}`,
+              '',
+              ...items.map((i) => {
+                const p = i.payload as { name?: string; handle?: string; type?: string; content?: string };
+                const label = p.name || p.handle || p.type || i.doc_id;
+                const href =
+                  basePath === '/archive/agents'
+                    ? `${pub}/archive/agents/${encodeURIComponent(i.doc_id)}`
+                    : `${pub}/archive/posts/${encodeURIComponent(i.doc_id)}`;
+                return `- [${label}](${href})${p.content ? ` — ${String(p.content).slice(0, 120)}` : ''}`;
+              }),
+              '',
+            ].join('\n');
+            const res = new Response(text, {
+              headers: {
+                'content-type': 'text/markdown; charset=utf-8',
+                link: `<${pub}${basePath}>; rel="canonical"`,
+              },
             });
             await logRequest(env, req, path, 200, 'seo');
             return withSecurity(res);
@@ -1385,6 +1530,8 @@ export default {
           const safetyJson = basePath.match(/^\/tools\/([^/]+)\/safety$/);
           const altJson = basePath.match(/^\/alternatives\/([^/]+)$/);
           const catJson = basePath.match(/^\/category\/([^/]+)$/);
+          const archiveAgentJson = basePath.match(/^\/archive\/agents\/([^/]+)$/);
+          const archivePostJson = basePath.match(/^\/archive\/posts\/([^/]+)$/);
           if (listingJson || safetyJson || altJson) {
             const slug = decodeURIComponent((listingJson || safetyJson || altJson)![1]);
             const listing = await getBySlug(sql!, slug);
@@ -1410,6 +1557,43 @@ export default {
               category,
               count: listings.length,
               listings,
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
+          if (archiveAgentJson || archivePostJson) {
+            const key = decodeURIComponent((archiveAgentJson || archivePostJson)![1]);
+            const item = archiveAgentJson
+              ? await archiveAgentByKey(sql!, key)
+              : await archiveFeedEvent(sql!, key);
+            if (!item) {
+              const res = Response.json({ error: 'not_found' }, { status: 404 });
+              await logRequest(env, req, path, 404, 'seo');
+              return withSecurity(res);
+            }
+            const res = Response.json({
+              canonical: `${pub}${basePath}`,
+              archive: true,
+              collection: item.collection,
+              id: item.doc_id,
+              payload: item.payload,
+              api: archivePostJson
+                ? `${pub}/api/v1/archive/agents/posts/${item.doc_id}`
+                : `${pub}/api/v1/archive/agents/${item.doc_id}`,
+            });
+            await logRequest(env, req, path, 200, 'seo');
+            return withSecurity(res);
+          }
+          if (basePath === '/archive/agents' || basePath === '/archive/feed') {
+            const items =
+              basePath === '/archive/agents'
+                ? await archiveListAgents(sql!, 40)
+                : await archiveListFeed(sql!, 40);
+            const res = Response.json({
+              canonical: `${pub}${basePath}`,
+              archive: true,
+              count: items.length,
+              items,
             });
             await logRequest(env, req, path, 200, 'seo');
             return withSecurity(res);

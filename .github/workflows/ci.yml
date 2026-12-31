@@ -60,6 +60,9 @@ jobs:
       - name: Decode + Postgres smoke
         run: node scripts/ci-postgres-smoke.mjs
 
+      - name: Firestore migrator syntax + dry-run
+        run: node scripts/ci-migrate-firestore-check.mjs
+
       - name: Build SPA assets
         run: npm run build
 

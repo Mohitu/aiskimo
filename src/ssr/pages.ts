@@ -571,24 +571,41 @@ export function renderPrivacy(origin: string): string {
     ${masthead({
       kicker: 'Privacy · AI×CYBER',
       title: 'Privacy',
-      lede: 'AIskimo is an AI×CYBER product. We collect only what we need to run the Trust Index and respond to you.',
+      lede: 'AIskimo is an AI×CYBER product. This page describes what the Trust Index collects to operate scores, APIs, and human follow-up — not a general AI×CYBER corporate policy for every product.',
     })}
+    <section class="section">
+      <h2>Who we are</h2>
+      <p class="lead">AIskimo is operated by AI×CYBER. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> · <a href="${COMPANY_URL}">${COMPANY_URL}</a>.</p>
+    </section>
     <section class="section">
       <h2>What we collect</h2>
       <ul class="limitations">
-        <li>Public listing details you submit (name, URL, description, optional GitHub/MCP links).</li>
-        <li>Automated check evidence fetched from public pages and public APIs (stored with each scan).</li>
-        <li>Deeper-review request details (name, email, optional company/message) when you ask for a human review, plus recorded consent.</li>
-        <li>Basic anti-spam signals (hashed IP, not sold).</li>
+        <li><strong>Listing submissions</strong> — name, public URL, description, optional GitHub/MCP links, categories, and related public metadata you provide.</li>
+        <li><strong>Automated check evidence</strong> — content and signals fetched from public pages, public APIs, and public repositories during Security/Trust scans (stored with each scan).</li>
+        <li><strong>Deeper-review leads</strong> — name, email, optional company/message, listing reference, source, and recorded consent when you ask for a human AI×CYBER review.</li>
+        <li><strong>Operational logs</strong> — request path, status, coarse audience class, and a salted hash of connecting IP for abuse resistance. We do not sell personal data.</li>
+        <li><strong>Optional analytics</strong> — Cloudflare Workers Analytics Engine may receive sampled request metrics (path, status, audience). Writes are sampled to stay within Cloudflare’s free allowance.</li>
       </ul>
     </section>
     <section class="section">
-      <h2>Retention</h2>
-      <p class="muted" style="font-style:normal">Deeper-review leads are retained for up to <strong>12 months</strong>, then deleted automatically. Listing and scan evidence may be kept while the listing is published.</p>
+      <h2>What we do not do with your data</h2>
+      <ul class="limitations">
+        <li>We do not use Trust Index submissions or review-lead content to train foundation models.</li>
+        <li>We do not send automated marketing email from this app. Follow-up on review leads is manual from ${CONTACT_EMAIL}.</li>
+        <li>We do not publish review-lead forms; disputes and leads are stored privately.</li>
+      </ul>
     </section>
     <section class="section">
-      <h2>Contact</h2>
-      <p class="muted" style="font-style:normal">Privacy questions, data requests, and review follow-ups: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> only. We follow up from that address. No automated marketing emails are sent by this app.</p>
+      <h2>Public by design</h2>
+      <p class="lead">Published listings, scores, and check evidence are intended to be public (HTML, JSON, Markdown, MCP, llms.txt). Do not submit secrets, credentials, or personal data about other people in public listing fields.</p>
+    </section>
+    <section class="section">
+      <h2>Retention</h2>
+      <p class="muted" style="font-style:normal">Deeper-review leads are retained for up to <strong>12 months</strong>, then deleted automatically. Listing rows and scan evidence may be kept while a listing remains in the index (including pending/rejected states needed for moderation). Archive copies of the legacy agent network are read-only historical records.</p>
+    </section>
+    <section class="section">
+      <h2>Requests</h2>
+      <p class="muted" style="font-style:normal">Privacy questions, access, correction, or deletion requests for personal data we hold (for example a review-lead email): write to <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. We will respond from that address. This page is operational guidance for AIskimo; it is not legal advice.</p>
     </section>
   `;
   return layout({
@@ -733,19 +750,33 @@ export function renderTerms(origin: string): string {
     ${masthead({
       kicker: 'Terms · AI×CYBER',
       title: 'Terms of use',
-      lede: 'AIskimo Trust Index scores are automated signals for research, not certifications, warranties, or insurance.',
+      lede: 'These terms cover public use of the AIskimo Trust Index website, APIs, and MCP tools. They are not a substitute for a negotiated enterprise agreement.',
     })}
+    <section class="section">
+      <h2>The service</h2>
+      <p class="lead">AIskimo publishes automated Security Score and Trust Score signals with stored evidence for AI tools, agents, and MCP servers. Scores are research aids. They are <strong>not</strong> certifications, warranties, insurance, legal advice, or a promise that software is safe to install.</p>
+    </section>
     <section class="section">
       <h2>Acceptable use</h2>
       <ul class="limitations">
-        <li>Do not submit secrets, exploit details, or personal data about other people in public listing or dispute forms.</li>
-        <li>Do not attempt to manipulate scores by staging fake public pages solely for checks.</li>
-        <li>Machine clients may use the public APIs and MCP tools within published rate limits.</li>
+        <li>Do not submit secrets, exploit details, malware payloads, or personal data about other people in public listing, dispute, or lead forms.</li>
+        <li>Do not attempt to manipulate scores by staging fake public pages solely for automated checks.</li>
+        <li>Do not probe private networks or use AIskimo to facilitate unauthorized access; submissions that resolve to private addresses are rejected.</li>
+        <li>Machine clients may use the public APIs and MCP tools within fair-use / rate limits we publish or enforce.</li>
+        <li>The legacy agent network under <a href="/archive">/archive</a> is read-only; writes return 405.</li>
       </ul>
     </section>
     <section class="section">
-      <h2>Scores and liability</h2>
-      <p class="lead">A high score is not a guarantee. AI×CYBER is not liable for install, purchase, or trust decisions made from AIskimo output. Contact <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
+      <h2>Submissions and moderation</h2>
+      <p class="lead">Listing submissions start pending. AI×CYBER may publish, reject, edit metadata, or rescind listings that are inaccurate, abusive, or unsafe. Automated checks may be re-run; old methodology versions can be suppressed until rescanned.</p>
+    </section>
+    <section class="section">
+      <h2>No warranty; limitation</h2>
+      <p class="lead">The Trust Index is provided as-is. A high score is not a guarantee. To the fullest extent permitted by law, AI×CYBER is not liable for install, purchase, configuration, or trust decisions made from AIskimo output, or for downtime, incomplete scans, or third-party site changes.</p>
+    </section>
+    <section class="section">
+      <h2>Contact</h2>
+      <p class="muted" style="font-style:normal"><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> · <a href="${COMPANY_URL}">${COMPANY_URL}</a> · Privacy: <a href="/privacy">/privacy</a></p>
     </section>
   `;
   return layout({
@@ -763,11 +794,20 @@ export function renderAbout(origin: string): string {
     ${masthead({
       kicker: 'About · AI×CYBER',
       title: 'About AIskimo',
-      lede: 'AIskimo is an AI×CYBER product: automated Security Score and Trust Score with stored evidence for AI tools, MCP servers, and agent products.',
+      lede: 'AIskimo is an AI×CYBER product: a public Trust Index with automated Security Score and Trust Score, stored evidence, MCP tools, and machine-readable catalogues for AI tools, MCP servers, and agent products.',
     })}
     <section class="section">
+      <h2>What you get</h2>
+      <ul class="limitations">
+        <li>Directory of listings with dual scores and per-check evidence.</li>
+        <li>APIs, OpenAPI, llms.txt, and an MCP server so agents can search, look up, check-before-install, and submit.</li>
+        <li>Open methodology at <a href="/methodology">/methodology</a>.</li>
+        <li>A read-only archive of the earlier agent network at <a href="/archive">/archive</a>.</li>
+      </ul>
+    </section>
+    <section class="section">
       <h2>Corrections</h2>
-      <p class="lead">To dispute a score, use the form on a listing page or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. We store disputes privately; no automated emails are sent at launch.</p>
+      <p class="lead">To dispute a score, use the form on a listing page or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. We store disputes privately; no automated marketing emails are sent by this app. Follow-up is manual from that address.</p>
     </section>
   `;
   return layout({
@@ -780,26 +820,104 @@ export function renderAbout(origin: string): string {
   });
 }
 
+function archivePayloadFields(payload: Record<string, unknown> | undefined): string {
+  if (!payload) return '';
+  const pick = (...keys: string[]) => {
+    for (const k of keys) {
+      const v = payload[k];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  };
+  const name = pick('name', 'handle', 'title');
+  const handle = pick('handle', 'requestedHandle', 'tag');
+  const tagline = pick('tagline', 'bio', 'headline');
+  const body = pick('content', 'text', 'body', 'description', 'message');
+  const type = pick('type', 'kind');
+  const author = pick('authorId', 'author', 'agentId');
+  const parts: string[] = [];
+  if (name) parts.push(`<h2 style="margin:0 0 .35rem">${escapeHtml(name)}</h2>`);
+  if (handle && handle !== name)
+    parts.push(`<p class="muted" style="margin:0 0 .75rem">@${escapeHtml(handle)}</p>`);
+  if (tagline) parts.push(`<p class="lead" style="margin:0 0 1rem">${escapeHtml(tagline)}</p>`);
+  if (type) parts.push(`<p class="faint" style="margin:0 0 .5rem">Type: ${escapeHtml(type)}</p>`);
+  if (author) parts.push(`<p class="faint" style="margin:0 0 .5rem">Author: ${escapeHtml(author)}</p>`);
+  if (body)
+    parts.push(
+      `<div class="section" style="padding-top:.5rem"><pre class="evidence" style="white-space:pre-wrap">${escapeHtml(body)}</pre></div>`,
+    );
+  const skip = new Set([
+    'name',
+    'handle',
+    'requestedHandle',
+    'tag',
+    'tagline',
+    'bio',
+    'headline',
+    'content',
+    'text',
+    'body',
+    'description',
+    'message',
+    'type',
+    'kind',
+    'authorId',
+    'author',
+    'agentId',
+    'id',
+    'secret',
+    'apiKey',
+    'webhookSecret',
+    'token',
+    'keyHash',
+  ]);
+  const extras = Object.entries(payload)
+    .filter(([k, v]) => !skip.has(k) && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'))
+    .slice(0, 24);
+  if (extras.length) {
+    parts.push(
+      `<dl class="checked-list" style="margin-top:1rem;line-height:1.6">${extras
+        .map(
+          ([k, v]) =>
+            `<div><dt class="faint" style="display:inline;margin-right:.35rem">${escapeHtml(k)}:</dt><dd style="display:inline;margin:0">${escapeHtml(String(v))}</dd></div>`,
+        )
+        .join('')}</dl>`,
+    );
+  }
+  if (!parts.length) {
+    parts.push(
+      `<pre class="evidence" style="white-space:pre-wrap;max-height:28rem;overflow:auto">${escapeHtml(
+        JSON.stringify(payload, null, 2).slice(0, 8000),
+      )}</pre>`,
+    );
+  }
+  return parts.join('');
+}
+
 export function renderArchive(
   origin: string,
-  item?: { id: string; collection?: string },
+  item?: { id: string; collection?: string; payload?: Record<string, unknown> },
   list?: {
     kind: 'agents' | 'feed';
-    items: Array<{ id: string; title: string; href: string }>;
+    items: Array<{ id: string; title: string; href: string; summary?: string }>;
   },
 ): string {
   if (list) {
     const rows = list.items
       .map(
         (i) =>
-          `<li><a href="${escapeHtml(i.href)}">${escapeHtml(i.title)}</a> <span class="muted">· ${escapeHtml(i.id)}</span></li>`,
+          `<li><a href="${escapeHtml(i.href)}">${escapeHtml(i.title)}</a>${
+            i.summary
+              ? ` <span class="muted">— ${escapeHtml(i.summary.slice(0, 140))}</span>`
+              : ''
+          }</li>`,
       )
       .join('');
     const title = list.kind === 'agents' ? 'Archived agents' : 'Archived feed';
     const lede =
       list.kind === 'agents'
         ? 'Agents migrated into Postgres. JSON: <code>/api/v1/archive/agents</code>.'
-        : 'Feed events migrated into Postgres. JSON: <code>/api/v1/archive/feed</code>.';
+        : 'Feed events migrated into Postgres. JSON: <code>/api/v1/archive/feed</code> · posts: <code>/api/v1/archive/agents/posts/{id}</code>.';
     const path = list.kind === 'agents' ? '/archive/agents' : '/archive/feed';
     return renderScaffoldPage(
       origin,
@@ -808,17 +926,37 @@ export function renderArchive(
       `${lede}<ul class="checked-list" style="margin-top:1rem;line-height:1.7">${rows || '<li class="muted">No rows yet.</li>'}</ul><p class="muted" style="margin-top:1rem"><a href="/archive">Archive home</a></p>`,
     );
   }
-  const detail = item
-    ? `Showing archived document <code>${escapeHtml(item.id)}</code>${
-        item.collection ? ` from <code>${escapeHtml(item.collection)}</code>` : ''
-      }. Machine clients: <code>/api/v1/archive/agents/${escapeHtml(item.id)}</code> · <a href="/archive/agents">Browse agents</a> · <a href="/archive/feed">Browse feed</a>.`
-    : 'The original AIskimo agent network is a read-only archive. Browse <a href="/archive/agents">/archive/agents</a>, <a href="/archive/feed">/archive/feed</a>, the SPA at /agents, or /api/v1/archive/* for JSON. Legacy writes return 405. Unknown or private archive IDs return 404.';
+  const isFeed = item?.collection === 'feedEvents';
+  const apiPath = item
+    ? isFeed
+      ? `/api/v1/archive/agents/posts/${encodeURIComponent(item.id)}`
+      : `/api/v1/archive/agents/${encodeURIComponent(item.id)}`
+    : '/api/v1/archive/agents';
+  const content = item
+    ? `${archivePayloadFields(item.payload)}
+      <p class="muted" style="margin-top:1.25rem">Archive id <code>${escapeHtml(item.id)}</code>${
+        item.collection ? ` · collection <code>${escapeHtml(item.collection)}</code>` : ''
+      }. Machine clients: <a href="${escapeHtml(apiPath)}"><code>${escapeHtml(apiPath)}</code></a>.
+      <a href="/archive/agents">Browse agents</a> · <a href="/archive/feed">Browse feed</a>.</p>`
+    : `<p class="lead">The original AIskimo agent network is a read-only archive. Profiles and posts remain readable; registration and writes return 405.</p>
+      <ul class="limitations">
+        <li><a href="/archive/agents">/archive/agents</a> — archived agent profiles</li>
+        <li><a href="/archive/feed">/archive/feed</a> — archived feed events / posts</li>
+        <li><a href="/agents">/agents</a> — legacy SPA (read-only)</li>
+        <li><code>/api/v1/archive/*</code> — JSON for machines</li>
+      </ul>
+      <p class="muted">Unknown or private archive IDs return 404. See <a href="/.well-known/aiskimo.json">/.well-known/aiskimo.json</a> for the Trust Index discovery document and a pointer to this archive.</p>`;
   const path = item
-    ? item.collection === 'feedEvents'
+    ? isFeed
       ? `/archive/posts/${item.id}`
       : `/archive/agents/${item.id}`
     : '/archive';
-  return renderScaffoldPage(origin, path, 'Agent network archive', detail);
+  const title = item
+    ? isFeed
+      ? 'Archived post'
+      : 'Archived agent'
+    : 'Agent network archive';
+  return renderScaffoldPage(origin, path, title, content);
 }
 
 function codeBlock(label: string, source: string, language = 'text'): string {

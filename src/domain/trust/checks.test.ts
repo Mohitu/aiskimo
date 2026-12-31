@@ -122,7 +122,7 @@ describe('security + trust checks (methodology v0.1)', () => {
     expect(result.id).toBe('maintenance');
   });
 
-  it('detects trackers under training_sharing', async () => {
+  it('records trackers under training_sharing but stays unknown without training text', async () => {
     const html = `
       <script src="https://www.googletagmanager.com/gtag/js"></script>
       <script src="https://cdn.segment.com/analytics.js"></script>
@@ -134,7 +134,8 @@ describe('security + trust checks (methodology v0.1)', () => {
       html,
     );
     expect(result.id).toBe('training_sharing');
-    expect(result.status).toBe('warn');
+    expect(result.status).toBe('unknown');
+    expect((result.evidence as { knownTrackers?: string[] }).knownTrackers?.length).toBeGreaterThan(0);
   });
 
   it('flags risky MCP tools on permissions (S3)', async () => {
@@ -192,6 +193,26 @@ describe('security + trust checks (methodology v0.1)', () => {
       '<p>A blank marketing page.</p>',
     );
     expect(result.status).toBe('unknown');
+  });
+
+  it('training_sharing is unknown when privacy never mentions model training', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/privacy')) {
+        return new Response(
+          '<html><body><h1>Privacy</h1><p>We share data with service providers. Cookies apply.</p></body></html>',
+          { status: 200 },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+    const result = await checkTrainingSharing(
+      { url: 'https://vendor.example', kind: 'tool' },
+      { fetch: fetchMock as unknown as typeof fetch },
+      '<a href="/privacy">Privacy policy</a><p>Welcome</p>',
+    );
+    expect(result.status).toBe('unknown');
+    expect(result.summary).toMatch(/never mentions model training/i);
   });
 
   it('safeFetch refuses private redirect hops', async () => {

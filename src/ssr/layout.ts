@@ -121,11 +121,18 @@ export function layout(opts: {
   rightRail?: string;
   noindex?: boolean;
   breadcrumbs?: Array<{ name: string; path: string }>;
+  /**
+   * When true (default for non-root paths), advertise path.md / path.json alternates.
+   * Set false for pages that do not serve machine-readable twins.
+   */
+  machineReadable?: boolean;
 }): string {
   const origin = opts.origin.replace(/\/$/, '');
   const canonical = `${origin}${opts.path}`;
   const logoSrc = `${origin}/aiskimo-logo.png`;
   const ogImage = `${origin}/aiskimo-logo.png`;
+  const advertiseMachine =
+    opts.machineReadable !== false && opts.path !== '/' && opts.path.length > 1;
   const crumbs = opts.breadcrumbs?.length
     ? {
         '@context': 'https://schema.org',
@@ -156,8 +163,12 @@ export function layout(opts: {
   <meta name="description" content="${escapeHtml(opts.description)}" />
   ${opts.noindex ? '<meta name="robots" content="noindex,follow" />' : ''}
   <link rel="canonical" href="${escapeHtml(canonical)}" />
-  <link rel="alternate" type="text/markdown" href="${escapeHtml(canonical)}.md" />
-  <link rel="alternate" type="application/json" href="${escapeHtml(canonical)}.json" />
+  ${
+    advertiseMachine
+      ? `<link rel="alternate" type="text/markdown" href="${escapeHtml(canonical)}.md" />
+  <link rel="alternate" type="application/json" href="${escapeHtml(canonical)}.json" />`
+      : ''
+  }
   <meta property="og:title" content="${escapeHtml(opts.title)}" />
   <meta property="og:description" content="${escapeHtml(opts.description)}" />
   <meta property="og:url" content="${escapeHtml(canonical)}" />

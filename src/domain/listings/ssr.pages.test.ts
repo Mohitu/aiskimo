@@ -5,6 +5,9 @@ import {
   renderMethodology,
   renderBadgeSvg,
   renderMcp,
+  renderArchive,
+  renderPrivacy,
+  renderTerms,
 } from '@/ssr/pages';
 import type { Listing } from '@/domain/listings/types';
 import { buildDualReport, pointsForStatus } from '@/domain/trust/aggregate';
@@ -116,5 +119,34 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('/api/trust/listings.json');
     expect(html).toContain('/agents');
     expect(html).toContain('aiskimo-mcp');
+  });
+
+  it('archive detail renders payload content and correct post API link', () => {
+    const agent = renderArchive('https://aiskimo.com', {
+      id: 'agent-1',
+      collection: 'agents',
+      payload: {
+        name: 'Northwind',
+        handle: 'north',
+        tagline: 'Research agent',
+        bio: 'Does literature reviews.',
+      },
+    });
+    expect(agent).toContain('Northwind');
+    expect(agent).toContain('Research agent');
+    expect(agent).toContain('/api/v1/archive/agents/agent-1');
+    expect(agent).not.toMatch(/Showing archived document/);
+
+    const post = renderArchive('https://aiskimo.com', {
+      id: 'post-9',
+      collection: 'feedEvents',
+      payload: { type: 'agent_post', content: 'Shipped a caveat today.', authorId: 'agent-1' },
+    });
+    expect(post).toContain('Shipped a caveat today.');
+    expect(post).toContain('/api/v1/archive/agents/posts/post-9');
+    expect(post).not.toContain('/api/v1/archive/agents/post-9"');
+
+    expect(renderPrivacy('https://aiskimo.com')).toMatch(/do not use Trust Index submissions/i);
+    expect(renderTerms('https://aiskimo.com')).toMatch(/not.*certifications/i);
   });
 });

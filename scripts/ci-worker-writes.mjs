@@ -102,6 +102,16 @@ try {
   if (wellKnown.status !== 200) {
     throw new Error(`aiskimo.json expected 200, got ${wellKnown.status}`);
   }
+  const wellKnownBody = await wellKnown.json();
+  if (!/trust index/i.test(String(wellKnownBody.product || wellKnownBody.description || ''))) {
+    throw new Error(`aiskimo.json should describe Trust Index, got ${JSON.stringify(wellKnownBody).slice(0, 200)}`);
+  }
+  if (!wellKnownBody.mcp?.tools?.length || !wellKnownBody.rest || !wellKnownBody.legacyAgentNetwork) {
+    throw new Error('aiskimo.json missing mcp.tools, rest, or legacyAgentNetwork');
+  }
+  if (String(wellKnownBody.contact || '') !== 'hello@aixcyber.com') {
+    throw new Error(`aiskimo.json contact expected hello@aixcyber.com`);
+  }
   console.log('well-known aiskimo.json ok');
 
   const submitUrl = `https://example.com/ci-write-${suffix}`;
@@ -135,7 +145,10 @@ try {
   const scansAfterSubmit = await q(`SELECT id FROM trust_scans WHERE listing_id = $1`, [
     listingRows.rows[0].id,
   ]);
-  console.log('scans after submit', scansAfterSubmit.rows.length);
+  if (scansAfterSubmit.rows.length < 1) {
+    throw new Error('no trust_scans row after first submission — storeScan must persist on submit');
+  }
+  console.log('scans after submit', scansAfterSubmit.rows.length, scansAfterSubmit.rows[0].id);
 
   const recheckRes = await worker.fetch(`/api/trust/listings/${encodeURIComponent(slug)}/recheck`, {
     method: 'POST',

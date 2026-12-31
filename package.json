@@ -14,6 +14,7 @@
     "db:migrate": "node db/migrate.mjs",
     "seed:trust": "npx tsx scripts/seed-trust-postgres.ts",
     "migrate:firestore": "node scripts/migrate-firestore-to-postgres.mjs",
+    "migrate:firestore:check": "node scripts/ci-migrate-firestore-check.mjs",
     "emulators": "npm --prefix functions run emulators"
   },
   "dependencies": {

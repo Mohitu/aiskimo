@@ -107,20 +107,28 @@ export async function resolveHostnameAddresses(
   lookup?: DnsLookup,
 ): Promise<string[]> {
   if (isPrivateIpv4(hostname) || isPrivateIpv6(hostname)) return [hostname];
-  if (lookup) return lookup(hostname);
+  if (lookup) {
+    try {
+      return await lookup(hostname);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`dns_failed:${message}`);
+    }
+  }
   try {
     // Node: dynamic import so Workers don't bundle dns
     const dns = await import('node:dns/promises');
     const results = await dns.lookup(hostname, { all: true });
     return results.map((r) => r.address);
-  } catch {
-    return [];
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`dns_failed:${message}`);
   }
 }
 
 /**
- * Assert hostname is public AND (when resolvable) no address is private.
- * If DNS fails open with no addresses, hostname literal checks still apply.
+ * Assert hostname is public AND every resolved address is public.
+ * Fail closed: DNS failure or zero addresses blocks the URL.
  */
 export async function assertPublicHttpsUrlResolved(
   raw: string,
@@ -128,7 +136,13 @@ export async function assertPublicHttpsUrlResolved(
   lookup?: DnsLookup,
 ): Promise<URL> {
   const u = assertPublicHttpsUrl(raw, label);
-  const addrs = await resolveHostnameAddresses(u.hostname, lookup);
+  let addrs: string[];
+  try {
+    addrs = await resolveHostnameAddresses(u.hostname, lookup);
+  } catch {
+    throw new Error(`${label}_dns_failed`);
+  }
+  if (!addrs.length) throw new Error(`${label}_dns_empty`);
   for (const addr of addrs) {
     if (isPrivateIp(addr)) throw new Error(`${label}_private_resolved`);
   }
