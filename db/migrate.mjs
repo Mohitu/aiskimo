@@ -4,14 +4,79 @@
  * Hexdiv invokes this via hexdiv.toml [database] migrate on each change copy.
  *
  * Secrets: DATABASE_URL only from the environment — never argv or committed files.
+ *
+ * TLS follows libpq sslmode semantics (also PGSSLMODE when the URL has no sslmode):
+ *   disable                 no TLS
+ *   allow / prefer / require  TLS, certificate not verified (libpq "require")
+ *   verify-ca / verify-full certificate verified (sslrootcert / PGSSLROOTCERT as CA)
+ *   no sslmode              verified TLS, except plain local sockets / localhost (CI)
  */
 
 import { readdir, readFile } from 'node:fs/promises';
+import { readFileSync as readFileSyncFs } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+export function sslConfig(url, env = process.env) {
+  let mode = '';
+  let rootCert = env.PGSSLROOTCERT || '';
+  let host = '';
+  if (url.startsWith('/')) {
+    host = url; // unix socket directory
+  } else {
+    try {
+      const u = new URL(url);
+      mode = (u.searchParams.get('sslmode') || '').toLowerCase();
+      rootCert = u.searchParams.get('sslrootcert') || rootCert;
+      host = u.hostname || decodeURIComponent(u.searchParams.get('host') || '');
+    } catch {
+      // key=value conninfo
+      const kv = Object.fromEntries(
+        [...url.matchAll(/(\w+)=('([^']*)'|\S+)/g)].map((m) => [m[1], m[3] ?? m[2]]),
+      );
+      mode = (kv.sslmode || '').toLowerCase();
+      rootCert = kv.sslrootcert || rootCert;
+      host = kv.host || '';
+    }
+  }
+  if (!mode) mode = (env.PGSSLMODE || '').toLowerCase();
+
+  const local = !host || host.startsWith('/') || host === 'localhost' || host === '127.0.0.1' || host === '::1';
+
+  if (mode === 'disable') return false;
+  if (mode === 'allow' || mode === 'prefer' || mode === 'require') {
+    return { rejectUnauthorized: false };
+  }
+  if (mode === 'no-verify') return { rejectUnauthorized: false };
+  if (mode === 'verify-ca' || mode === 'verify-full') {
+    const ssl = { rejectUnauthorized: true };
+    if (rootCert && rootCert !== 'system') ssl.ca = readFileSyncFs(rootCert, 'utf8');
+    if (mode === 'verify-ca') ssl.checkServerIdentity = () => undefined;
+    return ssl;
+  }
+  // No sslmode anywhere.
+  if (local) return false;
+  const ssl = { rejectUnauthorized: true };
+  if (rootCert && rootCert !== 'system') ssl.ca = readFileSyncFs(rootCert, 'utf8');
+  return ssl;
+}
+
+export function stripSslmode(url) {
+  if (url.startsWith('/')) return url;
+  if (/^postgres(ql)?:\/\//i.test(url)) {
+    try {
+      const u = new URL(url);
+      u.searchParams.delete('sslmode');
+      return u.toString();
+    } catch {
+      return url;
+    }
+  }
+  return url.replace(/(^|\s)sslmode=('([^']*)'|\S+)/g, '').trim();
+}
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -20,9 +85,11 @@ async function main() {
     process.exit(1);
   }
 
+  // node-postgres lets sslmode in the URL override the ssl option (and treats
+  // sslmode=require as verify-full), so drop sslmode from the URL and decide TLS here.
   const client = new pg.Client({
-    connectionString: url,
-    ssl: url.includes('sslmode=disable') ? false : { rejectUnauthorized: true },
+    connectionString: stripSslmode(url),
+    ssl: sslConfig(url),
   });
   await client.connect();
 
@@ -60,7 +127,10 @@ async function main() {
   console.log('migrations up to date');
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (invokedDirectly) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
