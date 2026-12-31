@@ -10,21 +10,30 @@
  */
 
 import { findAlternatives } from './alternatives';
-import { isAlternativesIndexable, isSafetyIndexable } from './seoIndexability';
+import { hasIndexableScan, isAlternativesIndexable, isSafetyIndexable } from './seoIndexability';
 import type { Listing } from './types';
 import type { CheckResult } from '@/domain/trust/types';
 
 /** Minimum distinct facts before a page may be indexed. */
 export const SCALE_MIN_FACTS = 3;
 
-/** Cap compare peers per listing (same-category preference via findAlternatives). */
-export const COMPARE_PEER_LIMIT = 10;
+/** Cap compare peers per listing (meaningful same-category only). */
+export const COMPARE_PEER_LIMIT = 3;
 
 /** Soft cap on emitted compare pairs for sitemap / rebuild CPU. */
-export const COMPARE_PAIR_SOFT_CAP = 8_000;
+export const COMPARE_PAIR_SOFT_CAP = 800;
 
-/** Permission hub needs at least this many listings with real S3 evidence. */
+/**
+ * @deprecated Truncation removed; child sitemaps list all indexable URLs.
+ * Kept as an alias so older callers compile until migrated.
+ */
+export const SCALE_SITEMAP_URL_SOFT_CAP = Number.POSITIVE_INFINITY;
+
+/** Permission hub needs at least this many scanned listings with known evidence. */
 export const PERMISSION_HUB_MIN_LISTINGS = 5;
+
+/** Categories too broad to justify a compare pair by themselves. */
+export const COMPARE_GENERIC_CATEGORIES = new Set(['open-source', 'saas', 'other']);
 
 export const PERMISSION_TAGS = [
   'shell',
@@ -66,28 +75,72 @@ export function parseComparePath(pathname: string): { a: string; b: string } | n
   return { a: decodeURIComponent(m[1]), b: decodeURIComponent(m[2]) };
 }
 
-export function categoryPermissionsPath(category: string): string {
-  return `/category/${encodeURIComponent(category)}/permissions`;
+export function categoryPermissionsPath(category: string, page = 1): string {
+  const base = `/category/${encodeURIComponent(category)}/permissions`;
+  return page <= 1 ? base : `${base}/page/${page}`;
 }
 
-export function parseCategoryPermissionsPath(pathname: string): string | null {
-  const m = pathname.match(/^\/category\/([a-z0-9][a-z0-9-]{0,40})\/permissions$/i);
-  return m ? decodeURIComponent(m[1]) : null;
+export function parseCategoryPermissionsPath(
+  pathname: string,
+): { category: string; page: number } | null {
+  const m = pathname.match(
+    /^\/category\/([a-z0-9][a-z0-9-]{0,40})\/permissions(?:\/page\/(\d+))?$/i,
+  );
+  if (!m) return null;
+  const page = m[2] ? Number(m[2]) : 1;
+  if (!Number.isInteger(page) || page < 1) return null;
+  return { category: decodeURIComponent(m[1]), page };
 }
 
-export function permissionTagPath(tag: string): string {
-  return `/permissions/${encodeURIComponent(tag)}`;
+export function permissionTagPath(tag: string, page = 1): string {
+  const base = `/permissions/${encodeURIComponent(tag)}`;
+  return page <= 1 ? base : `${base}/page/${page}`;
 }
 
-export function parsePermissionTagPath(pathname: string): string | null {
-  const m = pathname.match(/^\/permissions\/([a-z0-9][a-z0-9_]{0,40})$/i);
+export function parsePermissionTagPath(
+  pathname: string,
+): { tag: string; page: number } | null {
+  const m = pathname.match(/^\/permissions\/([a-z0-9][a-z0-9_]{0,40})(?:\/page\/(\d+))?$/i);
   if (!m) return null;
   const tag = decodeURIComponent(m[1]).toLowerCase();
-  return PERMISSION_TAG_SET.has(tag) ? tag : null;
+  if (!PERMISSION_TAG_SET.has(tag)) return null;
+  const page = m[2] ? Number(m[2]) : 1;
+  if (!Number.isInteger(page) || page < 1) return null;
+  return { tag, page };
 }
 
 function permissionsCheck(listing: Listing): CheckResult | undefined {
   return listing.trust?.checks?.find((c) => c.id === 'permissions');
+}
+
+/** Known (pass/warn/fail) checks with stored summaries. */
+export function knownEvidenceChecks(listing: Listing): CheckResult[] {
+  return (listing.trust?.checks ?? []).filter(
+    (c) =>
+      (c.status === 'pass' || c.status === 'warn' || c.status === 'fail') &&
+      Boolean(c.summary?.trim()),
+  );
+}
+
+/**
+ * Evidence beyond the score blurb shared with /l and /tools/.../safety:
+ * at least one warn/fail, or known permission tags from a completed scan.
+ */
+export function isSafeDistinctEvidence(listing: Listing): boolean {
+  if (!hasIndexableScan(listing)) return false;
+  const concerning = knownEvidenceChecks(listing).filter(
+    (c) => c.status === 'warn' || c.status === 'fail',
+  );
+  if (concerning.length >= 1) return true;
+  const perm = permissionsCheck(listing);
+  if (
+    perm &&
+    (perm.status === 'pass' || perm.status === 'warn' || perm.status === 'fail') &&
+    permissionTagsForListing(listing).length > 0
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Distinct real facts available for a short "is safe" answer page. */
@@ -95,38 +148,44 @@ export function isSafeFactCount(listing: Listing): number {
   const report = listing.trust;
   if (!report) return 0;
   let n = 0;
-  if (report.label && report.label !== 'not_checked') n += 1;
-  if (report.security.score != null && Number.isFinite(report.security.score)) n += 1;
-  if (report.trust.score != null && Number.isFinite(report.trust.score)) n += 1;
-  if (report.coverage != null && Number.isFinite(report.coverage)) n += 1;
-  if (report.checkedAt) n += 1;
-  const evidenceChecks = (report.checks ?? []).filter(
-    (c) => c.summary && c.status !== 'skip' && c.id !== 'permissions',
-  );
-  n += Math.min(evidenceChecks.length, 5);
-  const perm = permissionsCheck(listing);
-  if (perm?.summary) n += 1;
+  // Only count known evidence checks — not coverage/date alone.
+  n += knownEvidenceChecks(listing).length;
   return n;
 }
 
-export function isIsSafeIndexable(listing: Listing): boolean {
-  return (
-    listing.status === 'published' &&
-    isSafetyIndexable(listing) &&
-    isSafeFactCount(listing) >= SCALE_MIN_FACTS
+/**
+ * Is-safe pages reuse listing/safety evidence, so they stay noindex and
+ * consolidate to /tools/<slug>/safety (see renderIsSafePage canonicalPath).
+ * Kept as a function so sitemap/IndexNow share one gate.
+ */
+export function isIsSafeIndexable(_listing: Listing): boolean {
+  return false;
+}
+
+/** Meaningful shared categories (excludes open-source / saas / other alone). */
+export function meaningfulSharedCategories(a: Listing, b: Listing): string[] {
+  return a.categories.filter(
+    (c) => b.categories.includes(c) && !COMPARE_GENERIC_CATEGORIES.has(c),
   );
+}
+
+/** True when both sides have at least one check with a different known status. */
+export function compareHasCheckDifferences(a: Listing, b: Listing): boolean {
+  const aMap = new Map(knownEvidenceChecks(a).map((c) => [c.id, c.status]));
+  const bMap = new Map(knownEvidenceChecks(b).map((c) => [c.id, c.status]));
+  for (const [id, status] of aMap) {
+    const other = bMap.get(id);
+    if (other && other !== status) return true;
+  }
+  return false;
 }
 
 export function compareFactCount(a: Listing, b: Listing): number {
   let n = 0;
-  if (a.trust?.label && a.trust.label !== 'not_checked') n += 1;
-  if (b.trust?.label && b.trust.label !== 'not_checked') n += 1;
-  if (a.trust?.security.score != null) n += 1;
-  if (b.trust?.security.score != null) n += 1;
-  if (a.trust?.trust.score != null) n += 1;
-  if (b.trust?.trust.score != null) n += 1;
-  const shared = a.categories.filter((c) => b.categories.includes(c));
-  if (shared.length) n += 1;
+  if (meaningfulSharedCategories(a, b).length) n += 2;
+  if (compareHasCheckDifferences(a, b)) n += 2;
+  n += Math.min(knownEvidenceChecks(a).length, 3);
+  n += Math.min(knownEvidenceChecks(b).length, 3);
   return n;
 }
 
@@ -134,8 +193,8 @@ export function isCompareIndexable(a: Listing, b: Listing): boolean {
   if (a.status !== 'published' || b.status !== 'published') return false;
   if (a.slug === b.slug) return false;
   if (!isSafetyIndexable(a) || !isSafetyIndexable(b)) return false;
-  const shared = a.categories.filter((c) => b.categories.includes(c));
-  if (shared.length === 0 && a.kind !== b.kind) return false;
+  if (meaningfulSharedCategories(a, b).length === 0) return false;
+  if (!compareHasCheckDifferences(a, b)) return false;
   return compareFactCount(a, b) >= SCALE_MIN_FACTS;
 }
 
@@ -143,7 +202,7 @@ export type ComparePair = { a: string; b: string };
 
 /**
  * Build canonical compare pairs: for each indexable listing, take up to
- * COMPARE_PEER_LIMIT alternatives and emit ordered slug pairs.
+ * COMPARE_PEER_LIMIT alternatives and emit ordered slug pairs that pass gates.
  */
 export function buildComparePairs(
   listings: Listing[],
@@ -167,7 +226,9 @@ export function buildComparePairs(
 
   for (const listing of ranked) {
     if (pairs.length >= softCap) break;
-    const peers = findAlternatives(listing, published, peerLimit);
+    const peers = findAlternatives(listing, published, peerLimit * 3)
+      .filter((p) => meaningfulSharedCategories(listing, p).length > 0)
+      .slice(0, peerLimit);
     for (const peer of peers) {
       if (!bySlug.has(peer.slug)) continue;
       if (!isCompareIndexable(listing, peer)) continue;
@@ -185,9 +246,24 @@ export function buildComparePairs(
   return pairs;
 }
 
+/** True when the pair is in the capped generated compare set. */
+export function isAllowedComparePair(
+  a: Listing,
+  b: Listing,
+  pool: Listing[],
+  opts: { peerLimit?: number; softCap?: number } = {},
+): boolean {
+  if (!isCompareIndexable(a, b)) return false;
+  const pairs = buildComparePairs(pool, opts);
+  const [left, right] =
+    a.slug.localeCompare(b.slug) <= 0 ? [a.slug, b.slug] : [b.slug, a.slug];
+  return pairs.some((p) => p.a === left && p.b === right);
+}
+
 export function permissionTagsForListing(listing: Listing): PermissionTag[] {
   const check = permissionsCheck(listing);
   if (!check) return [];
+  if (check.status !== 'pass' && check.status !== 'warn' && check.status !== 'fail') return [];
   const tags = new Set<PermissionTag>();
   const evidence = check.evidence || {};
   const risky = Array.isArray(evidence.risky) ? evidence.risky : [];
@@ -199,10 +275,11 @@ export function permissionTagsForListing(listing: Listing): PermissionTag[] {
   for (const name of toolNames) {
     const lower = String(name).toLowerCase();
     for (const tag of PERMISSION_TAGS) {
-      if (lower.includes(tag)) tags.add(tag);
+      if (new RegExp(`(?:^|[^a-z0-9])${tag}(?:$|[^a-z0-9])`, 'i').test(lower)) {
+        tags.add(tag);
+      }
     }
   }
-  // README / summary text may mention tags even when arrays are empty.
   const blob = `${check.summary || ''}`.toLowerCase();
   for (const tag of PERMISSION_TAGS) {
     if (new RegExp(`\\b${tag}\\b`, 'i').test(blob)) tags.add(tag);
@@ -210,13 +287,14 @@ export function permissionTagsForListing(listing: Listing): PermissionTag[] {
   return [...tags];
 }
 
+/** Scanned listings with known (non-unknown) permission evidence. */
 export function listingsWithPermissionEvidence(listings: Listing[]): Listing[] {
   return listings.filter((l) => {
-    if (l.status !== 'published') return false;
+    if (!hasIndexableScan(l)) return false;
     const check = permissionsCheck(l);
     if (!check) return false;
-    if (check.status === 'skip') return false;
-    return Boolean(check.summary);
+    if (check.status !== 'pass' && check.status !== 'warn' && check.status !== 'fail') return false;
+    return Boolean(check.summary?.trim());
   });
 }
 
@@ -240,6 +318,103 @@ export function isCategoryPermissionsIndexable(
 export function isPermissionTagIndexable(tag: string, listings: Listing[]): boolean {
   if (!PERMISSION_TAG_SET.has(tag)) return false;
   return listingsForPermissionTag(listings, tag).length >= PERMISSION_HUB_MIN_LISTINGS;
+}
+
+export type ScaleSitemapUrl = {
+  loc: string;
+  lastmod?: string;
+  changefreq?: string;
+  priority?: string;
+};
+
+function listingLastmodDay(listing: Listing): string | undefined {
+  if (!listing.trust || listing.trust.label === 'not_checked') return undefined;
+  const raw = listing.trust.lastChangedAt || listing.trust.checkedAt;
+  if (!raw) return undefined;
+  const day = raw.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined;
+}
+
+/**
+ * Programmatic scale URLs for sitemap / IndexNow (indexable only).
+ * No soft-cap truncation — callers split into child sitemaps by type.
+ */
+export function scaleSitemapEntries(
+  origin: string,
+  listings: Listing[],
+  categories: string[],
+  _opts: { softCap?: number } = {},
+): ScaleSitemapUrl[] {
+  const base = origin.replace(/\/$/, '');
+  const published = listings.filter((l) => l.status === 'published');
+  const bySlug = new Map(published.map((l) => [l.slug, l]));
+  const urls: ScaleSitemapUrl[] = [];
+
+  for (const listing of published) {
+    if (!isIsSafeIndexable(listing)) continue;
+    urls.push({
+      loc: `${base}${isSafePath(listing.slug)}`,
+      lastmod: listingLastmodDay(listing),
+      changefreq: 'weekly',
+      priority: '0.7',
+    });
+  }
+
+  for (const c of categories) {
+    if (!isCategoryPermissionsIndexable(c, published)) continue;
+    urls.push({
+      loc: `${base}${categoryPermissionsPath(c)}`,
+      changefreq: 'weekly',
+      priority: '0.55',
+    });
+  }
+
+  for (const tag of PERMISSION_TAGS) {
+    if (!isPermissionTagIndexable(tag, published)) continue;
+    urls.push({
+      loc: `${base}${permissionTagPath(tag)}`,
+      changefreq: 'weekly',
+      priority: '0.5',
+    });
+  }
+
+  for (const pair of buildComparePairs(published)) {
+    const a = bySlug.get(pair.a);
+    const b = bySlug.get(pair.b);
+    if (!a || !b) continue;
+    const lastA = listingLastmodDay(a);
+    const lastB = listingLastmodDay(b);
+    const lastmod =
+      lastA && lastB ? (lastA > lastB ? lastA : lastB) : lastA || lastB;
+    urls.push({
+      loc: `${base}${comparePath(pair.a, pair.b)}`,
+      lastmod,
+      changefreq: 'weekly',
+      priority: '0.55',
+    });
+  }
+
+  return urls;
+}
+
+/** Split scale URLs into typed buckets for child sitemaps. */
+export function scaleSitemapByType(
+  origin: string,
+  listings: Listing[],
+  categories: string[],
+): {
+  isSafe: ScaleSitemapUrl[];
+  compare: ScaleSitemapUrl[];
+  permissions: ScaleSitemapUrl[];
+} {
+  const all = scaleSitemapEntries(origin, listings, categories);
+  return {
+    isSafe: all.filter((u) => u.loc.includes('/is-') && u.loc.endsWith('-safe')),
+    compare: all.filter((u) => u.loc.includes('/compare/')),
+    permissions: all.filter(
+      (u) => u.loc.includes('/permissions') || u.loc.includes('/permissions/'),
+    ),
+  };
 }
 
 /** Count programmatic URLs this catalogue would emit (excluding thin/noindex). */

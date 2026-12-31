@@ -425,19 +425,25 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
 
   const permTag = parsePermissionTagPath(path);
   if (permTag) {
-    const pool = await publishedListings(2000);
+    const pool = await publishedListings(50_000);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300');
-    res.status(200).send(renderPermissionTagPage(origin, permTag, pool));
+    res.status(200).send(
+      renderPermissionTagPage(origin, permTag.tag, pool, { page: permTag.page }),
+    );
     return true;
   }
 
   const catPerm = parseCategoryPermissionsPath(path);
   if (catPerm) {
-    const pool = await publishedListings(2000);
+    const pool = await publishedListings(50_000);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300');
-    res.status(200).send(renderCategoryPermissionsPage(origin, catPerm, pool));
+    res.status(200).send(
+      renderCategoryPermissionsPage(origin, catPerm.category, pool, {
+        page: catPerm.page,
+      }),
+    );
     return true;
   }
 

@@ -11,6 +11,7 @@ import {
   builtWithPath,
   categoryPath,
   directoryPath,
+  paginateSlice,
   totalPages,
   useTagPagePath,
 } from '@/domain/listings/pagination';
@@ -23,6 +24,7 @@ import {
 import {
   categoryPermissionsPath,
   comparePath,
+  isAllowedComparePair,
   isCategoryPermissionsIndexable,
   isCompareIndexable,
   isIsSafeIndexable,
@@ -1037,6 +1039,7 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
 <div class="l2"><section class="wd2 ws" aria-label="Scores"><div class="rgs"><div class="rb"><div class="slab ${type}" style="--v:${trustV}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div>${statusPillHtml(listing)}</div><div class="rb"><div class="slab sc${sec == null ? ' none' : ''}" style="--v:${secV}"><span>Security</span><b>${escapeHtml(secDisp)}</b></div>${statusPillHtml(listing)}</div></div><div class="cov "><div class="covh"><span>Evidence</span><b>${covPct}% coverage</b></div><div class="bar" role="img" aria-label="Evidence coverage ${covPct} percent. Below 60 percent is limited evidence."><i style="width:${covPct}%"></i><u></u></div></div></section>
 <section class="wd2 wf"><div class="wh"><h2>What we found</h2><p>${(report?.checks ?? []).length || 13} checks</p></div><ul class="ls f3">${findings || '<li class="unknown"><i></i><div><strong>Not checked yet</strong><span>Scores appear after the first scan.</span></div></li>'}</ul><a class="btn bl big" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a>
 <a class="btn" href="${escapeHtml(isSafePath(listing.slug))}" style="margin-top:10px">Is ${escapeHtml(listing.name)} safe?</a></section></div>
+${listingPermissionLinksHtml(listing)}
 <section class="alts"><div class="sh"><div><h2>Similar tools</h2><p>Ranked by Security Score, then Trust Score</p></div><a class="lk" href="/alternatives/${encodeURIComponent(listing.slug)}">See alternatives <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a></div><div class="g3t">${similar || '<p class="nt2">No similar tools yet.</p>'}</div></section>
 <p class="nt2" style="margin-top:18px">Embed this score: <code>${escapeHtml(badgeEmbedSnippet(origin, listing.slug, listing.name))}</code></p>
 `;
@@ -1244,11 +1247,30 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
   });
 }
 
+/** Crawlable permission-hub links from a scanned listing with known evidence. */
+function listingPermissionLinksHtml(listing: Listing): string {
+  if (!listingsWithPermissionEvidence([listing]).length) return '';
+  const cats = listing.categories
+    .filter((c) => c && c !== 'other')
+    .slice(0, 3)
+    .map(
+      (c) =>
+        `<a href="${escapeHtml(categoryPermissionsPath(c))}">${escapeHtml(categoryDisplayName(c))} permissions</a>`,
+    );
+  const tags = permissionTagsForListing(listing)
+    .slice(0, 4)
+    .map((tag) => `<a href="${escapeHtml(permissionTagPath(tag))}">${escapeHtml(tag)}</a>`);
+  const bits = [...cats, ...tags];
+  if (!bits.length) return '';
+  return `<p class="nt2">Permission hubs: ${bits.join(' · ')}</p>`;
+}
+
 /** Short FAQ-style answer page at /is-<slug>-safe (real scores + evidence only). */
 export function renderIsSafePage(origin: string, listing: Listing, pool: Listing[]): string {
   const answer = safetyAnswerSentence(listing);
   const path = isSafePath(listing.slug);
-  const indexable = isIsSafeIndexable(listing);
+  void isIsSafeIndexable;
+  const safetyPath = `/tools/${listing.slug}/safety`;
   const report = listing.trust;
   const findings = (report?.checks ?? [])
     .filter((c) => c.summary && c.status !== 'skip')
@@ -1286,12 +1308,14 @@ ${masthead({
   const base = origin.replace(/\/$/, '');
   return layout({
     title: `Is ${listing.name} safe? | AIskimo`,
-    description: answer,
+    description: `${listing.name}: AIskimo check-level findings for install decisions. See the full safety report.`,
     path,
     origin,
     body,
     active: 'listing',
-    noindex: !indexable,
+    noindex: true,
+    machineReadable: false,
+    canonicalPath: safetyPath,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: listing.name, path: `/l/${listing.slug}` },
@@ -1340,13 +1364,30 @@ export function renderComparePage(
   pool: Listing[] = [],
 ): string {
   const path = comparePath(a.slug, b.slug);
-  const indexable = isCompareIndexable(a, b);
+  const indexable =
+    isCompareIndexable(a, b) && (pool.length === 0 || isAllowedComparePair(a, b, pool));
   const shared = a.categories.filter((c) => b.categories.includes(c));
   const sharedHtml = shared
     .map((c) => `<a href="/category/${encodeURIComponent(c)}">${escapeHtml(categoryDisplayName(c))}</a>`)
     .join(' · ');
-  const moreCompares = findAlternatives(a, pool, 3)
-    .filter((p) => p.slug !== b.slug)
+  const checkRows = [...new Set([
+    ...(a.trust?.checks ?? []).map((c) => c.id),
+    ...(b.trust?.checks ?? []).map((c) => c.id),
+  ])]
+    .map((id) => {
+      const left = a.trust?.checks?.find((c) => c.id === id);
+      const right = b.trust?.checks?.find((c) => c.id === id);
+      const title = CHECK_TITLES[id] || id;
+      return `<li><strong>${escapeHtml(title)}</strong> — ${escapeHtml(a.name)}: ${escapeHtml(left ? displayCheckSummary(left) : 'No result stored.')} · ${escapeHtml(b.name)}: ${escapeHtml(right ? displayCheckSummary(right) : 'No result stored.')}</li>`;
+    })
+    .join('');
+  const moreCompares = findAlternatives(a, pool, 8)
+    .filter(
+      (p) =>
+        p.slug !== b.slug &&
+        isCompareIndexable(a, p) &&
+        (pool.length === 0 || isAllowedComparePair(a, p, pool)),
+    )
     .slice(0, 2)
     .map(
       (p) =>
@@ -1373,6 +1414,7 @@ ${masthead({
 })}
 <div class="list" style="margin-top:18px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">${row(a)}${row(b)}</div>
 ${sharedHtml ? `<p class="muted" style="margin-top:18px">Shared categories: ${sharedHtml}</p>` : ''}
+<section class="section"><h2>Check by check</h2><ul class="limitations">${checkRows || '<li>No stored checks yet.</li>'}</ul></section>
 ${moreCompares ? `<section class="section"><h2>Related comparisons</h2><ul class="limitations">${moreCompares}</ul></section>` : ''}
 `;
   return layout({
@@ -1383,6 +1425,7 @@ ${moreCompares ? `<section class="section"><h2>Related comparisons</h2><ul class
     body,
     active: 'home',
     noindex: !indexable,
+    machineReadable: false,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: a.name, path: `/l/${a.slug}` },
@@ -1396,13 +1439,22 @@ export function renderCategoryPermissionsPage(
   origin: string,
   category: string,
   pool: Listing[],
+  opts?: { page?: number; pageSize?: number },
 ): string {
-  const path = categoryPermissionsPath(category);
+  const page = opts?.page ?? 1;
+  const pageSize = opts?.pageSize ?? DIRECTORY_PAGE_SIZE;
+  const path = categoryPermissionsPath(category, page);
   const display = categoryDisplayName(category);
-  const rows = listingsWithPermissionEvidence(pool)
+  const allRows = listingsWithPermissionEvidence(pool)
     .filter((l) => l.categories.includes(category))
     .sort((x, y) => (y.trust?.security.score ?? -1) - (x.trust?.security.score ?? -1));
   const indexable = isCategoryPermissionsIndexable(category, pool);
+  const rows = paginateSlice(allRows, page, pageSize);
+  const tagLinks = [...new Set(allRows.flatMap((l) => permissionTagsForListing(l)))]
+    .filter((tag) => isPermissionTagIndexable(tag, pool))
+    .slice(0, 12)
+    .map((tag) => `<a href="${escapeHtml(permissionTagPath(tag))}">${escapeHtml(tag)}</a>`)
+    .join(' · ');
   const list = rows
     .map((l) => {
       const check = l.trust?.checks?.find((c) => c.id === 'permissions');
@@ -1417,12 +1469,19 @@ export function renderCategoryPermissionsPage(
 ${masthead({
   kicker: 'Permissions · AIskimo',
   title: `${display} permissions`,
-  lede: `S3 permission findings for ${display} listings with real scan evidence. Thin hubs stay noindex.`,
+  lede: `${allRows.length} scanned ${display} listings with known permission evidence. Thin hubs stay noindex.`,
   actions: `<a class="btn-ghost" href="/category/${encodeURIComponent(category)}">Back to ${escapeHtml(display)}</a>`,
 })}
+${tagLinks ? `<p class="muted">Related tags: ${tagLinks}</p>` : ''}
 <section class="section">
-  <h2>${rows.length} listings with permission evidence</h2>
+  <h2>${allRows.length} listings with permission evidence</h2>
   <ul class="limitations">${list || '<li>No permission evidence in this category yet.</li>'}</ul>
+  ${paginationNav({
+    page,
+    total: allRows.length,
+    pageSize,
+    hrefForPage: (p) => categoryPermissionsPath(category, p),
+  })}
 </section>
 `;
   return layout({
@@ -1432,22 +1491,40 @@ ${masthead({
     origin,
     body,
     active: category === 'mcp' ? 'mcp' : 'home',
-    noindex: !indexable,
+    noindex: !indexable || page > 1,
+    machineReadable: false,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: display, path: `/category/${category}` },
-      { name: 'Permissions', path },
+      { name: 'Permissions', path: categoryPermissionsPath(category, 1) },
+      ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
     ],
     jsonLd: itemListJsonLd(origin, `${display} permissions`, path, rows),
   });
 }
 
-export function renderPermissionTagPage(origin: string, tag: string, pool: Listing[]): string {
-  const path = permissionTagPath(tag);
-  const rows = listingsForPermissionTag(pool, tag).sort(
+export function renderPermissionTagPage(
+  origin: string,
+  tag: string,
+  pool: Listing[],
+  opts?: { page?: number; pageSize?: number },
+): string {
+  const page = opts?.page ?? 1;
+  const pageSize = opts?.pageSize ?? DIRECTORY_PAGE_SIZE;
+  const path = permissionTagPath(tag, page);
+  const allRows = listingsForPermissionTag(pool, tag).sort(
     (x, y) => (y.trust?.security.score ?? -1) - (x.trust?.security.score ?? -1),
   );
   const indexable = isPermissionTagIndexable(tag, pool);
+  const rows = paginateSlice(allRows, page, pageSize);
+  const catLinks = [...new Set(allRows.flatMap((l) => l.categories))]
+    .filter((c) => isCategoryPermissionsIndexable(c, pool))
+    .slice(0, 8)
+    .map(
+      (c) =>
+        `<a href="${escapeHtml(categoryPermissionsPath(c))}">${escapeHtml(categoryDisplayName(c))}</a>`,
+    )
+    .join(' · ');
   const list = rows
     .map((l) => {
       const cats = l.categories
@@ -1464,11 +1541,18 @@ export function renderPermissionTagPage(origin: string, tag: string, pool: Listi
 ${masthead({
   kicker: 'Permission tag · AIskimo',
   title: `Tools mentioning ${tag}`,
-  lede: `Listings whose S3 permission evidence references ${tag}. Built only from scan evidence.`,
+  lede: `Scanned listings whose permission evidence references ${tag}. Built only from scan evidence.`,
 })}
+${catLinks ? `<p class="muted">Category hubs: ${catLinks}</p>` : ''}
 <section class="section">
-  <h2>${rows.length} listings</h2>
+  <h2>${allRows.length} listings</h2>
   <ul class="limitations">${list || '<li>No listings with this permission tag yet.</li>'}</ul>
+  ${paginationNav({
+    page,
+    total: allRows.length,
+    pageSize,
+    hrefForPage: (p) => permissionTagPath(tag, p),
+  })}
 </section>
 `;
   return layout({
@@ -1478,11 +1562,13 @@ ${masthead({
     origin,
     body,
     active: 'home',
-    noindex: !indexable,
+    noindex: !indexable || page > 1,
+    machineReadable: false,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Permissions', path: '/category/mcp/permissions' },
-      { name: tag, path },
+      { name: tag, path: permissionTagPath(tag, 1) },
+      ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
     ],
     jsonLd: itemListJsonLd(origin, `Permission: ${tag}`, path, rows),
   });
@@ -1552,6 +1638,7 @@ export function renderCategory(
   const body = `
 <a class="bk" href="/directory"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Directory</a>
 <header class="tp"><div><p class="eye">CATEGORY</p><h1>${escapeHtml(display)}</h1><p class="sub">${total.toLocaleString('en-US')} listings in this category, ranked by Trust Score, then Security Score. Tools with limited evidence come last.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}</p></div></header>
+${page <= 1 ? `<p class="nt2"><a href="${escapeHtml(categoryPermissionsPath(category))}">${escapeHtml(display)} permissions hub</a> — scanned listings with known permission evidence.</p>` : ''}
 ${typeFilterPills()}
 <p class="cnt" data-cnt aria-live="polite">${escapeHtml(range)}</p>
 <div class="ug">${tiles || '<p class="nt2">No tools in this category yet.</p>'}</div>

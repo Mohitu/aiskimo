@@ -159,6 +159,10 @@ import {
   safetyAnswerSentence,
 } from '../../src/ssr/pages';
 import {
+  comparePath,
+  isAllowedComparePair,
+  listingsForPermissionTag,
+  listingsWithPermissionEvidence,
   parseCategoryPermissionsPath,
   parseComparePath,
   parseIsSafePath,
@@ -1891,6 +1895,16 @@ export default {
 
         const compareSlugs = !isSeoTwinPath ? parseComparePath(path) : null;
         if (compareSlugs) {
+          if (compareSlugs.a === compareSlugs.b) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const canonicalCompare = comparePath(compareSlugs.a, compareSlugs.b);
+          if (path !== canonicalCompare) {
+            await logRequest(env, req, path, 301, 'ssr');
+            return secure(Response.redirect(`${pub}${canonicalCompare}`, 301));
+          }
           const left = await getBySlug(sql!, compareSlugs.a);
           const right = await getBySlug(sql!, compareSlugs.b);
           if (
@@ -1903,8 +1917,13 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await altsPeerPoolForListing(env, sql!, left);
-          const body = renderComparePage(pub, left, right, pool);
+          const catalogue = await getPublishedCatalogue(sql!);
+          if (!isAllowedComparePair(left, right, catalogue)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const body = renderComparePage(pub, left, right, catalogue);
           const res = page(body, 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
@@ -1912,8 +1931,17 @@ export default {
 
         const permTag = !isSeoTwinPath ? parsePermissionTagPath(path) : null;
         if (permTag) {
-          const pool = await listPublished(sql!, 2000);
-          const body = renderPermissionTagPage(pub, permTag, pool);
+          const pool = await getPublishedCatalogue(sql!);
+          const matched = listingsForPermissionTag(pool, permTag.tag).length;
+          if (matched > 0 && !isPageInRange(permTag.page, matched, DIRECTORY_PAGE_SIZE)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const body = renderPermissionTagPage(pub, permTag.tag, pool, {
+            page: permTag.page,
+            pageSize: DIRECTORY_PAGE_SIZE,
+          });
           const res = page(body, 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
@@ -1921,15 +1949,24 @@ export default {
 
         const catPerm = !isSeoTwinPath ? parseCategoryPermissionsPath(path) : null;
         if (catPerm) {
-          if (!(LISTING_CATEGORIES as readonly string[]).includes(catPerm)) {
+          if (!(LISTING_CATEGORIES as readonly string[]).includes(catPerm.category)) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await listByCategory(sql!, catPerm, 500);
-          // Include peers outside the category so permission-tag links stay useful.
-          const wide = await listPublished(sql!, 2000);
-          const body = renderCategoryPermissionsPage(pub, catPerm, wide.length ? wide : pool);
+          const wide = await getPublishedCatalogue(sql!);
+          const matched = listingsWithPermissionEvidence(wide).filter((l) =>
+            l.categories.includes(catPerm.category),
+          ).length;
+          if (matched > 0 && !isPageInRange(catPerm.page, matched, DIRECTORY_PAGE_SIZE)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const body = renderCategoryPermissionsPage(pub, catPerm.category, wide, {
+            page: catPerm.page,
+            pageSize: DIRECTORY_PAGE_SIZE,
+          });
           const res = page(body, 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);

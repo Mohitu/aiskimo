@@ -174,6 +174,8 @@ export function layout(opts: {
   /** Optional right-rail HTML (desktop only), matching RightRail card chrome. */
   rightRail?: string;
   noindex?: boolean;
+  /** Override canonical path (e.g. consolidate is-safe pages onto the safety report URL). */
+  canonicalPath?: string;
   breadcrumbs?: Array<{ name: string; path: string }>;
   /**
    * When true (default for non-root paths), advertise path.md / path.json alternates.
@@ -196,7 +198,7 @@ export function layout(opts: {
   mainClass?: string;
 }): string {
   const origin = opts.origin.replace(/\/$/, '');
-  const canonical = `${origin}${opts.path}`;
+  const canonical = `${origin}${opts.canonicalPath ?? opts.path}`;
   const logoSrc = `${origin}/aiskimo-logo.png`;
   const ogImage = `${origin}/og-share.png`;
   const pageTitle = clipTitle(opts.title, 60);

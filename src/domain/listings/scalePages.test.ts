@@ -40,7 +40,11 @@ function listing(
   };
 }
 
-function scored(label: DualTrustReport['label'], score: number): DualTrustReport {
+function scored(
+  label: DualTrustReport['label'],
+  score: number,
+  permStatus: 'pass' | 'warn' | 'fail' = 'warn',
+): DualTrustReport {
   const base = emptyReport('2026-12-31T00:00:00.000Z');
   return {
     ...base,
@@ -75,9 +79,12 @@ function scored(label: DualTrustReport['label'], score: number): DualTrustReport
       {
         id: 'permissions',
         pillar: 'security',
-        status: 'warn',
-        summary: 'MCP manifest declares shell tool.',
-        evidence: { risky: ['shell'], toolNames: ['shell_exec'] },
+        status: permStatus,
+        summary: permStatus === 'pass' ? 'Clean permissions.' : 'MCP manifest declares shell tool.',
+        evidence:
+          permStatus === 'pass'
+            ? { risky: [] }
+            : { risky: ['shell'], toolNames: ['shell_exec'] },
         points: 10,
         maxPoints: 20,
         scoringNote: 'warn',
@@ -107,36 +114,37 @@ describe('scale page paths', () => {
 });
 
 describe('scale indexability', () => {
-  it('requires real facts before indexing is-safe pages', () => {
+  it('consolidates is-safe pages onto the safety URL', () => {
     const thin = listing('thin');
     expect(isSafeFactCount(thin)).toBeLessThan(SCALE_MIN_FACTS);
     expect(isIsSafeIndexable(thin)).toBe(false);
 
     const rich = listing('rich', scored('good', 72));
-    expect(isSafeFactCount(rich)).toBeGreaterThanOrEqual(SCALE_MIN_FACTS);
-    expect(isIsSafeIndexable(rich)).toBe(true);
+    expect(isIsSafeIndexable(rich)).toBe(false);
   });
 
-  it('builds compare pairs from top peers and renders FAQ JSON-LD', () => {
-    const a = listing('alpha', scored('strong', 88));
-    const b = listing('beta', scored('good', 70));
-    const c = listing('gamma', scored('caution', 55));
+  it('builds compare pairs from top peers and renders check-by-check rows', () => {
+    const a = listing('alpha', scored('strong', 88, 'pass'));
+    const b = listing('beta', scored('good', 70, 'warn'));
+    const c = listing('gamma', scored('caution', 55, 'pass'));
     expect(isCompareIndexable(a, b)).toBe(true);
     const pairs = buildComparePairs([a, b, c], { peerLimit: 10, softCap: 100 });
     expect(pairs.some((p) => p.a === 'alpha' && p.b === 'beta')).toBe(true);
 
     const html = renderIsSafePage('https://aiskimo.com', a, [a, b, c]);
-    expect(html).toContain('FAQPage');
+    expect(html).toContain('noindex');
+    expect(html).toContain('rel="canonical" href="https://aiskimo.com/tools/alpha/safety"');
     expect(html).toContain('Is alpha safe?');
     expect(html).toContain('/tools/alpha/safety');
 
     const compare = renderComparePage('https://aiskimo.com', a, b, [a, b, c]);
     expect(compare).toContain('alpha vs beta');
+    expect(compare).toContain('Check by check');
     expect(compare).toContain('Security');
 
-    expect(permissionTagsForListing(a)).toContain('shell');
+    expect(permissionTagsForListing(b)).toContain('shell');
     const counts = countScalePages([a, b, c], ['mcp']);
-    expect(counts.isSafe).toBe(3);
+    expect(counts.isSafe).toBe(0);
     expect(counts.compare).toBeGreaterThan(0);
   });
 });
