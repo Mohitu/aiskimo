@@ -69,6 +69,9 @@ import {
 import {
   buildThreatGaugeSnapshot,
   fetchPublicAiCves,
+  gaugeArchiveIndexPath,
+  gaugeChangeCount,
+  listIndexableGaugeDayKeys,
   loadThreatGaugeSnapshot,
   parseGaugeDayPath,
   storeThreatGaugeSnapshot,
@@ -164,6 +167,7 @@ import {
   renderScaffoldPage,
   renderSubmit,
   renderTerms,
+  renderGaugeArchiveIndex,
   renderThreatGaugePage,
   safetyAnswerSentence,
 } from '../../src/ssr/pages';
@@ -555,8 +559,10 @@ export default {
           const kv = asCacheKv(env.AISKIMO_CACHE);
           if (!kv) return { skipped: true, reason: 'no_kv' };
           const listings = await getPublishedCatalogue(sql);
-          const publicCves = await fetchPublicAiCves({ limit: 8 });
-          const snapshot = buildThreatGaugeSnapshot(listings, { publicCves });
+          const { cves: publicCves, failed: publicCvesFailed } = await fetchPublicAiCves({
+            limit: 8,
+          });
+          const snapshot = buildThreatGaugeSnapshot(listings, { publicCves, publicCvesFailed });
           const stored = await storeThreatGaugeSnapshot(kv, snapshot);
           return {
             ...stored,
@@ -710,6 +716,7 @@ export default {
         path === '/security-skills' ||
         path === '/checked' ||
         path === '/threat-gauge' ||
+        path === '/gauge' ||
         path.startsWith('/gauge/') ||
         path === '/check' ||
         (path.endsWith('.md') && !path.startsWith('/.well-known/')) ||
@@ -2422,6 +2429,21 @@ export default {
           }
         }
 
+        if (path === gaugeArchiveIndexPath()) {
+          const kv = asCacheKv(env.AISKIMO_CACHE);
+          const dayKeys = await listIndexableGaugeDayKeys(kv, { limit: 366 });
+          const days: Array<{ dayKey: string; changeCount: number }> = [];
+          for (const dayKey of dayKeys) {
+            const snap = await loadThreatGaugeSnapshot(kv, dayKey);
+            if (!snap) continue;
+            days.push({ dayKey, changeCount: gaugeChangeCount(snap) });
+          }
+          const body = renderGaugeArchiveIndex(pub, days);
+          const res = page(body, 200, 3600);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
         if (path === '/threat-gauge' || parseGaugeDayPath(path)) {
           const dayKey = parseGaugeDayPath(path) || undefined;
           const kv = asCacheKv(env.AISKIMO_CACHE);
@@ -2437,7 +2459,17 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const body = renderThreatGaugePage(pub, snapshot, { dayKey });
+          let prevDay: string | null = null;
+          let nextDay: string | null = null;
+          if (dayKey) {
+            const dayKeys = await listIndexableGaugeDayKeys(kv, { limit: 366 });
+            const idx = dayKeys.indexOf(dayKey);
+            if (idx >= 0) {
+              nextDay = dayKeys[idx - 1] ?? null;
+              prevDay = dayKeys[idx + 1] ?? null;
+            }
+          }
+          const body = renderThreatGaugePage(pub, snapshot, { dayKey, prevDay, nextDay });
           const res = page(body, 200, dayKey ? 3600 : 300);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);

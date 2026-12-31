@@ -40,9 +40,101 @@ export type ThreatGaugeSnapshot = {
   newlyCaution: GaugeListingRef[];
   newlyHighConcern: GaugeListingRef[];
   advisories: GaugeAdvisory[];
+  /** Uncapped counts (display lists may be sliced). */
+  newToolsTotal?: number;
+  newlyCautionTotal?: number;
+  newlyHighConcernTotal?: number;
+  advisoriesTotal?: number;
+  /** true when NVD fetch failed (distinct from an empty successful feed). */
+  publicCvesFailed?: boolean;
   /** Optional public-feed CVE hits (keyword filter); may be empty offline. */
   publicCves: Array<{ id: string; summary: string; url: string }>;
 };
+
+/** Archive index (crawlable hub for daily gauges). */
+export function gaugeArchiveIndexPath(): string {
+  return '/gauge';
+}
+
+/** True when dayKey is a completed UTC day (strictly before today). */
+export function isGaugeDayComplete(dayKey: string, now = new Date()): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return false;
+  return dayKey < gaugeDayKey(now);
+}
+
+/**
+ * Uncapped meaningful-change count for archive indexability.
+ * Standing advisory inventory is excluded — only catalogue movement counts.
+ */
+export function gaugeChangeCount(snapshot: ThreatGaugeSnapshot): number {
+  return (
+    (snapshot.newToolsTotal ?? snapshot.newTools.length) +
+    (snapshot.newlyCautionTotal ?? snapshot.newlyCaution.length) +
+    (snapshot.newlyHighConcernTotal ?? snapshot.newlyHighConcern.length)
+  );
+}
+
+function mergeGaugeRefs(
+  a: GaugeListingRef[],
+  b: GaugeListingRef[],
+): GaugeListingRef[] {
+  const map = new Map<string, GaugeListingRef>();
+  for (const row of [...a, ...b]) map.set(row.slug, row);
+  return [...map.values()].sort((x, y) => x.name.localeCompare(y.name));
+}
+
+function mergeAdvisories(a: GaugeAdvisory[], b: GaugeAdvisory[]): GaugeAdvisory[] {
+  const map = new Map<string, GaugeAdvisory>();
+  for (const row of [...a, ...b]) map.set(`${row.slug}|${row.summary}`, row);
+  return [...map.values()];
+}
+
+/** Merge an hourly snapshot into the day's accumulator (keeps earlier UTC-day events). */
+export function mergeGaugeDaySnapshot(
+  previous: ThreatGaugeSnapshot | null,
+  current: ThreatGaugeSnapshot,
+): ThreatGaugeSnapshot {
+  if (!previous || previous.dayKey !== current.dayKey) return current;
+  const newTools = mergeGaugeRefs(previous.newTools, current.newTools);
+  const newlyCaution = mergeGaugeRefs(previous.newlyCaution, current.newlyCaution);
+  const newlyHighConcern = mergeGaugeRefs(previous.newlyHighConcern, current.newlyHighConcern);
+  const advisories = mergeAdvisories(previous.advisories, current.advisories);
+  return {
+    ...current,
+    newTools: newTools.slice(0, 40),
+    newlyCaution: newlyCaution.slice(0, 40),
+    newlyHighConcern: newlyHighConcern.slice(0, 40),
+    advisories: advisories.slice(0, 40),
+    newToolsTotal: Math.max(previous.newToolsTotal ?? 0, current.newToolsTotal ?? 0, newTools.length),
+    newlyCautionTotal: Math.max(
+      previous.newlyCautionTotal ?? 0,
+      current.newlyCautionTotal ?? 0,
+      newlyCaution.length,
+    ),
+    newlyHighConcernTotal: Math.max(
+      previous.newlyHighConcernTotal ?? 0,
+      current.newlyHighConcernTotal ?? 0,
+      newlyHighConcern.length,
+    ),
+    advisoriesTotal: Math.max(
+      previous.advisoriesTotal ?? 0,
+      current.advisoriesTotal ?? 0,
+      advisories.length,
+    ),
+  };
+}
+
+/**
+ * Index daily archives only when the UTC day is complete and the snapshot
+ * records meaningful catalogue movement (new tools, label moves, or advisories).
+ */
+export function isGaugeArchiveIndexable(
+  snapshot: ThreatGaugeSnapshot,
+  now = new Date(),
+): boolean {
+  if (!isGaugeDayComplete(snapshot.dayKey, now)) return false;
+  return gaugeChangeCount(snapshot) > 0;
+}
 
 export function gaugeDayKey(d = new Date()): string {
   return d.toISOString().slice(0, 10);
@@ -103,7 +195,11 @@ export function advisoriesFromListing(listing: Listing): GaugeAdvisory[] {
 
 export function buildThreatGaugeSnapshot(
   listings: Listing[],
-  opts: { now?: Date; publicCves?: ThreatGaugeSnapshot['publicCves'] } = {},
+  opts: {
+    now?: Date;
+    publicCves?: ThreatGaugeSnapshot['publicCves'];
+    publicCvesFailed?: boolean;
+  } = {},
 ): ThreatGaugeSnapshot {
   const now = opts.now ?? new Date();
   const published = listings.filter((l) => l.status === 'published');
@@ -138,15 +234,23 @@ export function buildThreatGaugeSnapshot(
   }
 
   const byName = (a: GaugeListingRef, b: GaugeListingRef) => a.name.localeCompare(b.name);
+  const sortedNew = newTools.sort(byName);
+  const sortedCaution = newlyCaution.sort(byName);
+  const sortedHigh = newlyHighConcern.sort(byName);
   return {
     builtAt: now.toISOString(),
     hourKey: gaugeHourKey(now),
     dayKey: gaugeDayKey(now),
     totals,
-    newTools: newTools.sort(byName).slice(0, 40),
-    newlyCaution: newlyCaution.sort(byName).slice(0, 40),
-    newlyHighConcern: newlyHighConcern.sort(byName).slice(0, 40),
+    newTools: sortedNew.slice(0, 40),
+    newlyCaution: sortedCaution.slice(0, 40),
+    newlyHighConcern: sortedHigh.slice(0, 40),
     advisories: advisories.slice(0, 40),
+    newToolsTotal: sortedNew.length,
+    newlyCautionTotal: sortedCaution.length,
+    newlyHighConcernTotal: sortedHigh.length,
+    advisoriesTotal: advisories.length,
+    publicCvesFailed: opts.publicCvesFailed === true,
     publicCves: (opts.publicCves ?? []).slice(0, 20),
   };
 }
@@ -155,12 +259,15 @@ export async function storeThreatGaugeSnapshot(
   kv: CacheKv,
   snapshot: ThreatGaugeSnapshot,
 ): Promise<{ currentKey: string; dayKey: string }> {
-  const body = JSON.stringify(snapshot);
-  await kv.put(GAUGE_CURRENT_KEY, body, {
+  const previous = await loadThreatGaugeSnapshot(kv, snapshot.dayKey);
+  const daySnapshot = mergeGaugeDaySnapshot(previous, snapshot);
+  const currentBody = JSON.stringify(snapshot);
+  const dayBody = JSON.stringify(daySnapshot);
+  await kv.put(GAUGE_CURRENT_KEY, currentBody, {
     metadata: { builtAt: snapshot.builtAt, dayKey: snapshot.dayKey },
   });
-  await kv.put(`${GAUGE_DAY_PREFIX}${snapshot.dayKey}`, body, {
-    metadata: { builtAt: snapshot.builtAt, dayKey: snapshot.dayKey },
+  await kv.put(`${GAUGE_DAY_PREFIX}${snapshot.dayKey}`, dayBody, {
+    metadata: { builtAt: daySnapshot.builtAt, dayKey: daySnapshot.dayKey },
   });
   return { currentKey: GAUGE_CURRENT_KEY, dayKey: `${GAUGE_DAY_PREFIX}${snapshot.dayKey}` };
 }
@@ -180,21 +287,63 @@ export async function loadThreatGaugeSnapshot(
   }
 }
 
+/** List archived gauge day keys (YYYY-MM-DD) from KV, newest first. Follows list cursors. */
+export async function listGaugeDayKeys(
+  kv: CacheKv | undefined,
+  opts: { limit?: number } = {},
+): Promise<string[]> {
+  if (!kv?.list) return [];
+  const limit = Math.min(Math.max(opts.limit ?? 90, 1), 366);
+  const days: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const listed = await kv.list({ prefix: GAUGE_DAY_PREFIX, cursor, limit: 1000 });
+    for (const k of listed.keys) {
+      const d = k.name.slice(GAUGE_DAY_PREFIX.length);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) days.push(d);
+    }
+    cursor = listed.list_complete === false ? listed.cursor : undefined;
+  } while (cursor);
+  days.sort((a, b) => b.localeCompare(a));
+  return days.slice(0, limit);
+}
+
+/** Load indexable completed archive days (newest first). */
+export async function listIndexableGaugeDayKeys(
+  kv: CacheKv | undefined,
+  opts: { limit?: number; now?: Date } = {},
+): Promise<string[]> {
+  const days = await listGaugeDayKeys(kv, { limit: opts.limit ?? 366 });
+  const now = opts.now ?? new Date();
+  const out: string[] = [];
+  for (const day of days) {
+    const snap = await loadThreatGaugeSnapshot(kv, day);
+    if (snap && isGaugeArchiveIndexable(snap, now)) out.push(day);
+  }
+  return out;
+}
+
 /**
  * Lightweight public CVE glance from NVD recent CVE API (keyword filter).
  * Failures return [] — gauge still works from catalogue evidence.
  */
 export async function fetchPublicAiCves(
-  opts: { fetchImpl?: typeof fetch; limit?: number } = {},
-): Promise<ThreatGaugeSnapshot['publicCves']> {
+  opts: { fetchImpl?: typeof fetch; limit?: number; now?: Date } = {},
+): Promise<{ cves: ThreatGaugeSnapshot['publicCves']; failed: boolean }> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const limit = opts.limit ?? 8;
+  const now = opts.now ?? new Date();
+  const start = new Date(now.getTime() - 7 * 24 * 3600_000);
+  const fmt = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, '.000');
   try {
-    const url = `https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=artificial%20intelligence&resultsPerPage=${limit}`;
+    const url =
+      `https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=artificial%20intelligence` +
+      `&resultsPerPage=${limit}&pubStartDate=${encodeURIComponent(fmt(start))}` +
+      `&pubEndDate=${encodeURIComponent(fmt(now))}`;
     const res = await fetchImpl(url, {
       headers: { accept: 'application/json', 'user-agent': 'AIskimoGauge/1 (+https://aiskimo.com)' },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { cves: [], failed: true };
     const json = (await res.json()) as {
       vulnerabilities?: Array<{
         cve?: {
@@ -217,9 +366,9 @@ export async function fetchPublicAiCves(
       out.push({ id, summary: desc.slice(0, 220), url: ref });
       if (out.length >= limit) break;
     }
-    return out;
+    return { cves: out, failed: false };
   } catch {
-    return [];
+    return { cves: [], failed: true };
   }
 }
 

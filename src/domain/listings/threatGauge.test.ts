@@ -75,5 +75,10 @@ describe('threat gauge', () => {
     expect(html).toContain('AI threat gauge');
     expect(html).toContain('Newly Caution');
     expect(html).toContain('CVE-2026-1');
+    expect(html).toContain('rel="canonical" href="https://aiskimo.com/threat-gauge"');
+    expect(html).not.toContain('rel="canonical" href="https://aiskimo.com/gauge/');
+
+    const archive = renderThreatGaugePage('https://aiskimo.com', snap, { dayKey: snap.dayKey });
+    expect(archive).toContain('noindex');
   });
 });

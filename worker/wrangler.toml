@@ -48,6 +48,7 @@ run_worker_first = [
   "/security-skills",
   "/checked",
   "/threat-gauge",
+  "/gauge",
   "/gauge/*",
   "/check",
   "/sitemap.xml",

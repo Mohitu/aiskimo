@@ -37,7 +37,9 @@ import {
   permissionTagsForListing,
 } from '@/domain/listings/scalePages';
 import {
+  gaugeArchiveIndexPath,
   gaugeDayPath,
+  isGaugeArchiveIndexable,
   type ThreatGaugeSnapshot,
 } from '@/domain/listings/threatGauge';
 import {
@@ -2059,22 +2061,47 @@ function gaugeListHtml(
 export function renderThreatGaugePage(
   origin: string,
   snapshot: ThreatGaugeSnapshot | null,
-  opts?: { dayKey?: string },
+  opts?: { dayKey?: string; prevDay?: string | null; nextDay?: string | null },
 ): string {
-  const dayKey = opts?.dayKey || snapshot?.dayKey;
+  // Live page keeps its own path even when the snapshot carries a dayKey.
+  const isArchive = Boolean(opts?.dayKey);
+  const dayKey = isArchive ? opts!.dayKey! : undefined;
   const path = dayKey ? gaugeDayPath(dayKey) : '/threat-gauge';
   const built = snapshot?.builtAt
     ? formatHumanDate(snapshot.builtAt)
     : 'Not built yet';
   const t = snapshot?.totals;
+  const newTotal = snapshot?.newToolsTotal ?? snapshot?.newTools.length ?? 0;
+  const cautionTotal = snapshot?.newlyCautionTotal ?? snapshot?.newlyCaution.length ?? 0;
+  const highTotal = snapshot?.newlyHighConcernTotal ?? snapshot?.newlyHighConcern.length ?? 0;
+  const archiveIndexable = snapshot ? isGaugeArchiveIndexable(snapshot) : false;
+  const noindex = isArchive ? !archiveIndexable : false;
+  const navBits = [
+    `<a class="btn-ghost" href="/threat-gauge">Live gauge</a>`,
+    `<a class="btn-ghost" href="${gaugeArchiveIndexPath()}">Archive index</a>`,
+    opts?.prevDay ? `<a class="btn-ghost" href="${escapeHtml(gaugeDayPath(opts.prevDay))}">Previous day</a>` : '',
+    opts?.nextDay ? `<a class="btn-ghost" href="${escapeHtml(gaugeDayPath(opts.nextDay))}">Next day</a>` : '',
+  ]
+    .filter(Boolean)
+    .join('');
+  const cveSection = snapshot?.publicCvesFailed
+    ? `<section class="section"><h2>Public AI-related CVEs</h2><p class="lead">NVD feed unavailable for this snapshot (not an empty result).</p><p class="muted">NVD data is a public keyword glance, not an AIskimo endorsement.</p></section>`
+    : `${gaugeListHtml(
+        'Public AI-related CVEs',
+        (snapshot?.publicCves ?? []).map((c) => ({
+          href: c.url,
+          name: c.id,
+          summary: c.summary,
+        })),
+      )}<p class="muted">NVD rows are keyword hits, not an AIskimo endorsement.</p>`;
   const body = `
 ${masthead({
   kicker: dayKey ? `Gauge archive · ${dayKey}` : 'Threat gauge · hourly',
   title: dayKey ? `AI threat gauge · ${dayKey}` : 'AI threat gauge',
   lede: snapshot
-    ? `Snapshot ${escapeHtml(snapshot.hourKey)} UTC. Published ${t?.published ?? 0}: Strong ${t?.strong ?? 0}, Good ${t?.good ?? 0}, Caution ${t?.caution ?? 0}, High concern ${t?.highConcern ?? 0}. Last built ${escapeHtml(built)}.`
+    ? `Snapshot ${escapeHtml(snapshot.hourKey)} UTC. Published ${t?.published ?? 0}: Strong ${t?.strong ?? 0}, Good ${t?.good ?? 0}, Caution ${t?.caution ?? 0}, High concern ${t?.highConcern ?? 0}. Last built ${escapeHtml(built)}. Changes: ${newTotal} new, ${highTotal} newly High concern, ${cautionTotal} newly Caution.`
     : 'No gauge snapshot in cache yet. The hourly cron writes new-tools, Caution/High concern moves, and advisory evidence into KV.',
-  actions: `<a class="btn-ghost" href="/checked">Checked listings</a><a class="btn-ghost" href="/methodology">Methodology</a>${dayKey ? `<a class="btn-ghost" href="/threat-gauge">Live gauge</a>` : ''}`,
+  actions: `<a class="btn-ghost" href="/checked">Checked listings</a><a class="btn-ghost" href="/methodology">Methodology</a>${navBits}`,
 })}
 <section class="section">
   <h2>How to read this</h2>
@@ -2096,29 +2123,76 @@ ${gaugeListHtml(
     summary: a.severity ? `${a.severity}: ${a.summary}` : a.summary,
   })),
 )}
-${gaugeListHtml(
-  'Public AI-related CVEs',
-  (snapshot?.publicCves ?? []).map((c) => ({
-    href: c.url,
-    name: c.id,
-    summary: c.summary,
-  })),
-)}
-${dayKey ? '' : `<p class="muted">Daily archive: <a href="${escapeHtml(gaugeDayPath(snapshot?.dayKey || new Date().toISOString().slice(0, 10)))}">${escapeHtml(snapshot?.dayKey || 'today')}</a></p>`}
+${cveSection}
 `;
   return layout({
     title: dayKey ? `AI threat gauge ${dayKey} | AIskimo` : 'AI threat gauge | AIskimo',
     description: snapshot
-      ? `AIskimo hourly gauge: ${t?.caution ?? 0} Caution, ${t?.highConcern ?? 0} High concern, ${snapshot.newTools.length} new tools in 24h.`
+      ? dayKey
+        ? `AIskimo gauge archive for ${dayKey}: ${cautionTotal} newly Caution, ${highTotal} newly High concern, ${newTotal} new tools.`
+        : `AIskimo live threat gauge: ${t?.caution ?? 0} Caution, ${t?.highConcern ?? 0} High concern, ${newTotal} new tools in 24h.`
       : 'AIskimo hourly AI-tool threat gauge.',
     path,
     origin,
     body,
     active: 'home',
+    noindex,
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Threat gauge', path: '/threat-gauge' },
-      ...(dayKey ? [{ name: dayKey, path }] : []),
+      ...(dayKey
+        ? [
+            { name: 'Archives', path: gaugeArchiveIndexPath() },
+            { name: dayKey, path },
+          ]
+        : []),
+    ],
+  });
+}
+
+/** Crawlable index of completed gauge archive days with previous/next links. */
+export function renderGaugeArchiveIndex(
+  origin: string,
+  days: Array<{ dayKey: string; changeCount: number }>,
+): string {
+  const path = gaugeArchiveIndexPath();
+  const items = days
+    .map((d, i) => {
+      const prev = days[i + 1]?.dayKey;
+      const next = days[i - 1]?.dayKey;
+      const nav = [
+        prev ? `<a href="${escapeHtml(gaugeDayPath(prev))}">Previous</a>` : '',
+        next ? `<a href="${escapeHtml(gaugeDayPath(next))}">Next</a>` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return `<li><a href="${escapeHtml(gaugeDayPath(d.dayKey))}">${escapeHtml(d.dayKey)}</a> — ${d.changeCount} meaningful changes${nav ? ` · ${nav}` : ''}</li>`;
+    })
+    .join('');
+  const body = `
+${masthead({
+  kicker: 'Threat gauge · archives',
+  title: 'AI threat gauge archives',
+  lede: 'Completed UTC days with meaningful catalogue changes. Incomplete or empty days stay out of the index.',
+  actions: `<a class="btn-ghost" href="/threat-gauge">Live gauge</a>`,
+})}
+<section class="section">
+  <h2>Archive days</h2>
+  <ul class="limitations">${items || '<li>No indexable archive days yet.</li>'}</ul>
+</section>
+`;
+  return layout({
+    title: 'AI threat gauge archives | AIskimo',
+    description: 'Index of completed AIskimo threat-gauge archive days with meaningful changes.',
+    path,
+    origin,
+    body,
+    active: 'home',
+    noindex: days.length === 0,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Threat gauge', path: '/threat-gauge' },
+      { name: 'Archives', path },
     ],
   });
 }
