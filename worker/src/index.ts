@@ -5,12 +5,6 @@
 
 import postgres from 'postgres';
 import { LISTING_CATEGORIES, type ListingSubmission, type ReviewLeadSubmission } from '../../src/domain/listings/types';
-import {
-  renderSitemapIndex,
-  renderSitemapXml,
-  sitemapByType,
-  splitSitemapEntries,
-} from '../../src/domain/listings/sitemap';
 import { renderLlmsFullTxt, renderLlmsTxt } from '../../src/domain/listings/llmsTxt';
 import {
   BUILT_WITH_PAGE_SIZE,
@@ -19,6 +13,13 @@ import {
   parsePageParam,
 } from '../../src/domain/listings/pagination';
 import { getPublishedCatalogue } from '../../src/db/catalogueCache';
+import { asCacheKv } from '../../src/domain/listings/cacheKv';
+import { loadPeerPoolForListing } from '../../src/domain/listings/altsCandidateIndex';
+import { rebuildSeoCaches } from '../../src/domain/listings/seoCacheRebuild';
+import {
+  serveSitemapChildFromKv,
+  serveSitemapIndexFromKv,
+} from '../../src/domain/listings/sitemapCache';
 import {
   displayedAlternatives,
   isAlternativesIndexable,
@@ -119,6 +120,11 @@ export interface Env {
   AISKIMO_AE?: {
     writeDataPoint: (data: { blobs?: string[]; doubles?: number[]; indexes?: string[] }) => void;
   };
+  /**
+   * Workers KV for prebuilt sitemaps + alternatives candidate index.
+   * Create the namespace at deploy; request handlers never build sitemaps inline.
+   */
+  AISKIMO_CACHE?: KVNamespace;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -139,8 +145,6 @@ function withSecurity(res: Response, requestHost: string): Response {
 function relativeRedirect(location: string, status: 301 | 308): Response {
   return new Response(null, { status, headers: { Location: location } });
 }
-
-const SITEMAP_CACHE_CONTROL = 'public, s-maxage=3600, stale-while-revalidate=86400, max-age=60';
 
 function isStaticAssetPath(p: string): boolean {
   return /\.(js|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|txt|webmanifest)$/i.test(p)
@@ -364,6 +368,40 @@ async function serveSpa(env: Env, req: Request, opts?: { noindex?: boolean }): P
   return new Response(body, { status: 200, headers });
 }
 
+async function rebuildCachesAfterScan(env: Env, sql: Sql): Promise<void> {
+  const kv = asCacheKv(env.AISKIMO_CACHE);
+  if (!kv) {
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        kind: 'seo_cache_skip',
+        reason: 'AISKIMO_CACHE unbound',
+      }),
+    );
+    return;
+  }
+  const origin = (env.PUBLIC_ORIGIN || 'https://aiskimo.com').replace(/\/$/, '');
+  const listings = await getPublishedCatalogue(sql);
+  const result = await rebuildSeoCaches(kv, origin, listings, [...LISTING_CATEGORIES]);
+  console.log(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      kind: 'seo_cache_rebuild',
+      sitemapKeys: result.sitemap.keys.length,
+      childPaths: result.sitemap.childPaths.length,
+      altsKeys: result.alts.keys.length,
+      categories: result.alts.categories,
+    }),
+  );
+}
+
+/** Peer pool for listing / safety / alternatives: prefer KV index, else catalogue. */
+async function peerPoolForListing(env: Env, sql: Sql, listing: Parameters<typeof loadPeerPoolForListing>[1]) {
+  const fromKv = await loadPeerPoolForListing(asCacheKv(env.AISKIMO_CACHE), listing);
+  if (fromKv) return fromKv;
+  return getPublishedCatalogue(sql);
+}
+
 export default {
   async scheduled(_event: ScheduledEvent, env: Env, _ctx: ExecutionContext): Promise<void> {
     const sql = createSql(env);
@@ -372,7 +410,7 @@ export default {
       console.log(JSON.stringify({ ts: new Date().toISOString(), kind: 'lead_purge', deleted: n }));
       // Methodology cadence: top tier daily / next ~3d / rest ~7d. Without visit
       // metrics we pull stale + due listings frequently with a higher batch size.
-      const rescans = await rescanDueListings(sql, { limit: 120, olderThanDays: 3 });
+      const rescans = await rescanDueListings(sql, { limit: 40, olderThanDays: 3 });
       console.log(
         JSON.stringify({
           ts: new Date().toISOString(),
@@ -380,6 +418,8 @@ export default {
           ...rescans,
         }),
       );
+      // Always refresh sitemap + alts index after purge/rescan (post-scan hook).
+      await rebuildCachesAfterScan(env, sql);
     } finally {
       if (sql.end) await sql.end().catch(() => undefined);
     }
@@ -920,32 +960,9 @@ export default {
       }
 
       if (path === '/sitemap.xml' && method === 'GET') {
-        const cacheKey = new Request(new URL(path, req.url).toString(), req);
-        const cached = await caches.default.match(cacheKey).catch(() => undefined);
-        if (cached) {
-          await logRequest(env, req, path, 200, 'seo_cache');
-          return secure(cached);
-        }
-        const listings = await getPublishedCatalogue(sql!);
-        const parts = sitemapByType(pub, listings, [...LISTING_CATEGORIES]);
-        const childPaths: string[] = [];
-        for (const key of ['resources', 'categories', 'listings'] as const) {
-          const chunks = splitSitemapEntries(parts[key]);
-          if (chunks.length <= 1) childPaths.push(`/sitemaps/${key}.xml`);
-          else {
-            for (let i = 0; i < chunks.length; i++) {
-              childPaths.push(`/sitemaps/${key}-${i + 1}.xml`);
-            }
-          }
-        }
-        const res = new Response(renderSitemapIndex(pub, listings, childPaths), {
-          headers: {
-            'content-type': 'application/xml; charset=utf-8',
-            'cache-control': SITEMAP_CACHE_CONTROL,
-          },
-        });
-        ctx.waitUntil(caches.default.put(cacheKey, res.clone()).catch(() => undefined));
-        await logRequest(env, req, path, 200, 'seo');
+        // Serve prebuilt XML from KV only — never build on the request path (Free-plan CPU).
+        const res = await serveSitemapIndexFromKv(asCacheKv(env.AISKIMO_CACHE), pub, req);
+        await logRequest(env, req, path, res.status, 'seo');
         return secure(res);
       }
 
@@ -953,31 +970,15 @@ export default {
         /^\/sitemaps\/(listings|categories|resources)(?:-(\d+))?\.xml$/,
       );
       if (sitemapChild && method === 'GET') {
-        const cacheKey = new Request(new URL(path, req.url).toString(), req);
-        const cached = await caches.default.match(cacheKey).catch(() => undefined);
-        if (cached) {
-          await logRequest(env, req, path, 200, 'seo_cache');
-          return secure(cached);
-        }
-        const listings = await getPublishedCatalogue(sql!);
-        const parts = sitemapByType(pub, listings, [...LISTING_CATEGORIES]);
-        const key = sitemapChild[1] as keyof typeof parts;
-        const chunks = splitSitemapEntries(parts[key]);
+        const kind = sitemapChild[1] as 'listings' | 'categories' | 'resources';
         const partNum = sitemapChild[2] ? Number(sitemapChild[2]) : 1;
-        const chunk = chunks[partNum - 1];
-        if (!chunk) {
-          const res = new Response('Not found\n', { status: 404 });
-          await logRequest(env, req, path, 404, 'seo');
-          return secure(res);
-        }
-        const res = new Response(renderSitemapXml(chunk), {
-          headers: {
-            'content-type': 'application/xml; charset=utf-8',
-            'cache-control': SITEMAP_CACHE_CONTROL,
-          },
-        });
-        ctx.waitUntil(caches.default.put(cacheKey, res.clone()).catch(() => undefined));
-        await logRequest(env, req, path, 200, 'seo');
+        const res = await serveSitemapChildFromKv(
+          asCacheKv(env.AISKIMO_CACHE),
+          kind,
+          partNum,
+          req,
+        );
+        await logRequest(env, req, path, res.status, 'seo');
         return secure(res);
       }
 
@@ -1266,7 +1267,8 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const res = page(renderListing(pub, listing, await getPublishedCatalogue(sql!)));
+          const pool = await peerPoolForListing(env, sql!, listing);
+          const res = page(renderListing(pub, listing, pool));
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -1279,7 +1281,7 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await getPublishedCatalogue(sql!);
+          const pool = await peerPoolForListing(env, sql!, listing);
           const res = page(renderSafetyPage(pub, listing, pool), 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
@@ -1293,7 +1295,7 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await getPublishedCatalogue(sql!);
+          const pool = await peerPoolForListing(env, sql!, listing);
           const res = page(
             renderAlternatives(pub, listing, pool, {
               noindex: !isAlternativesIndexable(listing, pool),
@@ -1672,7 +1674,7 @@ export default {
               await logRequest(env, req, path, 404, 'seo');
               return secure(res);
             }
-            const pool = await getPublishedCatalogue(sql!);
+            const pool = await peerPoolForListing(env, sql!, listing);
             let lines: string[];
             let canonical: string;
             if (safetyMd) {
@@ -1913,7 +1915,7 @@ export default {
               await logRequest(env, req, path, 404, 'seo');
               return secure(res);
             }
-            const pool = await getPublishedCatalogue(sql!);
+            const pool = await peerPoolForListing(env, sql!, listing);
             let payload: Record<string, unknown>;
             if (safetyJson) {
               payload = {

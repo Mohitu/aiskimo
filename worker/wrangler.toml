@@ -66,9 +66,16 @@ run_worker_first = [
   "/index.html",
 ]
 
-# Lead purge + rescans every 6h (methodology: daily / 3d / 7d tiers)
+# Sitemap + alternatives index rebuild every 30 minutes (also after rescans in the same tick).
+# Lead purge + due rescans run on this schedule too (batch stays small for Free-plan CPU).
 [triggers]
-crons = ["0 */6 * * *"]
+crons = ["*/30 * * * *"]
+
+# Create the namespace at deploy (`wrangler kv namespace create AISKIMO_CACHE`) and replace ids.
+[[kv_namespaces]]
+binding = "AISKIMO_CACHE"
+id = "00000000000000000000000000000000"
+preview_id = "00000000000000000000000000000000"
 
 [vars]
 PUBLIC_ORIGIN = "https://aiskimo.com"
