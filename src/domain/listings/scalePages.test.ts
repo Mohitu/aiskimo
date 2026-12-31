@@ -190,7 +190,7 @@ describe('scale indexability', () => {
     expect(again).toBe(pairs);
   });
 
-  it('links category permission hubs to related permission tags', async () => {
+  it('uses singular MCP server copy on permission hubs', async () => {
     const { renderCategoryPermissionsPage } = await import('@/ssr/pages');
     const a = listing('alpha', scored('strong', 88));
     const pool = [a, listing('beta', scored('good', 70)), listing('gamma', scored('caution', 55))];
@@ -199,7 +199,10 @@ describe('scale indexability', () => {
       pool.push(listing(`hub-${i}`, scored('good', 60 + i)));
     }
     const html = renderCategoryPermissionsPage('https://aiskimo.com', 'mcp', pool);
-    expect(html).toContain('MCP servers permissions');
+    expect(html).toContain('MCP server permissions');
+    expect(html).not.toContain('MCP servers permissions');
+    expect(html).toMatch(/\d+ MCP server listings? with permission-check evidence/);
+    expect(html).not.toContain('MCP servers listings');
     expect(html).toContain('Related tags:');
     expect(html).toContain('/permissions/shell');
   });

@@ -8,6 +8,8 @@ import type { CacheKv } from './cacheKv';
 import { buildAndStoreSitemaps, type SitemapBuildResult } from './sitemapCache';
 import { buildAndStoreAltsCandidateIndex } from './altsCandidateIndex';
 import { buildAndStoreOrderedListIds } from './listOrderedIds';
+import { buildAndStoreComparePairsIndex } from './comparePairsCache';
+import { buildAndStoreTextPages } from './textPageCache';
 import type { SitemapArchiveCounts } from './sitemap';
 import {
   KV_FREE_WRITES_PER_DAY,
@@ -22,6 +24,8 @@ export type SeoCacheRebuildResult = {
   sitemap: SitemapBuildResult;
   alts: { keys: string[]; categories: number; kinds: number; puts: number; skipped: number };
   lists: { keys: string[]; puts: number; skipped: number; lists: number };
+  compare: { keys: string[]; pairs: number; puts: number; skipped: number };
+  text: { keys: string[]; puts: number; skipped: number; llmsFullPages: number };
   /** Total KV puts this run (content + manifest + meta when changed; 0 on no-op). */
   totalPuts: number;
   skipped: number;
@@ -67,6 +71,8 @@ export async function rebuildSeoCaches(
       },
       alts: { keys: [], categories: 0, kinds: 0, puts: 0, skipped: 0 },
       lists: { keys: [], puts: 0, skipped: 0, lists: 0 },
+      compare: { keys: [], pairs: 0, puts: 0, skipped: 0 },
+      text: { keys: [], puts: 0, skipped: 0, llmsFullPages: 0 },
       totalPuts: 0,
       skipped: 0,
       writesToday: opened.meta.writesToday,
@@ -89,6 +95,8 @@ export async function rebuildSeoCaches(
   );
   const alts = await buildAndStoreAltsCandidateIndex(kv, listings, opened.gate);
   const lists = await buildAndStoreOrderedListIds(kv, listings, opened.gate);
+  const compare = await buildAndStoreComparePairsIndex(kv, listings, opened.gate);
+  const text = await buildAndStoreTextPages(kv, origin, listings, opened.gate);
   const fin = await opened.finalize({
     builtAt: sitemap.builtAt,
     childPaths: sitemap.childPaths,
@@ -100,6 +108,8 @@ export async function rebuildSeoCaches(
     sitemap,
     alts,
     lists,
+    compare,
+    text,
     totalPuts: fin.puts,
     skipped: fin.skipped,
     writesToday: fin.writesToday,

@@ -57,7 +57,7 @@ describe('SEO cache rebuild write budget (Round 10b)', () => {
     // https://developers.cloudflare.com/kv/platform/pricing/
     expect(KV_FREE_WRITES_PER_DAY).toBe(1_000);
     expect(SEO_CACHE_WRITE_WARN).toBe(800);
-    expect(SEO_CACHE_MAX_WRITES_PER_REBUILD).toBe(15);
+    expect(SEO_CACHE_MAX_WRITES_PER_REBUILD).toBe(22);
     expect(SEO_REBUILD_DEBOUNCE_MS).toBe(15 * 60 * 1000);
   });
 
@@ -81,7 +81,7 @@ describe('SEO cache rebuild write budget (Round 10b)', () => {
     expect(await kv.get(SEO_META_KEY)).toBe(meta1);
   });
 
-  it('worst-case writes per full rebuild are at most 15 at current size', async () => {
+  it('worst-case writes per full rebuild stay under the Free-plan rebuild ceiling', async () => {
     const kv = createCountingCacheKv();
     // Current preview scale (~1,167 published); scanned-like trust so sitemap grows.
     const listings = Array.from({ length: 1_167 }, (_, i) => listing(i + 1));

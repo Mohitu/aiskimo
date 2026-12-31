@@ -345,6 +345,19 @@ export function buildComparePairs(
   return compareCacheFor(listings, opts).pairs;
 }
 
+/** Pair keys plus per-listing peer slugs for KV persistence. */
+export function buildComparePeersByListing(
+  listings: Listing[],
+  opts: CompareBuildOpts = {},
+): Record<string, string[]> {
+  const byListing = compareCacheFor(listings, opts).byListing;
+  const out: Record<string, string[]> = {};
+  for (const [slug, peers] of byListing) {
+    if (peers.length) out[slug] = peers;
+  }
+  return out;
+}
+
 /** Cached set of `left|right` keys for the allowed compare catalogue. */
 export function allowedComparePairSet(
   pool: Listing[],

@@ -49,6 +49,15 @@ import {
   SEO_REBUILD_DEBOUNCE_MS,
 } from '../../src/domain/listings/seoCacheRebuild';
 import {
+  isAllowedComparePairFromKv,
+  loadComparePeerSlugs,
+} from '../../src/domain/listings/comparePairsCache';
+import {
+  loadHomeHtml,
+  loadLlmsFullTxt,
+  loadLlmsTxt,
+} from '../../src/domain/listings/textPageCache';
+import {
   serveSitemapChildFromKv,
   serveSitemapIndexFromKv,
 } from '../../src/domain/listings/sitemapCache';
@@ -1354,11 +1363,16 @@ export default {
       }
 
       if (path === '/llms.txt' && method === 'GET') {
-        const listings = await getPublishedCatalogue(sql!);
-        const res = new Response(renderLlmsTxt(pub, listings), {
+        const kv = asCacheKv(env.AISKIMO_CACHE);
+        const cached = await loadLlmsTxt(kv);
+        const body =
+          cached ??
+          renderLlmsTxt(pub, await getPublishedCatalogue(sql!));
+        const res = new Response(body, {
           headers: {
             'content-type': 'text/plain; charset=utf-8',
             'cache-control': 'public, max-age=300',
+            ...(cached ? { 'x-aiskimo-cache': 'kv' } : { 'x-aiskimo-cache': 'miss' }),
           },
         });
         await logRequest(env, req, path, 200, 'seo');
@@ -1366,13 +1380,26 @@ export default {
       }
 
       if (path === '/llms-full.txt' && method === 'GET') {
-        const listings = await getPublishedCatalogue(sql!);
         const page = parsePageParam(url.searchParams.get('page'));
         if (page == null) {
           const res = new Response('Not found\n', { status: 404 });
           await logRequest(env, req, path, 404, 'seo');
           return secure(res);
         }
+        const kv = asCacheKv(env.AISKIMO_CACHE);
+        const cached = await loadLlmsFullTxt(kv, page);
+        if (cached) {
+          const res = new Response(cached, {
+            headers: {
+              'content-type': 'text/plain; charset=utf-8',
+              'cache-control': 'public, max-age=300',
+              'x-aiskimo-cache': 'kv',
+            },
+          });
+          await logRequest(env, req, path, 200, 'seo');
+          return secure(res);
+        }
+        const listings = await getPublishedCatalogue(sql!);
         const publishedCount = listings.filter((l) => isListingIndexable(l)).length;
         if (!isLlmsFullPageInRange(publishedCount, page)) {
           const res = new Response('Not found\n', {
@@ -1386,6 +1413,7 @@ export default {
           headers: {
             'content-type': 'text/plain; charset=utf-8',
             'cache-control': 'public, max-age=300',
+            'x-aiskimo-cache': 'miss',
           },
         });
         await logRequest(env, req, path, 200, 'seo');
@@ -1475,11 +1503,13 @@ export default {
             return secure(Response.redirect(`${pub}/search?q=${encodeURIComponent(q)}`, 302));
           }
           const cache = edgeCache();
-          // Cache lookup BEFORE connecting to Postgres so HIT skips the DB entirely.
+          // Prefer cron-built KV HTML, then edge cache, then Postgres.
           const cached = await getCachedSsrPage(
             cache,
             `page:home:${mosaicCacheBucket()}`,
             async () => {
+              const fromKv = await loadHomeHtml(asCacheKv(env.AISKIMO_CACHE));
+              if (fromKv) return fromKv;
               const db = requireSql();
               const totalPublished = await countPublished(db);
               // Featured (~23) + more pills (~80) need ~103; pad for ranking headroom.
@@ -1932,7 +1962,14 @@ export default {
             return secure(res);
           }
           // Full catalogue so compare links match the allowed-pair 404 gate.
-          const pool = await getPublishedCatalogue(sql!);
+          const kv = asCacheKv(env.AISKIMO_CACHE);
+          const peerSlugs = await loadComparePeerSlugs(kv, listing.slug);
+          const pool =
+            peerSlugs && peerSlugs.length
+              ? await listPublishedBySlugs(sql!, [listing.slug, ...peerSlugs])
+              : peerSlugs
+                ? [listing]
+                : await getPublishedCatalogue(sql!);
           const body = renderIsSafePage(pub, listing, pool);
           const res = page(body, 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
@@ -1951,6 +1988,18 @@ export default {
             await logRequest(env, req, path, 301, 'ssr');
             return secure(Response.redirect(`${pub}${canonicalCompare}`, 301));
           }
+          const kv = asCacheKv(env.AISKIMO_CACHE);
+          const allowedKv = await isAllowedComparePairFromKv(
+            kv,
+            compareSlugs.a,
+            compareSlugs.b,
+          );
+          // Disallowed pairs 404 without loading the catalogue when the KV index is warm.
+          if (allowedKv === false) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
           const left = await getBySlug(sql!, compareSlugs.a);
           const right = await getBySlug(sql!, compareSlugs.b);
           if (
@@ -1963,13 +2012,24 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const catalogue = await getPublishedCatalogue(sql!);
-          if (!isAllowedComparePair(left, right, catalogue)) {
-            const res = page(renderNotFound(pub, path), 404);
-            await logRequest(env, req, path, 404, 'ssr');
-            return secure(res);
+          let pool: Awaited<ReturnType<typeof getPublishedCatalogue>>;
+          if (allowedKv === true) {
+            const peerSlugs = new Set<string>([
+              left.slug,
+              right.slug,
+              ...((await loadComparePeerSlugs(kv, left.slug)) ?? []),
+              ...((await loadComparePeerSlugs(kv, right.slug)) ?? []),
+            ]);
+            pool = await listPublishedBySlugs(sql!, [...peerSlugs]);
+          } else {
+            pool = await getPublishedCatalogue(sql!);
+            if (!isAllowedComparePair(left, right, pool)) {
+              const res = page(renderNotFound(pub, path), 404);
+              await logRequest(env, req, path, 404, 'ssr');
+              return secure(res);
+            }
           }
-          const body = renderComparePage(pub, left, right, catalogue);
+          const body = renderComparePage(pub, left, right, pool);
           const res = page(body, 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
