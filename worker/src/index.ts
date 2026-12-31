@@ -62,7 +62,9 @@ import {
 
 export interface Env {
   ASSETS: Fetcher;
+  /** Preferred: Hyperdrive binding targeting Hexdiv Postgres (db.hexdiv.com:6432, TLS). */
   HYPERDRIVE?: { connectionString: string };
+  /** Fallback when Hyperdrive is unset (local scripts / emergency). Prefer HYPERDRIVE in prod. */
   DATABASE_URL?: string;
   PUBLIC_ORIGIN: string;
   FUNCTIONS_ORIGIN?: string;
@@ -74,6 +76,7 @@ export interface Env {
   LOG_IP_SALT?: string;
   /** Cloudflare Web Analytics token — injected once per SSR HTML page. */
   CF_WEB_ANALYTICS_TOKEN?: string;
+  /** Analytics Engine dataset binding — optional at runtime; missing/broken is a no-op. */
   AISKIMO_AE?: {
     writeDataPoint: (data: { blobs?: string[]; doubles?: number[]; indexes?: string[] }) => void;
   };
@@ -96,16 +99,21 @@ function withSecurity(res: Response): Response {
 type PgResult<T> = T[] & { count?: number };
 
 function createSql(env: Env): Sql & { end?: () => Promise<void> } {
+  // Prefer Hyperdrive (Cloudflare → Hexdiv TLS at db.hexdiv.com:6432).
   const connectionString = env.HYPERDRIVE?.connectionString || env.DATABASE_URL;
   if (!connectionString) {
-    throw new Error('Set HYPERDRIVE or DATABASE_URL (Hexdiv Postgres TLS URL).');
+    throw new Error(
+      'Set HYPERDRIVE (preferred: Hyperdrive → Hexdiv db.hexdiv.com:6432 TLS) or DATABASE_URL.',
+    );
   }
+  const viaHyperdrive = Boolean(env.HYPERDRIVE?.connectionString);
   const disableSsl = connectionString.includes('sslmode=disable');
   const sql = postgres(connectionString, {
     max: 5,
     // Workers: avoid OID type queries; decode arrays/jsonb in src/db/decode.ts
     fetch_types: false,
-    ssl: disableSsl ? false : 'require',
+    // Hyperdrive terminates TLS to Hexdiv; localConnectionString may disable SSL.
+    ssl: viaHyperdrive || disableSsl ? false : 'require',
   });
 
   const makeQuery = (client: {
@@ -175,6 +183,19 @@ async function hashIpForLog(env: Env, req: Request): Promise<string | undefined>
   return (await sha256Hex(`${salt}|${ip}`)).slice(0, 16);
 }
 
+function writeAnalyticsPoint(
+  env: Env,
+  data: { blobs?: string[]; doubles?: number[]; indexes?: string[] },
+): void {
+  const ae = env.AISKIMO_AE;
+  if (!ae || typeof ae.writeDataPoint !== 'function') return;
+  try {
+    ae.writeDataPoint(data);
+  } catch {
+    /* Binding absent, local discard, or runtime error — never fail the request. */
+  }
+}
+
 async function logRequest(env: Env, req: Request, path: string, status: number, kind: string) {
   const ua = req.headers.get('user-agent') || '';
   const audience = classifyUa(ua);
@@ -189,15 +210,11 @@ async function logRequest(env: Env, req: Request, path: string, status: number, 
     ipHash,
   });
   console.log(line);
-  try {
-    env.AISKIMO_AE?.writeDataPoint({
-      blobs: [path, kind, audience, req.method, ipHash || ''],
-      doubles: [status],
-      indexes: [audience],
-    });
-  } catch {
-    /* optional binding */
-  }
+  writeAnalyticsPoint(env, {
+    blobs: [path, kind, audience, req.method, ipHash || ''],
+    doubles: [status],
+    indexes: [audience],
+  });
 }
 
 async function readJson(req: Request): Promise<Record<string, unknown>> {

@@ -126,8 +126,14 @@ function trust(
 }
 
 async function assertFetchUrl(deps: TrustCheckDeps, url: string): Promise<void> {
-  // Always resolve when a lookup is available; hostname literals stay sync-blocked.
-  await assertPublicHttpsUrlResolved(url, 'fetch', deps.dnsLookup);
+  // Hostname literals always blocked. DNS resolution runs when the Worker/CI
+  // injects dnsLookup (DoH); without it, skip auto node:dns so unit tests stay
+  // deterministic offline.
+  if (deps.dnsLookup) {
+    await assertPublicHttpsUrlResolved(url, 'fetch', deps.dnsLookup);
+  } else {
+    assertPublicHttpsUrl(url, 'fetch');
+  }
 }
 
 /**

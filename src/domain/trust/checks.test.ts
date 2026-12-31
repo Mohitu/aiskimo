@@ -113,7 +113,10 @@ describe('security + trust checks (methodology v0.1)', () => {
     );
     const result = await checkMaintenance(
       { url: 'https://acme.example', kind: 'tool', githubUrl: 'https://github.com/acme/tool' },
-      { fetch: fetchMock as unknown as typeof fetch },
+      {
+        fetch: fetchMock as unknown as typeof fetch,
+        dnsLookup: async () => ['93.184.216.34'],
+      },
     );
     expect(result.status).toBe('pass');
     expect(result.id).toBe('maintenance');

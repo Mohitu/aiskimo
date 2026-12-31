@@ -62,14 +62,17 @@ npm run migrate:firestore -- --project aiskimo
 
 ## What Mohit must provide
 
-1. **Hexdiv**
-   - Project + linked database (`hexdiv db create …`)
-   - `DATABASE_URL` from `hexdiv db url` (TLS, `sslmode=require`)
+1. **Hexdiv** (project name **`aiskimo`**)
+   - Import this repo into Hexdiv project `aiskimo`
+   - Linked database: `hexdiv db create aiskimo --name main` then `hexdiv db url main`
+   - URL shape: `postgresql://hx_…:…@db.hexdiv.com:6432/hx_…?sslmode=require` (TLS required)
+   - `hexdiv.toml` `[database] migrate = "node db/migrate.mjs"` applies `db/migrations/*.sql` on each change copy
    - Optional: enable DB REST API + `hxk_svc_…` service key if not using Hyperdrive
 2. **Cloudflare**
    - Account ID
-   - API token: Workers Scripts Edit, Hyperdrive Edit (or write), Account read, zone route edit for `aiskimo.com`
-   - Hyperdrive config targeting the Hexdiv URL **or** `DATABASE_URL` secret on the Worker
+   - API token: Workers Scripts Edit, Hyperdrive Edit (or write), Account read, Analytics Engine, zone route edit for `aiskimo.com`
+   - Hyperdrive config targeting the Hexdiv TLS URL; put its id in `worker/wrangler.toml` `[[hyperdrive]]` (Worker prefers `env.HYPERDRIVE` over `DATABASE_URL`)
+   - Analytics Engine binding `AISKIMO_AE` / dataset `aiskimo_requests` is enabled in wrangler (writes no-op if binding absent)
    - Confirm **AI bot blocking OFF** on the zone
 3. **Firebase (legacy until cutover)**
    - Read access / ADC to run `migrate:firestore`
@@ -79,17 +82,17 @@ npm run migrate:firestore -- --project aiskimo
 
 ## Cutover steps (Mohit — not this PR)
 
-1. Create Hexdiv project + Postgres; put `DATABASE_URL` in a password manager.
-2. `npm run db:migrate` against that URL (or land this PR on Hexdiv so the queue runs migrate on the DB copy first).
+1. Create Hexdiv project **`aiskimo`** + Postgres (`hexdiv db create aiskimo --name main`); store `DATABASE_URL` from `hexdiv db url`.
+2. Land this PR on Hexdiv so the queue runs `node db/migrate.mjs` on the DB copy first (or `npm run db:migrate` against that URL).
 3. `npm run migrate:firestore -- --project <firebase>` — confirm `firestore_export_audit` all ✓. **Do not delete Firestore.**
 4. `npm run seed:trust -- --limit 400` (and optionally `--run-checks`).
 5. `npm run build`
-6. Configure Cloudflare Hyperdrive → Hexdiv URL; set Worker `PUBLIC_ORIGIN`; optional `FUNCTIONS_ORIGIN` for legacy agents API.
-7. `cd worker && npx wrangler deploy`
+6. Create Cloudflare Hyperdrive → Hexdiv `db.hexdiv.com:6432` TLS URL; set `[[hyperdrive]].id` in `worker/wrangler.toml`; set Worker `PUBLIC_ORIGIN`; optional `FUNCTIONS_ORIGIN` for legacy agents API.
+7. `cd worker && npx wrangler deploy` (Analytics Engine dataset `aiskimo_requests` is created on first write)
 8. Point `aiskimo.com` DNS at the Worker (Mohit’s DNS change).
 9. Cloudflare dashboard: disable AI bot blocking for the zone.
 10. Verify `/`, `/methodology`, `/l/<slug>`, `/sitemap.xml`, submit, review-lead.
-11. Later: import this GitHub repo into Hexdiv; keep GitHub mirror if desired.
+11. Keep GitHub mirror if desired after Hexdiv import.
 12. Only after Trust Index + agents are happy on Cloudflare/Hexdiv: stop writing to Firestore (data retained).
 
 ## Legacy Firebase

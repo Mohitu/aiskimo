@@ -59,14 +59,20 @@ crons = ["0 */6 * * *"]
 PUBLIC_ORIGIN = "https://aiskimo.com"
 # Optional until agent API moves off Firebase:
 # FUNCTIONS_ORIGIN = "https://us-central1-<project>.cloudfunctions.net/api"
-# RECHECK_TOKEN = set via wrangler secret for POST recheck auth
+# RECHECK_TOKEN / ADMIN_TOKEN — set via `wrangler secret put`
 
-# Analytics Engine dataset (optional)
-# [[analytics_engine_datasets]]
-# binding = "AISKIMO_AE"
-# dataset = "aiskimo_requests"
+# Workers Analytics Engine — dataset is created on first write in production.
+# Local/CI: Miniflare accepts the binding and discards points (no Cloudflare account needed).
+# Runtime still no-ops if env.AISKIMO_AE is missing.
+[[analytics_engine_datasets]]
+binding = "AISKIMO_AE"
+dataset = "aiskimo_requests"
 
-# Production Hyperdrive:
-# [[hyperdrive]]
-# binding = "HYPERDRIVE"
-# id = "<hyperdrive-id>"
+# Cloudflare Hyperdrive → Hexdiv Postgres (db.hexdiv.com:6432, TLS / sslmode=require).
+# Production: replace `id` with the Hyperdrive config that targets the Hexdiv URL
+#   postgresql://hx_…:…@db.hexdiv.com:6432/hx_…?sslmode=require
+# Local/CI: `localConnectionString` (or DATABASE_URL secret) is used; the UUID is a placeholder.
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "00000000-0000-0000-0000-000000000000"
+localConnectionString = "postgresql://aiskimo:aiskimo@127.0.0.1:5432/aiskimo?sslmode=disable"

@@ -1,5 +1,12 @@
 # Hexdiv project config — https://hexdiv.com/docs/merge-queue
-# Repo stays on GitHub until Mohit imports it into Hexdiv (https://hexdiv.com/docs/import).
+#
+# Import this GitHub repo into a Hexdiv project named `aiskimo`
+# (https://hexdiv.com/docs/import). Create the linked Postgres DB with:
+#   hexdiv db create aiskimo --name main
+#   hexdiv db url main
+# → postgresql://hx_…:…@db.hexdiv.com:6432/hx_…?sslmode=require
+#
+# Cloudflare Workers reach that database through Hyperdrive (see worker/wrangler.toml).
 
 [test]
 run = "npm test"
@@ -7,7 +14,8 @@ toolchain = "node@22"
 install = "npm ci --ignore-scripts"
 
 [database]
-# Runs on the per-change Postgres copy first; applied to main only when tests pass.
+# Per-change Postgres copy first; applied to the linked Hexdiv DB only when tests pass.
+# Applies every *.sql in db/migrations/ in order (see db/migrate.mjs).
 migrate = "node db/migrate.mjs"
 
 [checks]
