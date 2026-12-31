@@ -401,7 +401,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
       res.status(404).send(renderNotFound(origin, path));
       return true;
     }
-    const pool = await publishedListings(500);
+    const pool = await publishedListings(50_000);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=120');
     res.status(200).send(renderIsSafePage(origin, listing, pool));
@@ -416,7 +416,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
       res.status(404).send(renderNotFound(origin, path));
       return true;
     }
-    const pool = await publishedListings(500);
+    const pool = await publishedListings(50_000);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=120');
     res.status(200).send(renderComparePage(origin, left, right, pool));

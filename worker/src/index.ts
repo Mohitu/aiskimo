@@ -1886,7 +1886,8 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await lightPeerPoolForListing(env, listing);
+          // Full catalogue so compare links match the allowed-pair 404 gate.
+          const pool = await getPublishedCatalogue(sql!);
           const body = renderIsSafePage(pub, listing, pool);
           const res = page(body, 200, 120);
           await logRequest(env, req, path, 200, 'ssr');

@@ -4,8 +4,10 @@ import type { DualTrustReport } from '@/domain/trust/types';
 import type { Listing } from './types';
 import {
   buildComparePairs,
+  COMPARE_PER_LISTING_CAP,
   comparePath,
   countScalePages,
+  isAllowedComparePair,
   isCompareIndexable,
   isIsSafeIndexable,
   isSafeFactCount,
@@ -80,14 +82,17 @@ function scored(
         id: 'permissions',
         pillar: 'security',
         status: permStatus,
-        summary: permStatus === 'pass' ? 'Clean permissions.' : 'MCP manifest declares shell tool.',
+        summary:
+          permStatus === 'pass'
+            ? 'No risky tools declared.'
+            : 'MCP manifest declares shell tool.',
         evidence:
           permStatus === 'pass'
-            ? { risky: [] }
+            ? { risky: [], toolNames: [] }
             : { risky: ['shell'], toolNames: ['shell_exec'] },
-        points: 10,
+        points: permStatus === 'pass' ? 20 : 10,
         maxPoints: 20,
-        scoringNote: 'warn',
+        scoringNote: permStatus,
       },
       {
         id: 'privacy_policy',
@@ -113,38 +118,89 @@ describe('scale page paths', () => {
   });
 });
 
+describe('scale sitemap entries', () => {
+  it('omits consolidated is-safe URLs and keeps capped compare pairs', async () => {
+    const { scaleSitemapEntries } = await import('./scalePages');
+    const a = listing('alpha', scored('strong', 88, 'pass'));
+    const b = listing('beta', scored('good', 70, 'warn'));
+    const thin = listing('thin');
+    const urls = scaleSitemapEntries('https://aiskimo.com', [a, b, thin], ['mcp']).map(
+      (u) => u.loc,
+    );
+    expect(urls).not.toContain('https://aiskimo.com/is-alpha-safe');
+    expect(urls).not.toContain('https://aiskimo.com/is-thin-safe');
+    expect(urls.some((u) => u.includes('/compare/alpha-vs-beta'))).toBe(true);
+  });
+});
+
 describe('scale indexability', () => {
-  it('consolidates is-safe pages onto the safety URL', () => {
+  it('never indexes is-safe pages (consolidate to safety URL)', () => {
     const thin = listing('thin');
     expect(isSafeFactCount(thin)).toBeLessThan(SCALE_MIN_FACTS);
     expect(isIsSafeIndexable(thin)).toBe(false);
 
     const rich = listing('rich', scored('good', 72));
+    expect(isSafeFactCount(rich)).toBeGreaterThanOrEqual(SCALE_MIN_FACTS);
     expect(isIsSafeIndexable(rich)).toBe(false);
   });
 
-  it('builds compare pairs from top peers and renders check-by-check rows', () => {
+  it('requires check-level differences and meaningful categories for compare', () => {
     const a = listing('alpha', scored('strong', 88, 'pass'));
     const b = listing('beta', scored('good', 70, 'warn'));
-    const c = listing('gamma', scored('caution', 55, 'pass'));
+    const same = listing('gamma', scored('caution', 55, 'pass'));
     expect(isCompareIndexable(a, b)).toBe(true);
-    const pairs = buildComparePairs([a, b, c], { peerLimit: 10, softCap: 100 });
-    expect(pairs.some((p) => p.a === 'alpha' && p.b === 'beta')).toBe(true);
+    expect(isCompareIndexable(a, same)).toBe(false); // same permission status
 
-    const html = renderIsSafePage('https://aiskimo.com', a, [a, b, c]);
+    const pool = [a, b, same];
+    const pairs = buildComparePairs(pool, { peerLimit: 10, softCap: 100 });
+    expect(pairs.some((p) => p.a === 'alpha' && p.b === 'beta')).toBe(true);
+    expect(isAllowedComparePair(a, b, pool)).toBe(true);
+
+    const html = renderIsSafePage('https://aiskimo.com', a, pool);
     expect(html).toContain('noindex');
     expect(html).toContain('rel="canonical" href="https://aiskimo.com/tools/alpha/safety"');
     expect(html).toContain('Is alpha safe?');
     expect(html).toContain('/tools/alpha/safety');
+    expect(html).toContain('/compare/alpha-vs-beta');
+    expect(html).not.toContain('/compare/alpha-vs-gamma');
 
-    const compare = renderComparePage('https://aiskimo.com', a, b, [a, b, c]);
+    const compare = renderComparePage('https://aiskimo.com', a, b, pool);
     expect(compare).toContain('alpha vs beta');
     expect(compare).toContain('Check by check');
     expect(compare).toContain('Security');
 
     expect(permissionTagsForListing(b)).toContain('shell');
-    const counts = countScalePages([a, b, c], ['mcp']);
+    const counts = countScalePages([a, b, same], ['mcp']);
     expect(counts.isSafe).toBe(0);
     expect(counts.compare).toBeGreaterThan(0);
+  });
+
+  it('caps compare pairs per listing and caches the allowed set', () => {
+    const hub = listing('hub', scored('strong', 95, 'pass'));
+    const peers = Array.from({ length: 40 }, (_, i) =>
+      listing(`peer-${i}`, scored(i % 2 === 0 ? 'good' : 'caution', 50 + (i % 40), 'warn')),
+    );
+    const pool = [hub, ...peers];
+    const pairs = buildComparePairs(pool, { peerLimit: 30, softCap: 800, perListingCap: 20 });
+    const hubCount = pairs.filter((p) => p.a === 'hub' || p.b === 'hub').length;
+    expect(hubCount).toBeLessThanOrEqual(COMPARE_PER_LISTING_CAP);
+    expect(hubCount).toBe(20);
+    // Second call against the same pool array must reuse the WeakMap cache.
+    const again = buildComparePairs(pool, { peerLimit: 30, softCap: 800, perListingCap: 20 });
+    expect(again).toBe(pairs);
+  });
+
+  it('links category permission hubs to related permission tags', async () => {
+    const { renderCategoryPermissionsPage } = await import('@/ssr/pages');
+    const a = listing('alpha', scored('strong', 88));
+    const pool = [a, listing('beta', scored('good', 70)), listing('gamma', scored('caution', 55))];
+    while (pool.length < 6) {
+      const i = pool.length;
+      pool.push(listing(`hub-${i}`, scored('good', 60 + i)));
+    }
+    const html = renderCategoryPermissionsPage('https://aiskimo.com', 'mcp', pool);
+    expect(html).toContain('MCP servers permissions');
+    expect(html).toContain('Related tags:');
+    expect(html).toContain('/permissions/shell');
   });
 });

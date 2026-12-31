@@ -24,6 +24,7 @@ import {
 import {
   categoryPermissionsPath,
   comparePath,
+  allowedComparePeersForListing,
   isAllowedComparePair,
   isCategoryPermissionsIndexable,
   isCompareIndexable,
@@ -1280,13 +1281,12 @@ export function renderIsSafePage(origin: string, listing: Listing, pool: Listing
       return `<li><strong>${escapeHtml(title)}</strong> — ${escapeHtml(displayCheckSummary(c))}</li>`;
     })
     .join('');
-  const alts = findAlternatives(listing, pool, 4);
-  const altLinks = alts
+  const comparePeers = pool.length ? allowedComparePeersForListing(listing, pool, 4) : [];
+  const altLinks = comparePeers
     .map((a) => {
       const href = comparePath(listing.slug, a.slug);
       return `<li><a href="${escapeHtml(href)}">${escapeHtml(listing.name)} vs ${escapeHtml(a.name)}</a> · <a href="/alternatives/${encodeURIComponent(listing.slug)}">More alternatives</a></li>`;
     })
-    .slice(0, 4)
     .join('');
   const body = `
 ${masthead({
@@ -1381,13 +1381,8 @@ export function renderComparePage(
       return `<li><strong>${escapeHtml(title)}</strong> — ${escapeHtml(a.name)}: ${escapeHtml(left ? displayCheckSummary(left) : 'No result stored.')} · ${escapeHtml(b.name)}: ${escapeHtml(right ? displayCheckSummary(right) : 'No result stored.')}</li>`;
     })
     .join('');
-  const moreCompares = findAlternatives(a, pool, 8)
-    .filter(
-      (p) =>
-        p.slug !== b.slug &&
-        isCompareIndexable(a, p) &&
-        (pool.length === 0 || isAllowedComparePair(a, p, pool)),
-    )
+  const moreCompares = (pool.length ? allowedComparePeersForListing(a, pool, 3) : [])
+    .filter((p) => p.slug !== b.slug)
     .slice(0, 2)
     .map(
       (p) =>

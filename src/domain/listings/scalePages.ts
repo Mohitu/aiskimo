@@ -17,8 +17,11 @@ import type { CheckResult } from '@/domain/trust/types';
 /** Minimum distinct facts before a page may be indexed. */
 export const SCALE_MIN_FACTS = 3;
 
-/** Cap compare peers per listing (meaningful same-category only). */
-export const COMPARE_PEER_LIMIT = 3;
+/** Cap compare peers considered per listing while building candidates. */
+export const COMPARE_PEER_LIMIT = 8;
+
+/** Max compare pairs that may include any single listing (either side). */
+export const COMPARE_PER_LISTING_CAP = 20;
 
 /** Soft cap on emitted compare pairs for sitemap / rebuild CPU. */
 export const COMPARE_PAIR_SOFT_CAP = 800;
@@ -200,21 +203,53 @@ export function isCompareIndexable(a: Listing, b: Listing): boolean {
 
 export type ComparePair = { a: string; b: string };
 
-/**
- * Build canonical compare pairs: for each indexable listing, take up to
- * COMPARE_PEER_LIMIT alternatives and emit ordered slug pairs that pass gates.
- */
-export function buildComparePairs(
+export function comparePairKey(a: string, b: string): string {
+  return a.localeCompare(b) <= 0 ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/** Higher is more related — used to prefer the best pairs under the per-listing cap. */
+export function compareRelatedness(a: Listing, b: Listing): number {
+  const shared = meaningfulSharedCategories(a, b).length;
+  let diffs = 0;
+  const aMap = new Map(knownEvidenceChecks(a).map((c) => [c.id, c.status]));
+  const bMap = new Map(knownEvidenceChecks(b).map((c) => [c.id, c.status]));
+  for (const [id, status] of aMap) {
+    const other = bMap.get(id);
+    if (other && other !== status) diffs += 1;
+  }
+  const aScore = a.trust?.security.score ?? 0;
+  const bScore = b.trust?.security.score ?? 0;
+  const proximity = 100 - Math.min(100, Math.abs(aScore - bScore));
+  return shared * 1_000 + diffs * 100 + proximity;
+}
+
+type CompareBuildOpts = {
+  peerLimit?: number;
+  softCap?: number;
+  perListingCap?: number;
+};
+
+type CompareCacheEntry = {
+  pairs: ComparePair[];
+  set: Set<string>;
+  byListing: Map<string, string[]>;
+  peerLimit: number;
+  softCap: number;
+  perListingCap: number;
+};
+
+/** Request-scoped cache: rebuild once per pool array, not once per isAllowedComparePair call. */
+const comparePairCache = new WeakMap<object, CompareCacheEntry>();
+
+function buildCompareCache(
   listings: Listing[],
-  opts: { peerLimit?: number; softCap?: number } = {},
-): ComparePair[] {
+  opts: CompareBuildOpts = {},
+): CompareCacheEntry {
   const peerLimit = opts.peerLimit ?? COMPARE_PEER_LIMIT;
   const softCap = opts.softCap ?? COMPARE_PAIR_SOFT_CAP;
+  const perListingCap = opts.perListingCap ?? COMPARE_PER_LISTING_CAP;
   const published = listings.filter((l) => l.status === 'published');
   const bySlug = new Map(published.map((l) => [l.slug, l]));
-  const seen = new Set<string>();
-  const pairs: ComparePair[] = [];
-
   const ranked = [...published]
     .filter(isSafetyIndexable)
     .sort((x, y) => {
@@ -224,26 +259,117 @@ export function buildComparePairs(
       return x.slug.localeCompare(y.slug);
     });
 
+  const candidates: Array<{ a: string; b: string; score: number }> = [];
+  const seen = new Set<string>();
   for (const listing of ranked) {
-    if (pairs.length >= softCap) break;
-    const peers = findAlternatives(listing, published, peerLimit * 3)
+    const peers = findAlternatives(listing, published, peerLimit * 4)
       .filter((p) => meaningfulSharedCategories(listing, p).length > 0)
       .slice(0, peerLimit);
     for (const peer of peers) {
       if (!bySlug.has(peer.slug)) continue;
       if (!isCompareIndexable(listing, peer)) continue;
+      const key = comparePairKey(listing.slug, peer.slug);
+      if (seen.has(key)) continue;
+      seen.add(key);
       const [left, right] =
         listing.slug.localeCompare(peer.slug) <= 0
           ? [listing.slug, peer.slug]
           : [peer.slug, listing.slug];
-      const key = `${left}|${right}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      pairs.push({ a: left, b: right });
-      if (pairs.length >= softCap) break;
+      candidates.push({
+        a: left,
+        b: right,
+        score: compareRelatedness(listing, peer),
+      });
     }
   }
-  return pairs;
+
+  candidates.sort((x, y) => {
+    if (y.score !== x.score) return y.score - x.score;
+    const ak = `${x.a}|${x.b}`;
+    const bk = `${y.a}|${y.b}`;
+    return ak.localeCompare(bk);
+  });
+
+  const counts = new Map<string, number>();
+  const pairs: ComparePair[] = [];
+  const set = new Set<string>();
+  const byListing = new Map<string, string[]>();
+  const bump = (slug: string, other: string) => {
+    counts.set(slug, (counts.get(slug) ?? 0) + 1);
+    const arr = byListing.get(slug) ?? [];
+    arr.push(other);
+    byListing.set(slug, arr);
+  };
+
+  for (const row of candidates) {
+    if (pairs.length >= softCap) break;
+    if ((counts.get(row.a) ?? 0) >= perListingCap) continue;
+    if ((counts.get(row.b) ?? 0) >= perListingCap) continue;
+    pairs.push({ a: row.a, b: row.b });
+    set.add(`${row.a}|${row.b}`);
+    bump(row.a, row.b);
+    bump(row.b, row.a);
+  }
+
+  return { pairs, set, byListing, peerLimit, softCap, perListingCap };
+}
+
+function compareCacheFor(
+  listings: Listing[],
+  opts: CompareBuildOpts = {},
+): CompareCacheEntry {
+  const peerLimit = opts.peerLimit ?? COMPARE_PEER_LIMIT;
+  const softCap = opts.softCap ?? COMPARE_PAIR_SOFT_CAP;
+  const perListingCap = opts.perListingCap ?? COMPARE_PER_LISTING_CAP;
+  const cached = comparePairCache.get(listings);
+  if (
+    cached &&
+    cached.peerLimit === peerLimit &&
+    cached.softCap === softCap &&
+    cached.perListingCap === perListingCap
+  ) {
+    return cached;
+  }
+  const built = buildCompareCache(listings, { peerLimit, softCap, perListingCap });
+  comparePairCache.set(listings, built);
+  return built;
+}
+
+/**
+ * Build canonical compare pairs: most-related first, capped per listing and overall.
+ */
+export function buildComparePairs(
+  listings: Listing[],
+  opts: CompareBuildOpts = {},
+): ComparePair[] {
+  return compareCacheFor(listings, opts).pairs;
+}
+
+/** Cached set of `left|right` keys for the allowed compare catalogue. */
+export function allowedComparePairSet(
+  pool: Listing[],
+  opts: CompareBuildOpts = {},
+): Set<string> {
+  return compareCacheFor(pool, opts).set;
+}
+
+/** Allowed compare partners for one listing (most related first, already capped). */
+export function allowedComparePeersForListing(
+  listing: Listing,
+  pool: Listing[],
+  limit = 6,
+  opts: CompareBuildOpts = {},
+): Listing[] {
+  const cache = compareCacheFor(pool, opts);
+  const peers = cache.byListing.get(listing.slug) ?? [];
+  const bySlug = new Map(pool.map((l) => [l.slug, l]));
+  const out: Listing[] = [];
+  for (const slug of peers) {
+    const peer = bySlug.get(slug);
+    if (peer) out.push(peer);
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 /** True when the pair is in the capped generated compare set. */
@@ -251,13 +377,10 @@ export function isAllowedComparePair(
   a: Listing,
   b: Listing,
   pool: Listing[],
-  opts: { peerLimit?: number; softCap?: number } = {},
+  opts: CompareBuildOpts = {},
 ): boolean {
   if (!isCompareIndexable(a, b)) return false;
-  const pairs = buildComparePairs(pool, opts);
-  const [left, right] =
-    a.slug.localeCompare(b.slug) <= 0 ? [a.slug, b.slug] : [b.slug, a.slug];
-  return pairs.some((p) => p.a === left && p.b === right);
+  return allowedComparePairSet(pool, opts).has(comparePairKey(a.slug, b.slug));
 }
 
 export function permissionTagsForListing(listing: Listing): PermissionTag[] {
