@@ -343,11 +343,11 @@ button, input, textarea, select { font-family: inherit; }
   border-bottom: 1px solid ${color.border};
 }
 .top-inner {
-  max-width: 1400px; margin: 0 auto; padding: 0 28px; height: 72px;
-  display: flex; align-items: center; gap: 20px;
+  max-width: none; width: 100%; margin: 0 auto; padding: 0 28px; height: 72px;
+  display: flex; align-items: center; gap: 20px; box-sizing: border-box;
 }
 .brand {
-  display: flex; align-items: center; gap: 11px; width: 200px; flex: none;
+  display: flex; align-items: center; gap: 11px; width: 168px; flex: none;
   color: inherit; text-decoration: none;
 }
 .brand img {
@@ -382,11 +382,12 @@ button, input, textarea, select { font-family: inherit; }
 .hov-dark:hover { background: #22303d; }
 
 .shell {
-  max-width: 1400px; margin: 0 auto; padding: 28px 28px 64px;
+  max-width: none; width: 100%; margin: 0 auto; padding: 28px 28px 64px;
   display: grid; gap: 32px; align-items: start;
+  box-sizing: border-box;
 }
-.shell-2 { grid-template-columns: 200px minmax(0,1fr); }
-.shell-3 { grid-template-columns: 200px minmax(0,1fr) 288px; }
+.shell-2 { grid-template-columns: 168px minmax(0,1fr); }
+.shell-3 { grid-template-columns: 168px minmax(0,1fr) 280px; }
 
 .rail {
   position: sticky; top: 100px;
@@ -413,7 +414,11 @@ button, input, textarea, select { font-family: inherit; }
 }
 .rail-card-link:hover { color: ${color.blueDark}; }
 
-.maincol { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.maincol {
+  display: flex; flex-direction: column; gap: 18px;
+  min-width: 0; width: 100%; max-width: 100%;
+  box-sizing: border-box;
+}
 .rrail {
   position: sticky; top: 100px;
   display: flex; flex-direction: column; gap: 16px;
@@ -600,12 +605,16 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   gap: 12px;
   align-items: stretch;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .mosaic-tile {
   display: flex; flex-direction: column; gap: 8px;
   padding: 16px 18px; color: inherit; text-decoration: none;
   transition: border-color .16s ease, box-shadow .16s ease;
-  min-height: 0; min-width: 0; box-sizing: border-box;
+  min-height: 0; min-width: 0; max-width: 100%; box-sizing: border-box;
+  overflow: hidden;
   grid-column: span var(--mosaic-cols, 3);
   grid-row: span var(--mosaic-rows, 1);
 }
@@ -615,13 +624,22 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   outline: none;
 }
 .mosaic-tile:focus-visible { box-shadow: 0 0 0 3px rgba(47,107,232,.28), 0 12px 28px -16px rgba(16,38,72,.24); }
+.mosaic-tile.cols-12 { grid-column: span 12; }
+.mosaic-tile.cols-11 { grid-column: span 11; }
+.mosaic-tile.cols-10 { grid-column: span 10; }
+.mosaic-tile.cols-9 { grid-column: span 9; }
+.mosaic-tile.cols-8 { grid-column: span 8; }
+.mosaic-tile.cols-7 { grid-column: span 7; }
 .mosaic-tile.cols-6 { grid-column: span 6; }
+.mosaic-tile.cols-5 { grid-column: span 5; }
 .mosaic-tile.cols-4 { grid-column: span 4; }
 .mosaic-tile.cols-3 { grid-column: span 3; }
 .mosaic-tile.cols-2 { grid-column: span 2; }
+.mosaic-tile.is-row-fill { grid-column: span var(--mosaic-cols, 12); }
 .mosaic-tile.rows-2 { grid-row: span 2; min-height: 220px; }
 .mosaic-tile.is-compact { padding: 12px 14px; gap: 6px; min-height: 96px; }
 .mosaic-tile.is-compact .mosaic-title { font-size: 15px; }
+.mosaic-tile.is-compact .mosaic-body { display: none; }
 .mosaic-kicker {
   margin: 0; font-family: ${font.mono}; font-size: 9.5px; letter-spacing: .08em;
   text-transform: uppercase; color: ${color.blueDark};
@@ -644,11 +662,12 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .mosaic-title {
   margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: ${color.inkDeep};
   line-height: 1.25;
+  overflow-wrap: anywhere; word-break: break-word; min-width: 0;
 }
 .mosaic-tile.size-hero .mosaic-title, .mosaic-tile.size-wide .mosaic-title { font-size: 20px; }
 .mosaic-body {
   margin: 0; color: ${color.textSecondary}; font-size: 14px; line-height: 1.45;
-  flex: 1;
+  flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word;
 }
 .mosaic-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
 .mosaic-pills .use-pill { background: ${color.blueSofter}; color: ${color.blueDark}; border-color: #d5e2f8; }
@@ -750,7 +769,7 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   border-top: 1px solid ${color.borderSoft}; color: ${color.textDim}; font-size: 13.5px;
   background: transparent;
 }
-.site-foot-inner { max-width: 1400px; margin: 0 auto; padding: 28px; line-height: 1.6; }
+.site-foot-inner { max-width: none; width: 100%; margin: 0 auto; padding: 28px; line-height: 1.6; box-sizing: border-box; }
 .site-foot a { color: ${color.textSecondary}; }
 .site-foot a:hover { color: ${color.blueDark}; }
 .site-listed-on {
@@ -767,10 +786,11 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .site-listed-on a:hover { color: ${color.blueDark}; }
 
 @media (max-width: 1140px) {
-  .shell-3 { grid-template-columns: 200px minmax(0,1fr); }
+  .shell-3 { grid-template-columns: 160px minmax(0,1fr); }
   .rrail { display: none; }
-  .top-inner { max-width: 1100px; padding: 0 20px; height: 68px; gap: 16px; }
-  .shell { max-width: 1100px; padding: 24px 20px 100px; gap: 28px; }
+  .top-inner { padding: 0 20px; height: 68px; gap: 16px; }
+  .shell { padding: 24px 20px 100px; gap: 28px; }
+  .shell-2 { grid-template-columns: 160px minmax(0,1fr); }
 }
 .evidence-list {
   list-style: none; margin: .65rem 0 0; padding: 0;
@@ -785,7 +805,7 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .evidence-list .ev-val { color: ${color.inkDeep}; word-break: break-word; }
 
 @media (max-width: 760px) {
-  .top-inner { padding: 0 14px; height: 60px; gap: 10px; }
+  .top-inner { padding: 0 14px; height: 60px; gap: 10px; width: 100%; max-width: 100%; }
   .brand { width: auto; flex: 1; min-width: 0; gap: 8px; overflow: hidden; }
   .brand img { height: 28px; flex: none; }
   .wordmark {
@@ -795,27 +815,43 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .top-actions .btn-ghost { display: none; }
   .top-actions .btn-ink { padding: 0 10px; font-size: 12px; height: 36px; }
   .btn-ink { padding: 0 12px; font-size: 13px; }
+  /*
+   * Root cause (R13): .shell keeps align-items:start from the desktop rule.
+   * As a column flex container that left maincol content-sized, so mosaic
+   * 1fr tracks resolved against max-content (~590px × 2 ≈ 1189px) and clipped
+   * the search box / chips / tiles on the right. Stretch + width constraints
+   * give the grid a definite container width.
+   */
   .shell, .shell-2, .shell-3 {
-    display: flex; flex-direction: column; gap: 16px;
-    padding: 14px 12px 104px; max-width: 100%;
+    display: flex; flex-direction: column; align-items: stretch;
+    gap: 16px; padding: 14px 12px 104px;
+    width: 100%; max-width: 100%; min-width: 0;
+    box-sizing: border-box;
   }
-  .rail { display: none; }
-  .mast h1 { font-size: 30px; }
-  .mast .lede { font-size: 16px; }
-  .tabs { gap: 18px; padding: 0 2px 2px; }
+  .rail, .rrail { display: none; }
+  .maincol {
+    width: 100%; max-width: 100%; min-width: 0;
+    box-sizing: border-box;
+  }
+  .mast h1 { font-size: 30px; max-width: none; }
+  .mast .lede { font-size: 16px; max-width: 100%; }
+  .tabs { gap: 18px; padding: 0 2px 2px; max-width: 100%; }
   .tabs a, .tabs span { font-size: 17px; }
   .tabs .meta { display: none; }
   a.feed-card { grid-template-columns: auto 1fr; }
   .mini-scores { flex-direction: row; grid-column: 2; justify-content: flex-start; }
+  .section, .mosaic-section, .hero-search, .use-chips, .pagination {
+    width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box;
+  }
   .section h2 { font-size: 22px; }
   .site-foot-inner { padding: 24px 14px 96px; }
   .bottom-nav { display: flex; }
-  .maincol, .shell { overflow-x: hidden; }
-  .hero-search { margin: 6px 0 8px; padding: 0; width: 100%; }
+  .maincol, .shell { overflow-x: clip; }
+  .hero-search { margin: 6px 0 8px; padding: 0; }
   .hero-search-form {
     flex-direction: column; align-items: stretch;
     width: 100%; max-width: 100%;
-    padding: 12px; gap: 10px; min-height: 0;
+    padding: 12px; gap: 10px; min-height: 0; min-width: 0;
   }
   .hero-search-form input[type="search"] {
     font-size: 16px; padding: 10px 2px; width: 100%; min-width: 0;
@@ -829,8 +865,13 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-auto-rows: minmax(72px, auto);
     gap: 10px;
+    width: 100%; max-width: 100%; min-width: 0;
   }
-  /* Top tier: full width; compact / mid: half width (2-col). */
+  /* Clamp spans to the 2-col mobile track count. */
+  .mosaic-tile {
+    min-width: 0; max-width: 100%;
+  }
+  .mosaic-tile.cols-12,
   .mosaic-tile.cols-6,
   .mosaic-tile.cols-4,
   .mosaic-tile.size-hero,
@@ -840,6 +881,9 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .mosaic-tile.size-mid,
   .mosaic-tile.size-compact,
   .mosaic-tile.is-compact { grid-column: span 1; grid-row: span 1; min-height: 110px; }
+  /* Lone / row-fill tiles still take the full mobile row. */
+  .mosaic-tile.cols-12.is-compact,
+  .mosaic-tile.is-row-fill { grid-column: span 2; }
   .mosaic-tile.rows-2 { grid-row: span 1; }
 }
 @media (max-width: 420px) {

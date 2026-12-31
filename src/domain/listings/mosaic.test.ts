@@ -5,16 +5,20 @@ import type { Listing } from './types';
 import {
   MOSAIC_ROW_PATTERNS,
   assignMosaicRanks,
+  expandLastTileToFillRow,
   mosaicColsAt,
   mosaicLayoutForRank,
+  mosaicPatternsAreMixed,
   mosaicPatternsFillRows,
   mosaicScoreBand,
   mosaicSizeForScore,
   mosaicSpanCycle,
+  snapMosaicCols,
   sortByTrustScore,
+  type RankedListing,
 } from './mosaic';
 
-function withScore(slug: string, score: number | null): Listing {
+function withScore(slug: string, score: number | null, description = 'desc'): Listing {
   const trust =
     score == null
       ? ({ ...emptyReport(), label: 'not_checked', labelText: 'Not checked' } as DualTrustReport)
@@ -46,7 +50,7 @@ function withScore(slug: string, score: number | null): Listing {
     id: slug,
     slug,
     name: slug,
-    description: 'desc',
+    description,
     url: `https://${slug}.example`,
     kind: 'tool',
     categories: ['saas'],
@@ -68,16 +72,16 @@ describe('mosaic', () => {
 
   it('tile span pattern fills every row to 12 columns with mixed shapes', () => {
     expect(mosaicPatternsFillRows()).toBe(true);
+    expect(mosaicPatternsAreMixed()).toBe(true);
     for (const row of MOSAIC_ROW_PATTERNS) {
       expect(row.reduce((a, b) => a + b, 0)).toBe(12);
+      expect(new Set(row).size).toBeGreaterThan(1);
     }
-    expect(MOSAIC_ROW_PATTERNS[0]).toEqual([6, 3, 3]);
-    expect(MOSAIC_ROW_PATTERNS[1]).toEqual([4, 4, 4]);
-    expect(MOSAIC_ROW_PATTERNS[2]).toEqual([3, 2, 4, 3]);
+    expect(MOSAIC_ROW_PATTERNS[0]).toEqual([6, 4, 2]);
+    expect(MOSAIC_ROW_PATTERNS[1]).toEqual([4, 2, 6]);
     const cycle = mosaicSpanCycle();
     expect(cycle.length).toBeGreaterThan(12);
-    // First 10 spans match the flattened patterns (deterministic).
-    expect(cycle.slice(0, 10)).toEqual([6, 3, 3, 4, 4, 4, 3, 2, 4, 3]);
+    expect(cycle.slice(0, 9)).toEqual([6, 4, 2, 4, 2, 6, 3, 2, 4]);
     expect(mosaicColsAt(0)).toBe(6);
     expect(mosaicColsAt(cycle.length)).toBe(cycle[0]);
   });
@@ -97,13 +101,63 @@ describe('mosaic', () => {
     expect(ranked[1].mosaicRows).toBe(2);
     expect(ranked[2].mosaicRows).toBe(2);
     expect(ranked[3].mosaicRows).toBe(1);
-    // Same inputs → same spans
+    // First pattern row stays mixed widths (6/4/2), not a strip of equals.
+    expect(new Set(ranked.slice(0, 3).map((r) => r.mosaicCols)).size).toBe(3);
     expect(assignMosaicRanks(ranked).map((r) => `${r.mosaicCols}x${r.mosaicRows}`)).toEqual(
       assignMosaicRanks(ranked).map((r) => `${r.mosaicCols}x${r.mosaicRows}`),
     );
     const layout0 = mosaicLayoutForRank(1, 0);
     expect(layout0.cols).toBe(6);
     expect(layout0.rows).toBe(2);
+  });
+
+  it('shrinks empty-description listings to compact tiles', () => {
+    const ranked = assignMosaicRanks([
+      withScore('full', 90, 'A real description for a coding assistant.'),
+      withScore('empty', 80, ''),
+      withScore('spaces', 70, '   '),
+    ]);
+    expect(ranked[0]!.compact).toBe(false);
+    expect(ranked[1]!).toMatchObject({ compact: true, mosaicSize: 'compact', mosaicRows: 1 });
+    expect(ranked[2]!).toMatchObject({ compact: true, mosaicSize: 'compact', mosaicRows: 1 });
+  });
+
+  it('expands the last tile so it fills the remainder of its row', () => {
+    expect(snapMosaicCols(12)).toBe(12);
+    expect(snapMosaicCols(5)).toBe(5);
+    const ranked = assignMosaicRanks([
+      withScore('a', 95),
+      withScore('b', 90),
+      withScore('c', 85),
+      withScore('d', 40),
+    ]);
+    // Walk columns: last tile should land such that used + cols == 12 on its row.
+    let used = 0;
+    for (let i = 0; i < ranked.length; i++) {
+      const cols = ranked[i]!.mosaicCols;
+      if (used + cols > 12) used = 0;
+      used += cols;
+      if (i === ranked.length - 1) {
+        expect(used).toBe(12);
+        expect(ranked[i]!.rowFill || cols === 12 || used === 12).toBe(true);
+      }
+      if (used >= 12) used = 0;
+    }
+
+    const manual: RankedListing[] = [
+      {
+        ...withScore('x', 50),
+        rank: 1,
+        mosaicSize: 'mid',
+        mosaicCols: 3,
+        mosaicRows: 1,
+        compact: false,
+        rowFill: false,
+      },
+    ];
+    expandLastTileToFillRow(manual);
+    expect(manual[0]!.mosaicCols).toBe(12);
+    expect(manual[0]!.rowFill).toBe(true);
   });
 
   it('maps score badges to green / amber / red / grey bands', () => {

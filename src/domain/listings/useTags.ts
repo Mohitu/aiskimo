@@ -60,9 +60,24 @@ const CATEGORY_TO_TAGS: Record<string, readonly UseTag[]> = {
 /**
  * Keyword → tag. Matched against lowercased name + description + categories joined.
  * Longer / more specific phrases first for stable priority when building the haystack scan.
+ *
+ * Gaming is special-cased: tight whole-word list only (avoids substring false positives
+ * like "code" / "Nanocoder" leaking into Gaming).
  */
+const GAMING_WHOLE_WORDS = [
+  'game',
+  'gaming',
+  'unity',
+  'unreal',
+  'godot',
+  'steam',
+  'esports',
+  'esport',
+  'npc',
+  'player',
+] as const;
+
 const KEYWORD_RULES: ReadonlyArray<{ tag: UseTag; words: readonly string[] }> = [
-  { tag: 'gaming', words: ['gaming', 'game ', ' gamer', 'esport', 'unity', 'unreal', 'roblox', 'steam'] },
   { tag: 'programming', words: ['programming', 'developer', 'devtools', 'ide ', 'code ', 'coding', 'github', 'sdk', 'api ', 'typescript', 'python', 'software engineer'] },
   { tag: 'writing', words: ['writing', 'writer', 'copywrit', 'blog', 'essay', 'grammar', 'document', 'markdown', 'content creat'] },
   { tag: 'design', words: ['design', 'figma', 'ui/ux', 'ui ux', 'illustrat', 'graphic', 'prototype', 'wireframe'] },
@@ -75,6 +90,15 @@ const KEYWORD_RULES: ReadonlyArray<{ tag: UseTag; words: readonly string[] }> = 
   { tag: 'customer-support', words: ['customer support', 'customer service', 'helpdesk', 'help desk', 'chatbot', 'support ticket', 'zendesk', 'intercom'] },
   { tag: 'education', words: ['education', 'learning', 'tutor', 'course', 'classroom', 'student', 'teach', 'edtech', 'school'] },
 ];
+
+/** Whole-word match (ASCII word boundaries) for gaming keywords. */
+export function haystackHasGamingWholeWord(hay: string): boolean {
+  for (const word of GAMING_WHOLE_WORDS) {
+    const re = new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`, 'i');
+    if (re.test(hay)) return true;
+  }
+  return false;
+}
 
 export function isUseTag(value: string): value is UseTag {
   return (USE_TAGS as readonly string[]).includes(value);
@@ -102,6 +126,7 @@ export function listingUseTags(listing: Listing): UseTag[] {
     for (const tag of CATEGORY_TO_TAGS[cat] ?? []) found.add(tag);
   }
   const hay = haystackFor(listing);
+  if (haystackHasGamingWholeWord(hay)) found.add('gaming');
   for (const rule of KEYWORD_RULES) {
     if (rule.words.some((w) => hay.includes(w))) found.add(rule.tag);
   }

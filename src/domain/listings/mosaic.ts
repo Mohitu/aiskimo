@@ -8,8 +8,8 @@ import type { Listing } from './types';
 import { bandForScore } from '@/domain/trust/aggregate';
 import type { PillarScore } from '@/domain/trust/types';
 
-/** Column span on the 12-col desktop mosaic. */
-export type MosaicCols = 2 | 3 | 4 | 6;
+/** Column span on the 12-col desktop mosaic (2–12; last-tile fill may use any). */
+export type MosaicCols = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 
 export type MosaicSize = 'hero' | 'wide' | 'mid' | 'compact';
 
@@ -19,21 +19,24 @@ export type RankedListing = Listing & {
   mosaicCols: MosaicCols;
   mosaicRows: 1 | 2;
   compact: boolean;
+  /** Last tile expanded to finish its row. */
+  rowFill: boolean;
 };
 
 /**
  * Repeating row patterns that always sum to 12.
- * Mixed deliberately so consecutive rows never look identical.
+ * Mixed deliberately so consecutive rows never look identical
+ * and no row is a strip of equal tile sizes.
  */
 export const MOSAIC_ROW_PATTERNS: readonly (readonly MosaicCols[])[] = [
-  [6, 3, 3],
-  [4, 4, 4],
-  [3, 2, 4, 3],
   [6, 4, 2],
-  [4, 3, 3, 2],
-  [3, 3, 3, 3],
-  [2, 4, 3, 3],
   [4, 2, 6],
+  [3, 2, 4, 3],
+  [2, 6, 4],
+  [5, 3, 4],
+  [2, 4, 6],
+  [3, 6, 3],
+  [4, 6, 2],
 ] as const;
 
 /** Flattened infinite cycle of column spans from {@link MOSAIC_ROW_PATTERNS}. */
@@ -48,10 +51,16 @@ export function mosaicColsAt(index: number): MosaicCols {
 }
 
 export function mosaicSizeFromCols(cols: MosaicCols, rows: 1 | 2): MosaicSize {
-  if (rows === 2 || cols === 6) return 'hero';
-  if (cols === 4) return 'wide';
+  if (rows === 2 || cols >= 6) return 'hero';
+  if (cols >= 4) return 'wide';
   if (cols === 3) return 'mid';
   return 'compact';
+}
+
+/** Snap a remaining-column count onto a 2–12 mosaic span (exact when possible). */
+export function snapMosaicCols(remaining: number): MosaicCols {
+  const n = Math.max(2, Math.min(12, Math.floor(remaining)));
+  return n as MosaicCols;
 }
 
 /**
@@ -64,10 +73,9 @@ export function mosaicLayoutForRank(rank: number, index: number): {
   size: MosaicSize;
   compact: boolean;
 } {
-  let cols = mosaicColsAt(index);
-  // Prefer wide/hero spans for the top tier when the cycle would make them tiny.
-  if (rank <= 3 && cols <= 2) cols = rank === 1 ? 6 : 4;
-  if (rank === 1 && cols < 4) cols = 6;
+  // Column spans come only from the pattern so every row still sums to 12.
+  // Top-tier emphasis is row-span (taller tiles), not rewriting widths.
+  const cols = mosaicColsAt(index);
   const rows: 1 | 2 = rank <= 3 ? 2 : 1;
   const size = mosaicSizeFromCols(cols, rows);
   const compact = cols === 2 || (cols === 3 && rank > 12);
@@ -99,11 +107,56 @@ export function mosaicSizeForScore(score: number | null | undefined, rank: numbe
   return layout.size;
 }
 
+function hasDescription(listing: Listing): boolean {
+  return Boolean(listing.description?.trim());
+}
+
+/**
+ * Expand the final tile so it consumes the remainder of its row.
+ * Prevents a lone short tile sitting on the left of an empty track.
+ */
+export function expandLastTileToFillRow(ranked: RankedListing[]): void {
+  if (ranked.length === 0) return;
+  let used = 0;
+  for (let i = 0; i < ranked.length; i++) {
+    const tile = ranked[i]!;
+    if (used + tile.mosaicCols > 12) used = 0;
+    if (i === ranked.length - 1) {
+      const remaining = 12 - used;
+      const next = snapMosaicCols(remaining);
+      if (next !== tile.mosaicCols) {
+        tile.mosaicCols = next;
+        tile.rowFill = true;
+        if (!tile.compact) {
+          tile.mosaicSize = mosaicSizeFromCols(next, tile.mosaicRows);
+        }
+        if (next <= 2) tile.compact = true;
+      } else if (used === 0 && next >= 6) {
+        // Alone on the final row already spanning a wide tile — still mark fill.
+        tile.rowFill = next === 12;
+      }
+      return;
+    }
+    used += tile.mosaicCols;
+    if (used >= 12) used = 0;
+  }
+}
+
 export function assignMosaicRanks(listings: Listing[], rankOffset = 0): RankedListing[] {
   const sorted = sortByTrustScore(listings);
-  return sorted.map((listing, i) => {
+  const ranked: RankedListing[] = sorted.map((listing, i) => {
     const rank = rankOffset + i + 1;
-    const layout = mosaicLayoutForRank(rank, i);
+    let layout = mosaicLayoutForRank(rank, i);
+    // Empty descriptions shrink to compact tiles so they don't leave blank body space.
+    if (!hasDescription(listing)) {
+      const cols: MosaicCols = layout.cols >= 4 ? 3 : 2;
+      layout = {
+        cols,
+        rows: 1,
+        size: 'compact',
+        compact: true,
+      };
+    }
     return {
       ...listing,
       rank,
@@ -111,8 +164,11 @@ export function assignMosaicRanks(listings: Listing[], rankOffset = 0): RankedLi
       mosaicCols: layout.cols,
       mosaicRows: layout.rows,
       compact: layout.compact,
+      rowFill: false,
     };
   });
+  expandLastTileToFillRow(ranked);
+  return ranked;
 }
 
 /** Display bands for mosaic score badges (owner palette). */
@@ -144,4 +200,9 @@ export function scanStatusLabel(listing: Listing): string {
 /** Verify each pattern row sums to 12 (used by tests). */
 export function mosaicPatternsFillRows(): boolean {
   return MOSAIC_ROW_PATTERNS.every((row) => row.reduce((a, b) => a + b, 0) === 12);
+}
+
+/** True when a pattern row uses more than one distinct span (no uniform strips). */
+export function mosaicPatternsAreMixed(): boolean {
+  return MOSAIC_ROW_PATTERNS.every((row) => new Set(row).size > 1);
 }

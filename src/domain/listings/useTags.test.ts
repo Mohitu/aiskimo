@@ -68,6 +68,33 @@ describe('useTags', () => {
     expect(listingUseTags(g)).toContain('gaming');
   });
 
+  it('does not mislabel coding tools as gaming via substring matches', () => {
+    const nano = listing({
+      slug: 'nanocoder',
+      name: 'Nanocoder',
+      description: 'A coding agent for developers that writes TypeScript and Python.',
+      categories: ['coding'],
+    });
+    expect(listingUseTags(nano)).toContain('programming');
+    expect(listingUseTags(nano)).not.toContain('gaming');
+
+    const endgame = listing({
+      slug: 'endgame-docs',
+      name: 'Endgame Docs',
+      description: 'Documentation search for software engineers.',
+      categories: ['saas'],
+    });
+    expect(listingUseTags(endgame)).not.toContain('gaming');
+
+    const steamGame = listing({
+      slug: 'steam-npc',
+      name: 'Steam NPC Kit',
+      description: 'Build player-facing NPCs for a Unity game.',
+      categories: ['llm'],
+    });
+    expect(listingUseTags(steamGame)).toContain('gaming');
+  });
+
   it('filters and titles /use pages', () => {
     const items = [
       listing({ slug: 'a', name: 'Design Kit', description: 'Figma-friendly design system.', categories: ['design'] }),

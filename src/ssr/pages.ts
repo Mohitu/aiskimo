@@ -112,7 +112,7 @@ function mosaicTile(l: RankedListing, origin: string): string {
       ? `<p class="mosaic-kicker">Top by security</p>`
       : '';
   const style = `--mosaic-cols:${l.mosaicCols};--mosaic-rows:${l.mosaicRows}`;
-  const sizeClass = `size-${l.mosaicSize} cols-${l.mosaicCols} rows-${l.mosaicRows}${l.compact ? ' is-compact' : ''}`;
+  const sizeClass = `size-${l.mosaicSize} cols-${l.mosaicCols} rows-${l.mosaicRows}${l.compact ? ' is-compact' : ''}${l.rowFill ? ' is-row-fill' : ''}`;
 
   if (l.compact) {
     const pills = tags.slice(0, 2).map((t) => `<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[t])}</span>`);

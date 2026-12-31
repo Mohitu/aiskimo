@@ -82,6 +82,8 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toMatch(/class="mosaic-tile size-/);
     expect(html).not.toContain('class="rrail"');
     expect(html).toContain('min(100%, 720px)');
+    expect(html).toContain('repeat(2, minmax(0, 1fr))');
+    expect(html).toContain('align-items: stretch');
   });
 
   it('use/gaming follows noindex when fewer than 3 scanned tagged listings', () => {
