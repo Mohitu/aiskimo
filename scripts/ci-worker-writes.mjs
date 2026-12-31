@@ -12,7 +12,6 @@ import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import pg from 'pg';
 
-const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workerDir = path.join(root, 'worker');
 
@@ -32,7 +31,8 @@ if (!existsSync(path.join(root, 'dist', 'index.html'))) {
   if (build.status !== 0) process.exit(build.status ?? 1);
 }
 
-const { unstable_dev } = require(path.join(workerDir, 'node_modules/wrangler'));
+const workerRequire = createRequire(new URL('../worker/package.json', import.meta.url));
+const { unstable_dev } = workerRequire('wrangler');
 
 const pool = new pg.Pool({
   connectionString: databaseUrl,
