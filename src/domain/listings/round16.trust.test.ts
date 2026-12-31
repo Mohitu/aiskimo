@@ -126,16 +126,21 @@ describe('Round 16 Trust credibility', () => {
     expect(warnedReport.trust.score).toBe(100 - TRUST_SECURITY_WARN_PENALTY);
     void warned;
 
-    const failed = buildDualReport([
+    const failedChecks: CheckResult[] = [
       check('transport_security', 'security', 'pass', 10),
       check('authentication', 'security', 'pass', 20),
       check('permissions', 'security', 'pass', 20),
-      check('known_vulnerabilities', 'security', 'fail', 25),
+      {
+        ...check('known_vulnerabilities', 'security', 'fail', 25),
+        summary: 'Critical advisory present',
+        evidence: { critical: true, items: [{ id: 'GHSA-x', severity: 'critical' }] },
+      },
       check('dependencies_integrity', 'security', 'pass', 10),
       check('maintenance', 'security', 'pass', 10),
       check('web_security_config', 'security', 'pass', 5),
       ...fullTrustPass,
-    ]);
+    ];
+    const failed = buildDualReport(failedChecks);
     expect(failed.trust.score).toBe(100 - TRUST_SECURITY_FAIL_PENALTY);
   });
 
