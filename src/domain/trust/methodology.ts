@@ -62,16 +62,18 @@ export const METHODOLOGY = {
   scoringRules: [
     'Each check has a fixed weight (max points): Security S1–S7 and Trust T1–T6 per docs/methodology.md.',
     'Pass awards full points; partial (warn) awards half; fail awards zero.',
-    'Unknown evidence is never Pass or Fail; it reduces coverage only.',
+    'Unknown evidence is never Pass or Fail; it reduces coverage only (including infrastructure misses such as rate-limited advisories).',
     'Not applicable (skip) is excluded from both score and coverage, with a recorded reason.',
     'Coverage = sum of weights of known applicable checks ÷ sum of weights of all applicable checks. Below 60% → Insufficient evidence (no numeric score).',
+    'Trust Score is capped by the lower of Security and Trust coverage, then reduced for each Security WARN (−8) or FAIL (−15). A Trust Score of 100 requires 100% dual coverage and no WARN or FAIL on any check.',
+    'Directory ranking uses Trust Score, then Security Score, then coverage, then slug.',
     'Combined labels (in order): Not checked, High concern, Insufficient evidence, Strong, Good, Caution; plus a Stale flag.',
     'Failed rescans keep the last successful result and record the failed attempt.',
   ],
   securityIntro:
     'Security Score (S1–S7) measures transport security, authentication, permissions, known vulnerabilities, dependency integrity, maintenance, and web security configuration.',
   trustIntro:
-    'Trust Score (T1–T6) measures publisher identity, privacy policy, data retention/deletion, training and sharing, security disclosure, and ownership transparency.',
+    'Trust Score (T1–T6) measures publisher identity, privacy policy, data retention/deletion, training and sharing, security disclosure, and ownership transparency. After those pillar points are tallied, Trust is capped by evidence coverage and discounted when Security checks warn or fail — so a listing cannot show Trust 100 beside incomplete coverage or open security findings.',
   checks: [
     secDoc(
       'transport_security',

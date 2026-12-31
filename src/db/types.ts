@@ -142,7 +142,17 @@ export function rowToListing(row: ListingRow, report?: DualTrustReport): Listing
  */
 export function normalizeReport(report: DualTrustReport | undefined): DualTrustReport | undefined {
   if (!report) return undefined;
-  if (!Array.isArray(report.checks) || report.checks.length === 0) return report;
+  // Prefer recomputing from stored checks so formula updates (e.g. Trust credibility)
+  // apply immediately without waiting for a rescan.
+  if (Array.isArray(report.checks) && report.checks.length > 0) {
+    return buildDualReport(report.checks, report.checkedAt || new Date().toISOString(), {
+      lastChangedAt: report.lastChangedAt,
+      lastAttemptAt: report.lastAttemptAt,
+      scanFailed: report.scanFailed,
+      stale: report.stale ?? false,
+      limitations: report.limitations,
+    });
+  }
 
   const versionMismatch = Boolean(report.version && report.version !== TRUST_CHECK_VERSION);
   if (versionMismatch) {
@@ -162,13 +172,7 @@ export function normalizeReport(report: DualTrustReport | undefined): DualTrustR
     };
   }
 
-  return buildDualReport(report.checks, report.checkedAt || new Date().toISOString(), {
-    lastChangedAt: report.lastChangedAt,
-    lastAttemptAt: report.lastAttemptAt,
-    scanFailed: report.scanFailed,
-    stale: report.stale ?? false,
-    limitations: report.limitations,
-  });
+  return report;
 }
 
 export function decodeScanReport(value: unknown): DualTrustReport | undefined {

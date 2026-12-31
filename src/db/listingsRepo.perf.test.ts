@@ -21,7 +21,7 @@ function fakeTrust(i: number): Dualish {
     security: 50 + (i % 40),
     trust: 45 + (i % 35),
     checkedAt: `2026-06-${String((i % 27) + 1).padStart(2, '0')}T12:00:00.000Z`,
-    version: '0.2.0',
+    version: '0.3.0',
   };
 }
 

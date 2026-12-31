@@ -106,6 +106,52 @@ export function scorePillar(pillar: ScorePillar, checks: CheckResult[]): PillarS
   };
 }
 
+/** Per-check Trust penalty when Security findings undermine listing credibility. */
+export const TRUST_SECURITY_WARN_PENALTY = 8;
+export const TRUST_SECURITY_FAIL_PENALTY = 15;
+
+/**
+ * Trust Score credibility gate (methodology v0.3):
+ * - Cap Trust by min(Security, Trust) evidence coverage (cannot outrun what we measured).
+ * - Subtract fixed penalties for Security WARN / FAIL findings.
+ * - Reserve 100 for full dual coverage with no WARN or FAIL anywhere.
+ */
+export function applyTrustCredibility(
+  trust: PillarScore,
+  security: PillarScore,
+  checks: CheckResult[],
+): PillarScore {
+  if (trust.coverage < 60 || trust.rawScore == null) {
+    return {
+      ...trust,
+      score: null,
+      band: bandForScore(null, trust.coverage),
+    };
+  }
+
+  const evidenceCoverage = Math.min(security.coverage, trust.coverage);
+  let adjusted = Math.min(trust.rawScore, evidenceCoverage);
+
+  const secWarns = checks.filter((c) => c.pillar === 'security' && c.status === 'warn').length;
+  const secFails = checks.filter((c) => c.pillar === 'security' && c.status === 'fail').length;
+  adjusted = Math.max(
+    0,
+    adjusted - secWarns * TRUST_SECURITY_WARN_PENALTY - secFails * TRUST_SECURITY_FAIL_PENALTY,
+  );
+
+  const anyWarnOrFail = checks.some((c) => c.status === 'warn' || c.status === 'fail');
+  if (adjusted >= 100 && (evidenceCoverage < 100 || anyWarnOrFail)) {
+    adjusted = 99;
+  }
+
+  const score = Math.round(adjusted);
+  return {
+    ...trust,
+    score,
+    band: bandForScore(score, trust.coverage),
+  };
+}
+
 /**
  * Combined label — first matching rule in methodology order.
  */
@@ -161,7 +207,8 @@ export function buildDualReport(
   } = {},
 ): DualTrustReport {
   const security = scorePillar('security', checks);
-  const trust = scorePillar('trust', checks);
+  const trustRaw = scorePillar('trust', checks);
+  const trust = applyTrustCredibility(trustRaw, security, checks);
   const label = combineLabel(security, trust);
   security.summary = summaryForPillar('security', security.score, security.coverage, label);
   trust.summary = summaryForPillar('trust', trust.score, trust.coverage, label);

@@ -65,9 +65,19 @@ function withScore(slug: string, score: number | null, description = 'desc'): Li
 }
 
 describe('mosaic', () => {
-  it('orders by trust/security score descending with stable slug ties', () => {
+  it('orders by trust, then security, then coverage, then slug', () => {
     const items = [withScore('b-low', 40), withScore('a-high', 90), withScore('c-mid', 70), withScore('d-mid', 70)];
     expect(sortByTrustScore(items).map((l) => l.slug)).toEqual(['a-high', 'c-mid', 'd-mid', 'b-low']);
+
+    const sameTrust = withScore('sec-low', 80);
+    sameTrust.trust!.security.score = 40;
+    const sameTrustHighSec = withScore('sec-high', 80);
+    sameTrustHighSec.trust!.security.score = 90;
+    // Trust pillar is score-5 → 75 for both; Security breaks the tie.
+    expect(sortByTrustScore([sameTrust, sameTrustHighSec]).map((l) => l.slug)).toEqual([
+      'sec-high',
+      'sec-low',
+    ]);
   });
 
   it('tile span pattern fills every row to 12 columns with mixed shapes', () => {
@@ -98,8 +108,8 @@ describe('mosaic', () => {
     ]);
     expect(ranked.map((r) => r.slug)).toEqual(['a', 'm', 'z', 'n', 'o', 'p']);
     expect(ranked[0]).toMatchObject({ rank: 1, mosaicCols: 6, mosaicRows: 2 });
-    expect(ranked[1].mosaicRows).toBe(2);
-    expect(ranked[2].mosaicRows).toBe(2);
+    expect(ranked[1].mosaicRows).toBe(2); // cols-4 → tall rich
+    expect(ranked[2].mosaicRows).toBe(1); // cols-2 stays short so dense can fill gaps
     expect(ranked[3].mosaicRows).toBe(1);
     // First pattern row stays mixed widths (6/4/2), not a strip of equals.
     expect(new Set(ranked.slice(0, 3).map((r) => r.mosaicCols)).size).toBe(3);

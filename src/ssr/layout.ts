@@ -653,7 +653,8 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   grid-auto-rows: minmax(72px, auto);
   grid-auto-flow: dense;
   gap: 12px;
-  align-items: stretch;
+  /* Short tiles stay content-sized; dense packing fills holes beside tall heroes. */
+  align-items: start;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -697,8 +698,12 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   align-self: start; height: auto;
 }
 .mosaic-tile.is-rich {
-  min-height: 0; height: 100%;
-  align-self: stretch;
+  /* Rich heroes may stretch within their own row-span; others stay start-aligned. */
+  min-height: 0; height: auto;
+  align-self: start;
+}
+.mosaic-tile.is-rich.rows-2 {
+  min-height: calc(2 * 72px + 12px);
 }
 .mosaic-tile.is-rich .mosaic-rich-grid { flex: 1 1 auto; min-height: 0; }
 .mosaic-tile.is-compact {
@@ -987,7 +992,10 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
     box-sizing: border-box;
   }
   .mast { margin-bottom: 0; }
-  .mast h1 { font-size: 24px; max-width: none; margin-top: 6px; }
+  .mast h1 {
+    font-size: 24px; max-width: none; margin-top: 6px;
+    text-wrap: balance;
+  }
   .mast .lede { font-size: 14px; max-width: 100%; margin-top: 6px; line-height: 1.45; }
   .tabs { gap: 14px; padding: 0 2px; max-width: 100%; }
   .tabs a, .tabs span { font-size: 15px; height: 32px; }

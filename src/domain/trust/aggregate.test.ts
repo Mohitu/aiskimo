@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  TRUST_SECURITY_FAIL_PENALTY,
+  TRUST_SECURITY_WARN_PENALTY,
+  applyTrustCredibility,
   bandForScore,
   buildDualReport,
   combineLabel,
@@ -52,7 +55,7 @@ describe('dual score aggregate', () => {
     expect(pillar.band).toBe('weak');
   });
 
-  it('buildDualReport separates pillars', () => {
+  it('buildDualReport separates pillars and discounts Trust for Security fails', () => {
     const report = buildDualReport(
       [
         check('transport_security', 'security', 'pass', 10),
@@ -63,10 +66,77 @@ describe('dual score aggregate', () => {
     );
     // security known weight 15, points 10 → score 67; coverage 100
     expect(report.security.score).toBe(67);
-    expect(report.trust.score).toBe(100);
+    // Trust raw 100, then −FAIL penalty; 100 reserved for clean full coverage
+    expect(report.trust.score).toBe(100 - TRUST_SECURITY_FAIL_PENALTY);
     expect(report.methodologyPath).toBe('/methodology');
     expect(report.limitations.length).toBeGreaterThan(0);
     expect(report.version).toBeTruthy();
+  });
+
+  it('caps Trust by coverage and reserves 100 for full clean evidence', () => {
+    const trustChecks = [
+      check('publisher_identity', 'trust', 'pass', 20),
+      check('privacy_policy', 'trust', 'pass', 15),
+      check('data_retention', 'trust', 'pass', 20),
+      check('training_sharing', 'trust', 'pass', 20),
+      check('security_disclosure', 'trust', 'pass', 15),
+      check('ownership_transparency', 'trust', 'pass', 10),
+    ];
+    // Partial security coverage: one unknown of weight 40 → coverage 60 on security if others pass
+    const lowCoverage = buildDualReport(
+      [
+        check('transport_security', 'security', 'pass', 10),
+        check('authentication', 'security', 'unknown', 40),
+        check('web_security_config', 'security', 'pass', 5),
+        ...trustChecks,
+      ],
+      '2026-01-01T00:00:00.000Z',
+    );
+    expect(lowCoverage.security.coverage).toBe(27); // 15/55
+    // Trust pillar may be 100 raw, but credibility caps by min coverage
+    expect(lowCoverage.trust.rawScore).toBe(100);
+    expect(lowCoverage.trust.score).toBeLessThanOrEqual(lowCoverage.coverage);
+    expect(lowCoverage.trust.score).toBeLessThan(100);
+
+    const clean = buildDualReport(
+      [
+        check('transport_security', 'security', 'pass', 10),
+        check('authentication', 'security', 'pass', 20),
+        check('permissions', 'security', 'pass', 20),
+        check('known_vulnerabilities', 'security', 'pass', 25),
+        check('dependencies_integrity', 'security', 'pass', 10),
+        check('maintenance', 'security', 'pass', 10),
+        check('web_security_config', 'security', 'pass', 5),
+        ...trustChecks,
+      ],
+      '2026-01-01T00:00:00.000Z',
+    );
+    expect(clean.coverage).toBe(100);
+    expect(clean.trust.score).toBe(100);
+
+    const warned = buildDualReport(
+      [
+        check('transport_security', 'security', 'pass', 10),
+        check('authentication', 'security', 'pass', 20),
+        check('permissions', 'security', 'pass', 20),
+        check('known_vulnerabilities', 'security', 'pass', 25),
+        check('dependencies_integrity', 'security', 'pass', 10),
+        check('maintenance', 'security', 'pass', 10),
+        check('web_security_config', 'security', 'warn', 5),
+        ...trustChecks,
+      ],
+      '2026-01-01T00:00:00.000Z',
+    );
+    expect(warned.trust.score).toBe(100 - TRUST_SECURITY_WARN_PENALTY);
+    expect(warned.trust.score).toBeLessThan(100);
+  });
+
+  it('applyTrustCredibility is idempotent on already-adjusted inputs', () => {
+    const security = scorePillar('security', [check('transport_security', 'security', 'warn', 10)]);
+    const trust = scorePillar('trust', [check('privacy_policy', 'trust', 'pass', 15)]);
+    const once = applyTrustCredibility(trust, security, [...security.checks, ...trust.checks]);
+    const twice = applyTrustCredibility(once, security, [...security.checks, ...trust.checks]);
+    expect(twice.score).toBe(once.score);
   });
 
   it('treats unknown as coverage loss, never as fail points', () => {

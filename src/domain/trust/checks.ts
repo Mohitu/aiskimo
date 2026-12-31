@@ -494,6 +494,64 @@ export async function checkPermissions(
 /** @deprecated */
 export const checkMcpPermissions = checkPermissions;
 
+/** Cap concurrent GitHub advisories queries across rescans so we get real results. */
+const ADVISORIES_MAX_IN_FLIGHT = 2;
+let advisoriesInFlight = 0;
+const advisoriesWaiters: Array<() => void> = [];
+
+async function withAdvisoriesSlot<T>(fn: () => Promise<T>): Promise<T> {
+  while (advisoriesInFlight >= ADVISORIES_MAX_IN_FLIGHT) {
+    await new Promise<void>((resolve) => {
+      advisoriesWaiters.push(resolve);
+    });
+  }
+  advisoriesInFlight += 1;
+  try {
+    return await fn();
+  } finally {
+    advisoriesInFlight -= 1;
+    const next = advisoriesWaiters.shift();
+    if (next) next();
+  }
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Retry GitHub advisories on 429/503 with exponential backoff. */
+export async function fetchAdvisoriesWithRetry(
+  deps: TrustCheckDeps,
+  url: string,
+  opts: { attempts?: number; baseDelayMs?: number } = {},
+): Promise<Response | null> {
+  const attempts = opts.attempts ?? 3;
+  const baseDelayMs = opts.baseDelayMs ?? 300;
+  let last: Response | null = null;
+  for (let i = 0; i < attempts; i++) {
+    last = await safeFetch(deps, url, {
+      headers: { accept: 'application/vnd.github+json' },
+    });
+    if (!last) return null;
+    if (last.status !== 429 && last.status !== 503) return last;
+    if (i < attempts - 1) {
+      const delay = Math.min(4000, baseDelayMs * 2 ** i) + Math.floor(Math.random() * 120);
+      await sleepMs(delay);
+    }
+  }
+  return last;
+}
+
+/** Incomplete advisories check — lowers coverage only; never a tile finding. */
+function advisoriesIncomplete(evidence: Record<string, unknown>): CheckResult {
+  return sec(
+    'known_vulnerabilities',
+    'unknown',
+    'Advisories check not completed.',
+    { incomplete: true, ...evidence },
+  );
+}
+
 /** S4 — Known vulnerabilities */
 export async function checkKnownVulnerabilities(
   target: TrustCheckTarget,
@@ -513,9 +571,7 @@ export async function checkKnownVulnerabilities(
   }
 
   const url = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/security-advisories`;
-  const res = await safeFetch(deps, url, {
-    headers: { accept: 'application/vnd.github+json' },
-  });
+  const res = await withAdvisoriesSlot(() => fetchAdvisoriesWithRetry(deps, url));
 
   if (!res || res.status === 404 || res.status === 403) {
     return sec(
@@ -525,10 +581,12 @@ export async function checkKnownVulnerabilities(
       { status: res?.status ?? null },
     );
   }
+  if (res.status === 429 || res.status === 503) {
+    // Rate limit / upstream overload: incomplete evidence, not a tool finding.
+    return advisoriesIncomplete({ status: res.status });
+  }
   if (!res.ok) {
-    return sec('known_vulnerabilities', 'unknown', `Advisories query returned HTTP ${res.status}.`, {
-      status: res.status,
-    });
+    return advisoriesIncomplete({ status: res.status });
   }
 
   const advisories = (await res.json()) as Array<{

@@ -64,8 +64,8 @@ export function snapMosaicCols(remaining: number): MosaicCols {
 }
 
 /**
- * Top 3 get taller tiles (row span 2). Column span still comes from the
- * pattern so rows pack without gaps under `grid-auto-flow: dense`.
+ * Top ranks get taller tiles only when wide enough for rich chrome (cols ≥ 4).
+ * Narrow top-tier spans stay rows=1 so dense packing can fill gaps beside heroes.
  */
 export function mosaicLayoutForRank(rank: number, index: number): {
   cols: MosaicCols;
@@ -76,7 +76,7 @@ export function mosaicLayoutForRank(rank: number, index: number): {
   // Column spans come only from the pattern so every row still sums to 12.
   // Top-tier emphasis is row-span (taller tiles), not rewriting widths.
   const cols = mosaicColsAt(index);
-  const rows: 1 | 2 = rank <= 3 ? 2 : 1;
+  const rows: 1 | 2 = rank <= 3 && cols >= 4 ? 2 : 1;
   const size = mosaicSizeFromCols(cols, rows);
   // Top-tier tiles keep their body copy even on a 2-col span; only lower
   // ranks use the compact (no-description) chrome for small tracks.
@@ -93,11 +93,23 @@ export function listingRankScore(listing: Listing): number {
   return -1;
 }
 
-/** Descending by score; stable slug tie-break so equal scores do not shuffle. */
+function listingSecurityScore(listing: Listing): number {
+  return listing.trust?.security.score ?? -1;
+}
+
+function listingCoverage(listing: Listing): number {
+  return listing.trust?.coverage ?? -1;
+}
+
+/** Descending Trust, then Security, then coverage; stable slug last. */
 export function sortByTrustScore(listings: Listing[]): Listing[] {
   return [...listings].sort((a, b) => {
-    const diff = listingRankScore(b) - listingRankScore(a);
-    if (diff !== 0) return diff;
+    const td = listingRankScore(b) - listingRankScore(a);
+    if (td !== 0) return td;
+    const sd = listingSecurityScore(b) - listingSecurityScore(a);
+    if (sd !== 0) return sd;
+    const cd = listingCoverage(b) - listingCoverage(a);
+    if (cd !== 0) return cd;
     return a.slug.localeCompare(b.slug);
   });
 }

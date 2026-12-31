@@ -104,14 +104,29 @@ function scoreBadgeHtml(listing: Listing): string {
   return `<span class="score-badge band-${band}" title="Trust score">${escapeHtml(label)}</span>`;
 }
 
+/** Weak trailing words that look broken when an ellipsis follows (e.g. "to…"). */
+const WEAK_CLIP_TAIL =
+  /^(?:a|an|the|and|or|but|to|of|for|in|on|at|by|with|from|as|is|are|be|into|onto|over|under|via|vs|vs\.)$/i;
+
 /** Clip prose on a word boundary so mosaic descriptions never end mid-word. */
 export function clipAtWord(text: string, max: number): string {
   const t = text.trim().replace(/\s+/g, ' ');
   if (t.length <= max) return t;
   const slice = t.slice(0, max + 1);
   const sp = slice.lastIndexOf(' ');
-  const base = sp >= Math.floor(max * 0.55) ? slice.slice(0, sp) : t.slice(0, max);
-  return `${base.replace(/[\s.,;:!?/-]+$/u, '')}…`;
+  let base = sp >= Math.floor(max * 0.55) ? slice.slice(0, sp) : t.slice(0, max);
+  base = base.replace(/[\s.,;:!?/-]+$/u, '');
+  // Drop dangling function words so ellipsis never lands on "to…" / "and…".
+  for (;;) {
+    const parts = base.split(' ');
+    if (parts.length < 2) break;
+    const last = parts[parts.length - 1]!;
+    if (!WEAK_CLIP_TAIL.test(last)) break;
+    parts.pop();
+    base = parts.join(' ');
+  }
+  if (!base) base = t.slice(0, Math.min(max, t.length)).trim();
+  return `${base}…`;
 }
 
 const FINDING_STATUS_RANK: Record<CheckResult['status'], number> = {
@@ -143,22 +158,55 @@ function listingHasScan(listing: Listing): boolean {
   );
 }
 
-/** Prefer concerning checks, then higher-weight ones — for hero tile summaries. */
-export function topFindings(listing: Listing, limit = 3): MosaicFinding[] {
+/** Infrastructure / incomplete-check noise — never a tile finding about the tool. */
+const NON_FINDING_SUMMARY =
+  /HTTP\s*429|rate\s*limit|not completed|query returned HTTP|could not be parsed|advisory surface unavailable|advisories are not publicly listed|No GitHub repository linked/i;
+
+/** Generic pass blurbs that repeat across tiles — keep at most one, prefer distinctive. */
+const GENERIC_PASS_SUMMARY =
+  /Public URL uses HTTPS|HTTPS is enforced|No published GitHub security advisories|of applicable checks returned evidence|Security score reflects|Trust score reflects/i;
+
+function isTileFinding(c: CheckResult): boolean {
+  if (c.status === 'skip' || c.status === 'unknown') return false;
+  if (c.evidence?.incomplete === true) return false;
+  if (NON_FINDING_SUMMARY.test(c.summary)) return false;
+  return true;
+}
+
+function findingFingerprint(c: CheckResult): string {
+  // Collapse near-duplicates (same check id or same generic pass family).
+  if (c.status === 'pass' && GENERIC_PASS_SUMMARY.test(c.summary)) return `generic-pass:${c.id}`;
+  return `${c.status}:${c.id}`;
+}
+
+/** Prefer concerning, distinctive checks — at most two for hero tiles. */
+export function topFindings(listing: Listing, limit = 2): MosaicFinding[] {
   const checks = listing.trust?.checks ?? [];
-  const fromScan = [...checks]
-    .filter((c) => c.status !== 'skip')
+  const ranked = [...checks]
+    .filter(isTileFinding)
     .sort((a, b) => {
       const byStatus = FINDING_STATUS_RANK[a.status] - FINDING_STATUS_RANK[b.status];
       if (byStatus !== 0) return byStatus;
+      // Prefer non-generic warnings/fails before generic passes.
+      const aGeneric = a.status === 'pass' && GENERIC_PASS_SUMMARY.test(a.summary) ? 1 : 0;
+      const bGeneric = b.status === 'pass' && GENERIC_PASS_SUMMARY.test(b.summary) ? 1 : 0;
+      if (aGeneric !== bGeneric) return aGeneric - bGeneric;
       return b.maxPoints - a.maxPoints;
-    })
-    .slice(0, limit)
-    .map((c) => ({
+    });
+
+  const seen = new Set<string>();
+  const fromScan: MosaicFinding[] = [];
+  for (const c of ranked) {
+    const fp = findingFingerprint(c);
+    if (seen.has(fp)) continue;
+    seen.add(fp);
+    fromScan.push({
       status: c.status,
       title: CHECK_TITLES[c.id] ?? c.id,
       summary: c.summary,
-    }));
+    });
+    if (fromScan.length >= limit) break;
+  }
   if (fromScan.length) return fromScan;
   if (!listingHasScan(listing)) return [];
 
@@ -197,7 +245,7 @@ export function topFindings(listing: Listing, limit = 3): MosaicFinding[] {
 }
 
 function mosaicFindingsHtml(listing: Listing): string {
-  const findings = topFindings(listing, 3);
+  const findings = topFindings(listing, 2);
   if (!findings.length) {
     if (listingHasScan(listing)) {
       return `<p class="mosaic-findings-empty muted">Scan on file — open the safety report for full checks.</p>`;
@@ -1178,7 +1226,7 @@ export function renderMethodology(
 
     ${
       focus === 'changelog'
-        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
+        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.3.0: Trust Score capped by evidence coverage and discounted for Security WARN/FAIL; Trust 100 requires full dual coverage with no warnings; ranking ties break on Security then coverage; advisories HTTP 429 is incomplete evidence (not a finding) with retry/backoff.</li><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
         : ''
     }
     ${
