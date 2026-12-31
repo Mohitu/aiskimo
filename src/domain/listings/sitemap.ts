@@ -2,8 +2,9 @@
  * Sitemap generation from published, indexable listings.
  */
 
-import { categoryPath, directoryPath, totalPages, DIRECTORY_PAGE_SIZE } from './pagination';
+import { categoryPath, directoryPath, totalPages, DIRECTORY_PAGE_SIZE, useTagPagePath } from './pagination';
 import { indexableAlternativesSlugs, isSafetyIndexable } from './seoIndexability';
+import { filterByUseTag, indexableUseTags, useTagPath } from './useTags';
 import type { Listing } from './types';
 
 export interface SitemapUrl {
@@ -90,6 +91,20 @@ export function listingSitemapEntries(
     }
   }
 
+  for (const tag of indexableUseTags(published)) {
+    const inTag = filterByUseTag(published, tag);
+    const lastmod = newestLastmod(inTag);
+    const pages = totalPages(inTag.length, DIRECTORY_PAGE_SIZE);
+    for (let page = 1; page <= pages; page++) {
+      urls.push({
+        loc: `${base}${page <= 1 ? useTagPath(tag) : useTagPagePath(tag, page)}`,
+        changefreq: 'daily',
+        priority: page === 1 ? '0.75' : '0.65',
+        lastmod,
+      });
+    }
+  }
+
   const altSlugs = indexableAlternativesSlugs(published);
 
   for (const listing of published) {
@@ -149,7 +164,10 @@ export function sitemapByType(
         u.loc.includes('/built-with/'),
     ),
     categories: all.filter(
-      (u) => u.loc.includes(`${base}/category/`) || u.loc.includes(`${base}/directory`),
+      (u) =>
+        u.loc.includes(`${base}/category/`) ||
+        u.loc.includes(`${base}/directory`) ||
+        u.loc.includes(`${base}/use/`),
     ),
     resources: all.filter(
       (u) =>
@@ -158,7 +176,8 @@ export function sitemapByType(
         !u.loc.includes('/alternatives/') &&
         !u.loc.includes('/built-with/') &&
         !u.loc.includes(`${base}/category/`) &&
-        !u.loc.includes(`${base}/directory`),
+        !u.loc.includes(`${base}/directory`) &&
+        !u.loc.includes(`${base}/use/`),
     ),
   };
 }

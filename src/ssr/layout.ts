@@ -242,7 +242,7 @@ export function layout(opts: {
         <img src="${escapeHtml(logoSrc)}" alt="AIskimo" height="34" width="43" />
         <span class="wordmark">AIskimo</span>
       </a>
-      <form class="search" action="/" method="get" role="search">
+      <form class="search" action="/search" method="get" role="search">
         <span class="search-ico">${iconSearch()}</span>
         <input type="search" name="q" placeholder="Search tools, MCP servers, scores" aria-label="Search listings" />
       </form>
@@ -512,7 +512,7 @@ button, input, textarea, select { font-family: inherit; }
 
 /* CardShell */
 .list { display: grid; gap: 12px; }
-.feed-card, .score, .check, .form, .rail-panel {
+.feed-card, .score, .check, .form, .rail-panel, .mosaic-tile {
   border-radius: ${radius.card}px;
   background: ${color.surface};
   border: 1px solid ${color.border};
@@ -525,6 +525,95 @@ a.feed-card {
   padding: 16px 26px; color: inherit; text-decoration: none; transition: border-color .16s ease, box-shadow .16s ease;
 }
 a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28px -16px rgba(16,38,72,.24); }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+}
+.hero-search {
+  display: flex; justify-content: center; width: 100%; margin: 4px 0 6px;
+}
+.hero-search-form {
+  width: min(100%, 640px); display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px 10px 16px; border-radius: 16px;
+  background: ${color.surface}; border: 1px solid ${color.borderCard};
+  box-shadow: ${shadow.card};
+}
+.hero-search-form input[type="search"] {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+  font-size: 16px; color: ${color.ink}; padding: 8px 0;
+}
+.hero-search-form input::placeholder { color: ${color.textDim}; }
+.hero-search-form .btn-primary { flex: none; height: 42px; padding: 0 18px; }
+.use-chips {
+  display: flex; gap: 8px; overflow-x: auto; max-width: 100%;
+  padding: 4px 2px 10px; -webkit-overflow-scrolling: touch; scrollbar-width: thin;
+}
+.use-chip {
+  flex: none; display: inline-flex; align-items: center; height: 34px; padding: 0 14px;
+  border-radius: 999px; border: 1px solid ${color.borderCard};
+  background: ${color.surface}; color: ${color.textStrong};
+  font-size: 13.5px; font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+.use-chip:hover { border-color: #c7d5e6; color: ${color.ink}; background: #f6f9fc; }
+.use-chip.on, .use-chip:focus-visible {
+  background: ${color.blueSoft}; border-color: #c5d6f5; color: ${color.blueDark};
+  outline: none;
+}
+.use-chip:focus-visible { box-shadow: 0 0 0 3px rgba(47,107,232,.25); }
+.mosaic {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.mosaic-tile {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 16px 18px; color: inherit; text-decoration: none;
+  transition: border-color .16s ease, box-shadow .16s ease;
+  min-height: 148px; min-width: 0;
+}
+.mosaic-tile:hover, .mosaic-tile:focus-visible {
+  color: inherit; border-color: #cfdcec;
+  box-shadow: 0 12px 28px -16px rgba(16,38,72,.24);
+  outline: none;
+}
+.mosaic-tile:focus-visible { box-shadow: 0 0 0 3px rgba(47,107,232,.28), 0 12px 28px -16px rgba(16,38,72,.24); }
+.mosaic-tile.size-xl { grid-column: span 6; }
+.mosaic-tile.size-lg { grid-column: span 4; }
+.mosaic-tile.size-md { grid-column: span 3; }
+.mosaic-tile.size-sm { grid-column: span 3; }
+.mosaic-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mosaic-rank {
+  font-family: ${font.mono}; font-size: 11px; letter-spacing: .04em;
+  color: ${color.textDim}; font-weight: 500;
+}
+.score-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 40px; height: 26px; padding: 0 8px; border-radius: 999px;
+  font-family: ${font.mono}; font-size: 12px; font-weight: 600;
+  border: 1px solid ${color.border};
+  background: ${color.surfaceMuted}; color: ${color.text};
+}
+.score-badge.band-strong { background: #eef6e4; color: ${color.olive}; border-color: #d5e6bf; }
+.score-badge.band-moderate { background: #fff6e8; color: ${color.amberText}; border-color: #f0dfc0; }
+.score-badge.band-weak { background: ${color.pinkSoft}; color: ${color.pink}; border-color: #f5cfe0; }
+.score-badge.band-unscored { color: ${color.textDim}; }
+.mosaic-title {
+  margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: ${color.inkDeep};
+  line-height: 1.25;
+}
+.mosaic-tile.size-xl .mosaic-title, .mosaic-tile.size-lg .mosaic-title { font-size: 19px; }
+.mosaic-body {
+  margin: 0; color: ${color.textSecondary}; font-size: 14px; line-height: 1.45;
+  flex: 1;
+}
+.mosaic-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+.mosaic-pills .use-pill { background: ${color.blueSofter}; color: ${color.blueDark}; border-color: #d5e2f8; }
+.mosaic-pills .scan-pill { color: ${color.textFaint}; }
+.mosaic-meta { margin: 0; font-size: 12.5px; }
+.mosaic-safety { font-weight: 600; color: ${color.inkDeep}; }
+.mosaic-safety:hover { color: ${color.blueDark}; }
 .avatar-tile {
   width: 58px; height: 58px; border-radius: 19px; flex: none;
   color: #fff;
@@ -680,6 +769,20 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .site-foot-inner { padding: 24px 14px 96px; }
   .bottom-nav { display: flex; }
   .maincol, .shell { overflow-x: hidden; }
+  .hero-search-form { flex-direction: column; align-items: stretch; padding: 12px; gap: 8px; }
+  .hero-search-form .btn-primary { width: 100%; height: 44px; }
+  .mosaic { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+  .mosaic-tile.size-xl { grid-column: span 6; }
+  .mosaic-tile.size-lg,
+  .mosaic-tile.size-md,
+  .mosaic-tile.size-sm { grid-column: span 3; }
+}
+@media (max-width: 480px) {
+  .mosaic { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mosaic-tile.size-xl,
+  .mosaic-tile.size-lg,
+  .mosaic-tile.size-md,
+  .mosaic-tile.size-sm { grid-column: span 2; }
 }
 @media (max-width: 420px) {
   /* Keep Connect visible; hide Submit (still in bottom nav). */

@@ -1,19 +1,35 @@
 import { findAlternatives } from '@/domain/listings/alternatives';
 import { categoryDisplayName } from '@/domain/listings/categoryLabels';
 import {
+  assignMosaicRanks,
+  scanStatusLabel,
+  scoreBand,
+  sortByTrustScore,
+  type RankedListing,
+} from '@/domain/listings/mosaic';
+import {
   BUILT_WITH_PAGE_SIZE,
   DIRECTORY_PAGE_SIZE,
   builtWithPath,
   categoryPath,
   directoryPath,
   totalPages,
+  useTagPagePath,
 } from '@/domain/listings/pagination';
 import {
   displayedAlternatives,
   isAlternativesIndexable,
   isSafetyIndexable,
 } from '@/domain/listings/seoIndexability';
-import { LISTING_CATEGORIES, type Listing } from '@/domain/listings/types';
+import type { Listing } from '@/domain/listings/types';
+import {
+  USE_TAGS,
+  USE_TAG_LABELS,
+  listingUseTags,
+  type UseTag,
+  useTagPath,
+  useTagTitle,
+} from '@/domain/listings/useTags';
 import { METHODOLOGY } from '@/domain/trust/methodology';
 import type { CheckResult, DualTrustReport, PillarScore } from '@/domain/trust/types';
 import {
@@ -81,44 +97,70 @@ function checkBlock(c: CheckResult): string {
   </article>`;
 }
 
-function initial(name: string): string {
-  const ch = name.trim().charAt(0);
-  return escapeHtml(ch ? ch.toUpperCase() : '?');
+function scoreBadgeHtml(listing: Listing): string {
+  const score = listing.trust?.security.score ?? listing.trust?.trust.score;
+  const band = scoreBand(listing);
+  const label = score == null ? '—' : String(score);
+  return `<span class="score-badge band-${band}" title="Security score">${escapeHtml(label)}</span>`;
 }
 
-/** Same accent set as `src/theme/tokens.ts`; pick stably from the listing name. */
-const AVATAR_ACCENTS = ['blue', 'teal', 'purple', 'amber', 'pink', 'olive', 'slate'] as const;
-
-function accentFor(name: string): (typeof AVATAR_ACCENTS)[number] {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h + name.charCodeAt(i) * (i + 1)) % 997;
-  return AVATAR_ACCENTS[h % AVATAR_ACCENTS.length];
-}
-
-function listingRow(l: Listing, origin: string): string {
-  const sec = l.trust?.security.score;
-  const tru = l.trust?.trust.score;
-  const accent = accentFor(l.name);
-  const secLabel = sec == null ? 'Not scored yet' : String(sec);
-  const truLabel = tru == null ? 'Not scored yet' : String(tru);
-  return `<a class="feed-card hov-card" href="${origin}/l/${encodeURIComponent(l.slug)}">
-    <div class="avatar-tile ${accent}" aria-hidden="true">${initial(l.name)}</div>
-    <div>
-      <p class="feed-title">${escapeHtml(l.name)}</p>
-      <p class="body">${escapeHtml(l.description.slice(0, 160))}${l.description.length > 160 ? '…' : ''}</p>
-      <div class="pills">
-        <span class="pill">${escapeHtml(l.kind)}</span>
-        ${l.categories
-          .slice(0, 4)
-          .map((c) => `<span class="pill">${escapeHtml(categoryDisplayName(c))}</span>`)
-          .join('')}
-      </div>
+function mosaicTile(l: RankedListing, origin: string): string {
+  const href = `${origin}/l/${encodeURIComponent(l.slug)}`;
+  const tags = listingUseTags(l);
+  const descBudget = l.mosaicSize === 'xl' || l.mosaicSize === 'lg' ? 140 : 90;
+  const desc =
+    l.description.length > descBudget
+      ? `${l.description.slice(0, descBudget)}…`
+      : l.description;
+  const cat = l.categories[0] ? categoryDisplayName(l.categories[0]) : l.kind;
+  const status = scanStatusLabel(l);
+  const extra =
+    l.mosaicSize === 'xl' || l.mosaicSize === 'lg'
+      ? `<p class="mosaic-meta muted">${l.trust?.coverage != null ? `${l.trust.coverage}% coverage · ` : ''}Safety page on listing</p>`
+      : '';
+  return `<a class="mosaic-tile size-${l.mosaicSize} hov-card" href="${href}">
+    <div class="mosaic-top">
+      <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
+      ${scoreBadgeHtml(l)}
     </div>
-    <div class="mini-scores" aria-label="Scores">
-      <span>SEC ${escapeHtml(secLabel)}</span>
-      <span>TRU ${escapeHtml(truLabel)}</span>
+    <p class="mosaic-title">${escapeHtml(l.name)}</p>
+    <p class="mosaic-body">${escapeHtml(desc)}</p>
+    <div class="mosaic-pills" aria-label="Tags">
+      <span class="pill">${escapeHtml(cat)}</span>
+      ${tags
+        .slice(0, 3)
+        .map((t) => `<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[t])}</span>`)
+        .join('')}
+      <span class="pill scan-pill">${escapeHtml(status)}</span>
     </div>
+    ${extra}
   </a>`;
+}
+
+function mosaicGrid(listings: Listing[], origin: string, rankOffset = 0): string {
+  const ranked = assignMosaicRanks(listings, rankOffset);
+  if (!ranked.length) return '<p class="muted">No listings are published yet.</p>';
+  return `<div class="mosaic" role="list">${ranked.map((l) => mosaicTile(l, origin)).join('')}</div>`;
+}
+
+function heroSearch(opts?: { query?: string; action?: string }): string {
+  const q = opts?.query ?? '';
+  const action = opts?.action ?? '/search';
+  return `<div class="hero-search">
+    <form class="hero-search-form" action="${escapeHtml(action)}" method="get" role="search">
+      <label class="sr-only" for="hero-q">Search AI tools</label>
+      <input id="hero-q" type="search" name="q" value="${escapeHtml(q)}" placeholder="Search name, description, category, or tags" autocomplete="off" />
+      <button class="btn-primary" type="submit">Search</button>
+    </form>
+  </div>`;
+}
+
+function useChipsRow(active?: UseTag | null): string {
+  const chips = USE_TAGS.map((tag) => {
+    const on = active === tag ? ' on' : '';
+    return `<a class="use-chip${on}" href="${useTagPath(tag)}">${escapeHtml(USE_TAG_LABELS[tag])}</a>`;
+  }).join('');
+  return `<nav class="use-chips" aria-label="Use cases">${chips}</nav>`;
 }
 
 function paginationNav(opts: {
@@ -286,9 +328,7 @@ export function renderHome(
   opts?: { query?: string; noindex?: boolean; totalPublished?: number },
 ): string {
   const published = listings.filter((l) => l.status === 'published');
-  const top = [...published].sort(
-    (a, b) => (b.trust?.security.score ?? -1) - (a.trust?.security.score ?? -1),
-  );
+  const top = sortByTrustScore(published);
   const q = opts?.query?.trim();
   const totalPublished = opts?.totalPublished ?? published.length;
   const teaser = q ? top : top.slice(0, HOME_DIRECTORY_TEASER);
@@ -301,35 +341,20 @@ export function renderHome(
       lede: q
         ? `${published.length} matching published listing(s).`
         : 'A public directory of AI tools, agents and MCP servers. Every listing gets a transparent <strong>Security Score</strong> and <strong>Trust Score</strong>, with evidence.',
-      actions: `
-        <a class="btn-primary" href="/submit">Submit a listing</a>
-        <a class="btn-ghost" href="/directory">Browse the directory</a>
-        <a class="btn-ghost" href="/methodology">Read the methodology</a>
-      `,
     })}
+    ${heroSearch({ query: q })}
+    ${useChipsRow()}
     <section class="section">
-      <h2>Directory</h2>
-      <p class="lead">${totalPublished} published listings, ranked by Security Score${q ? ` · search “${escapeHtml(q)}”` : ''}. <a href="/directory">View full directory</a>.</p>
-      <div class="list" style="margin-top:16px">
-        ${teaser.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}
-      </div>
+      <h2>${q ? 'Search results' : 'Featured tools'}</h2>
+      <p class="lead">${totalPublished} published listings, ranked by trust score${q ? ` · search “${escapeHtml(q)}”` : ''}. <a href="/directory">View full directory</a>.</p>
+      <div style="margin-top:16px">${mosaicGrid(teaser, origin)}</div>
       ${
         !q && totalPublished > HOME_DIRECTORY_TEASER
           ? `<p class="muted" style="margin-top:14px"><a href="/directory">See all ${totalPublished} listings</a> · <a href="${directoryPath(2)}">Page 2</a></p>`
           : !q
             ? `<p class="muted" style="margin-top:14px"><a href="/directory">Full directory</a></p>`
-            : ''
+            : `<p class="muted" style="margin-top:14px"><a href="/search?q=${encodeURIComponent(q)}">Open search page</a></p>`
       }
-    </section>
-    <section class="section">
-      <h2>Categories</h2>
-      <p class="lead">Browse by kind of work.</p>
-      <div class="pills" style="margin-top:14px">
-        ${LISTING_CATEGORIES.map(
-          (c) =>
-            `<a class="pill" href="/category/${c}">${escapeHtml(categoryDisplayName(c))}</a>`,
-        ).join('')}
-      </div>
     </section>
     ${deeperReviewCta()}
   `;
@@ -353,6 +378,11 @@ export function renderHome(
         url: base,
         description: 'Trust Index for AI tools, agents and MCP servers',
         publisher: { '@type': 'Organization', name: 'AI×CYBER', url: COMPANY_URL },
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: `${base}/search?q={search_term_string}`,
+          'query-input': 'required name=search_term_string',
+        },
       },
       organizationJsonLd(origin),
     ],
@@ -367,19 +397,19 @@ export function renderDirectory(
   const pageSize = opts.pageSize ?? DIRECTORY_PAGE_SIZE;
   const pages = totalPages(opts.total, pageSize);
   const path = directoryPath(opts.page);
+  const rankOffset = (opts.page - 1) * pageSize;
   const body = `
     ${directoryTabs('directory')}
     ${masthead({
       kicker: 'Directory · AIskimo',
       title: 'AI tool directory',
-      lede: `${opts.total} published listings, ranked by Security Score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.`,
-      actions: `<a class="btn-ghost" href="/">Home</a><a class="btn-ghost" href="/submit">Submit a listing</a>`,
+      lede: `${opts.total} published listings, ranked by trust score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.`,
     })}
+    ${heroSearch()}
+    ${useChipsRow()}
     <section class="section">
       <h2>All listings</h2>
-      <div class="list" style="margin-top:16px">
-        ${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}
-      </div>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, rankOffset)}</div>
       ${paginationNav({
         page: opts.page,
         total: opts.total,
@@ -406,6 +436,100 @@ export function renderDirectory(
     ],
     jsonLd: itemListJsonLd(origin, 'AIskimo directory', path, listings),
     machineReadable: false,
+  });
+}
+
+export function renderSearch(
+  origin: string,
+  listings: Listing[],
+  opts: { query: string },
+): string {
+  const q = opts.query.trim();
+  const ranked = sortByTrustScore(listings.filter((l) => l.status === 'published'));
+  const body = `
+    ${directoryTabs('directory')}
+    ${masthead({
+      kicker: 'Search · AIskimo',
+      title: q ? `Results for “${q}”` : 'Search the Trust Index',
+      lede: q
+        ? `${ranked.length} matching listing(s), ranked by trust score.`
+        : 'Search by name, description, category, or use-case tag.',
+    })}
+    ${heroSearch({ query: q })}
+    ${useChipsRow()}
+    <section class="section">
+      <h2>${q ? 'Matches' : 'Browse'}</h2>
+      <div style="margin-top:16px">${mosaicGrid(ranked, origin)}</div>
+    </section>
+  `;
+  return layout({
+    title: q ? `Search “${q}” | AIskimo` : 'Search | AIskimo',
+    description: q
+      ? `AIskimo search results for “${q}”: AI tools ranked by trust score.`
+      : 'Search AIskimo Trust Index listings by name, description, category, or tag.',
+    path: q ? `/search?q=${encodeURIComponent(q)}` : '/search',
+    origin,
+    body,
+    active: 'home',
+    noindex: true,
+    machineReadable: false,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Search', path: '/search' },
+    ],
+    jsonLd: itemListJsonLd(origin, q ? `Search: ${q}` : 'Search', '/search', ranked),
+  });
+}
+
+export function renderUseTag(
+  origin: string,
+  tag: UseTag,
+  listings: Listing[],
+  opts: { page: number; total: number; pageSize?: number; noindex?: boolean },
+): string {
+  const pageSize = opts.pageSize ?? DIRECTORY_PAGE_SIZE;
+  const pages = totalPages(opts.total, pageSize);
+  const path = useTagPagePath(tag, opts.page);
+  const rankOffset = (opts.page - 1) * pageSize;
+  const title = useTagTitle(tag);
+  const label = USE_TAG_LABELS[tag];
+  const body = `
+    ${directoryTabs('directory')}
+    ${masthead({
+      kicker: 'Use case · AIskimo',
+      title,
+      lede: `${opts.total} tools tagged for ${escapeHtml(label).toLowerCase()}, ranked by trust score.${pages > 1 ? ` Page ${opts.page} of ${pages}.` : ''}`,
+    })}
+    ${heroSearch()}
+    ${useChipsRow(tag)}
+    <section class="section">
+      <h2>${escapeHtml(label)}</h2>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, rankOffset)}</div>
+      ${paginationNav({
+        page: opts.page,
+        total: opts.total,
+        pageSize,
+        hrefForPage: (p) => useTagPagePath(tag, p),
+      })}
+    </section>
+  `;
+  const empty = opts.total === 0;
+  return layout({
+    title: opts.page <= 1 ? `${title} | AIskimo` : `${title}, page ${opts.page} | AIskimo`,
+    description: `Best AI tools for ${label.toLowerCase()}, ranked by AIskimo trust score.`,
+    path,
+    origin,
+    body,
+    active: 'home',
+    noindex: opts.noindex || empty,
+    machineReadable: false,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Directory', path: '/directory' },
+      { name: label, path: useTagPath(tag) },
+      ...(opts.page > 1 ? [{ name: `Page ${opts.page}`, path }] : []),
+    ],
+    jsonLd: itemListJsonLd(origin, title, path, listings),
   });
 }
 
@@ -517,9 +641,7 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
     <section class="section">
       <h2>Alternatives by score</h2>
       <p class="lead">Same category or kind, ranked by Security then Trust, not votes.</p>
-      <div class="list" style="margin-top:16px">
-        ${alts.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No alternatives yet.</p>'}
-      </div>
+      <div style="margin-top:16px">${mosaicGrid(alts, origin)}</div>
     </section>
 
     <section class="section" id="dispute">
@@ -681,7 +803,7 @@ export function renderAlternatives(
       lede: 'Ranked by AIskimo Security Score then Trust Score using the same automated checks, not anonymous votes.',
       actions: `<a class="btn-ghost" href="/l/${encodeURIComponent(listing.slug)}">Back to ${escapeHtml(listing.name)}</a>`,
     })}
-    <div class="list">${alts.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No alternatives yet.</p>'}</div>
+    <div style="margin-top:8px">${mosaicGrid(alts, origin)}</div>
   `;
   return layout({
     title: `Alternatives to ${listing.name} compared on security | AIskimo`,
@@ -720,9 +842,10 @@ export function renderCategory(
       title: display,
       lede: `${total} listings in this category, ordered by Security Score.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}`,
     })}
+    ${useChipsRow()}
     <section class="section">
       <h2>${escapeHtml(display)} listings</h2>
-      <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">Nothing in this category yet.</p>'}</div>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize)}</div>
     </section>
     ${paginationNav({
       page,
@@ -775,7 +898,7 @@ export function renderBuiltWith(
     })}
     <section class="section">
       <h2>Listings built with ${escapeHtml(tool)}</h2>
-      <div class="list">${listings.map((l) => listingRow(l, origin)).join('') || '<p class="muted">No listings are published yet.</p>'}</div>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize)}</div>
     </section>
     ${paginationNav({
       page,

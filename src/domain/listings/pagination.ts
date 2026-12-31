@@ -30,6 +30,11 @@ export function builtWithPath(tool: string, page: number): string {
   return page <= 1 ? base : `${base}/page/${page}`;
 }
 
+export function useTagPagePath(tag: string, page: number): string {
+  const base = `/use/${encodeURIComponent(tag)}`;
+  return page <= 1 ? base : `${base}/page/${page}`;
+}
+
 export function paginateSlice<T>(items: T[], page: number, pageSize = DIRECTORY_PAGE_SIZE): T[] {
   const start = (page - 1) * pageSize;
   return items.slice(start, start + pageSize);

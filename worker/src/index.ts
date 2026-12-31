@@ -10,8 +10,16 @@ import {
   BUILT_WITH_PAGE_SIZE,
   DIRECTORY_PAGE_SIZE,
   isPageInRange,
+  paginateSlice,
   parsePageParam,
 } from '../../src/domain/listings/pagination';
+import {
+  filterByUseTag,
+  isUseTag,
+  isUseTagIndexable,
+  listingMatchesSearch,
+  resolveUseTagQuery,
+} from '../../src/domain/listings/useTags';
 import { getPublishedCatalogue } from '../../src/db/catalogueCache';
 import { asCacheKv } from '../../src/domain/listings/cacheKv';
 import { loadPeerPoolForListing } from '../../src/domain/listings/altsCandidateIndex';
@@ -101,6 +109,8 @@ import {
   renderDirectory,
   renderHome,
   renderListing,
+  renderSearch,
+  renderUseTag,
   renderMethodology,
   renderNotFound,
   renderAbout,
@@ -530,6 +540,8 @@ export default {
         path === '/' ||
         path === '/directory' ||
         path.startsWith('/directory/') ||
+        path === '/search' ||
+        path.startsWith('/use/') ||
         path.startsWith('/methodology') ||
         path === '/privacy' ||
         path === '/terms' ||
@@ -1160,16 +1172,69 @@ export default {
       if (method === 'GET' || method === 'HEAD') {
         if (path === '/') {
           const q = url.searchParams.get('q')?.trim() || '';
-          const totalPublished = q ? undefined : await countPublished(sql!);
-          const listings = q
-            ? await searchPublished(sql!, q, 200)
-            : await listPublished(sql!, 100);
+          if (q) {
+            // Prefer dedicated /search so GET forms and crawlers share one URL.
+            return secure(Response.redirect(`${pub}/search?q=${encodeURIComponent(q)}`, 302));
+          }
+          const totalPublished = await countPublished(sql!);
+          const listings = await listPublished(sql!, 100);
           const body = renderHome(pub, listings, {
-            query: q,
-            noindex: Boolean(q),
             totalPublished,
           });
-          const res = page(body, 200, q ? 0 : 60);
+          const res = page(body, 200, 60);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        if (path === '/search') {
+          const q = url.searchParams.get('q')?.trim() || '';
+          let listings = q ? await searchPublished(sql!, q, 200) : [];
+          if (q) {
+            const tag = resolveUseTagQuery(q);
+            if (tag) {
+              const pool = await getPublishedCatalogue(sql!);
+              const tagged = filterByUseTag(pool, tag);
+              const byId = new Map(listings.map((l) => [l.id, l]));
+              for (const l of tagged) byId.set(l.id, l);
+              listings = [...byId.values()].filter((l) => listingMatchesSearch(l, q));
+            }
+          }
+          const body = renderSearch(pub, listings, { query: q });
+          const res = page(body, 200, 0);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const usePageMatch = path.match(/^\/use\/([^/]+)(?:\/page\/(\d+))?$/);
+        if (usePageMatch) {
+          const rawTag = decodeURIComponent(usePageMatch[1]).toLowerCase();
+          if (!isUseTag(rawTag)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const pageNum = parsePageParam(usePageMatch[2] ?? url.searchParams.get('page'));
+          if (pageNum == null) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const pool = await getPublishedCatalogue(sql!);
+          const matched = filterByUseTag(pool, rawTag);
+          const total = matched.length;
+          if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || (total > 0 && pageNum > 1 && paginateSlice(matched, pageNum).length === 0)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const listings = paginateSlice(matched, pageNum, DIRECTORY_PAGE_SIZE);
+          const noindex = !isUseTagIndexable(pool, rawTag);
+          const body = renderUseTag(pub, rawTag, listings, {
+            page: pageNum,
+            total,
+            noindex,
+          });
+          const res = page(body, 200, noindex ? 60 : 120);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }

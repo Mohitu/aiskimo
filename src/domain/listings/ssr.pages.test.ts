@@ -76,7 +76,10 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('Submit a listing');
     expect(html).toContain('>Home<');
     expect(html).toContain('>Docs<');
-    expect(html).toContain('class="feed-card');
+    expect(html).toContain('class="mosaic-tile');
+    expect(html).toContain('hero-search');
+    expect(html).toContain('action="/search"');
+    expect(html).toContain('href="/use/gaming"');
     expect(html).toContain('class="mast"');
     expect(html).toContain('og:site_name');
     expect(html).toContain('summary_large_image');
