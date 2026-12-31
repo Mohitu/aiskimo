@@ -207,7 +207,7 @@ describe('Round 9 catalogue query budget (5k listings)', () => {
     // stamp + catalogue (cold) = 2; never N+1
     expect(counting.queryCount).toBeLessThanOrEqual(2);
     expect(counting.queries.every((q) => !q.includes('WHERE id = $1'))).toBe(true);
-    expect(counting.queries.some((q) => q.includes('LEFT JOIN trust_scans'))).toBe(true);
+    expect(counting.queries.some((q) => q.includes('LEFT JOIN LATERAL') || q.includes('LEFT JOIN trust_scans'))).toBe(true);
 
     counting.reset();
     const again = await getPublishedCatalogue(counting);

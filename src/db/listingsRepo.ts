@@ -13,7 +13,7 @@ import type {
 import { runTrustChecks } from '@/domain/trust/checks';
 import { TRUST_CHECK_VERSION, type DualTrustReport } from '@/domain/trust/types';
 import { assertPublicHttpsUrlResolved, type DnsLookup } from '@/domain/ssrf/publicUrl';
-import { randomId, sha256Hex } from './crypto';
+import { deterministicScanId, randomId, sha256Hex } from './crypto';
 import { decodeNumberArray, encodeJsonbParam, encodePgArray } from './decode';
 import type { Sql } from './sql';
 import { decodeScanReport, rowToListing, type ListingRow } from './types';
@@ -46,12 +46,25 @@ async function loadReport(sql: Sql, scanId: string | null): Promise<DualTrustRep
 }
 
 /**
- * Catalogue SELECT: one JOIN for scan version (methodology stale gate).
+ * Catalogue SELECT: prefer listings.latest_scan_id, else newest scan by checked_at
+ * (robust when duplicate scan rows exist from older overlapping rescans).
  * Scores/coverage/label come from denormalised listing columns — never N+1 report loads.
  */
+const LATEST_SCAN_JOIN = `
+  LEFT JOIN LATERAL (
+    SELECT s0.id, s0.version, s0.report
+    FROM trust_scans s0
+    WHERE s0.listing_id = l.id
+    ORDER BY
+      CASE WHEN s0.id = l.latest_scan_id THEN 0 ELSE 1 END,
+      s0.checked_at DESC NULLS LAST,
+      s0.id DESC
+    LIMIT 1
+  ) s ON true`;
+
 const CATALOGUE_FROM = `
   FROM listings l
-  LEFT JOIN trust_scans s ON s.id = l.latest_scan_id`;
+  ${LATEST_SCAN_JOIN}`;
 
 const CATALOGUE_COLUMNS = `
   l.id, l.slug, l.name, l.description, l.url, l.kind, l.categories,
@@ -165,7 +178,7 @@ export async function getBySlug(sql: Sql, slug: string): Promise<Listing | null>
   const { rows } = await sql.query<ListingRow>(
     `SELECT l.*, s.report, s.version AS scan_version
      FROM listings l
-     LEFT JOIN trust_scans s ON s.id = l.latest_scan_id
+     ${LATEST_SCAN_JOIN}
      WHERE l.slug = $1
      LIMIT 1`,
     [slug],
@@ -265,7 +278,16 @@ async function assertRateLimit(sql: Sql, key: string, maxPerHour: number): Promi
   );
 }
 
-function isRateLimited(err: unknown): boolean {
+/** Public rate-limit helper for admin routes (e.g. rebuild-cache). */
+export async function assertIpRateLimit(
+  sql: Sql,
+  key: string,
+  maxPerHour: number,
+): Promise<void> {
+  await assertRateLimit(sql, key, maxPerHour);
+}
+
+export function isRateLimited(err: unknown): boolean {
   return err instanceof RateLimitedError || (err instanceof Error && err.message === 'rate_limited');
 }
 
@@ -273,6 +295,7 @@ async function writeScanRows(sql: Sql, listing: Listing, report: DualTrustReport
   const reportJson = encodeJsonbParam(report);
   const limitationsJson = encodeJsonbParam(report.limitations);
 
+  // Idempotent upsert: same listing+version+UTC day reuses the scan id.
   await sql.query(
     `INSERT INTO trust_scans (
       id, listing_id, checked_at, version,
@@ -286,7 +309,25 @@ async function writeScanRows(sql: Sql, listing: Listing, report: DualTrustReport
       $7,$8,$9,$10,
       $11,$12,$13,$14,
       $15::jsonb,$16,$17::jsonb,$18,$19,$20
-    )`,
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      checked_at = EXCLUDED.checked_at,
+      security_score = EXCLUDED.security_score,
+      trust_score = EXCLUDED.trust_score,
+      security_points = EXCLUDED.security_points,
+      security_max_points = EXCLUDED.security_max_points,
+      trust_points = EXCLUDED.trust_points,
+      trust_max_points = EXCLUDED.trust_max_points,
+      security_band = EXCLUDED.security_band,
+      trust_band = EXCLUDED.trust_band,
+      security_summary = EXCLUDED.security_summary,
+      trust_summary = EXCLUDED.trust_summary,
+      limitations = EXCLUDED.limitations,
+      methodology_path = EXCLUDED.methodology_path,
+      report = EXCLUDED.report,
+      coverage = EXCLUDED.coverage,
+      combined_label = EXCLUDED.combined_label,
+      stale = EXCLUDED.stale`,
     [
       scanId,
       listing.id,
@@ -310,6 +351,8 @@ async function writeScanRows(sql: Sql, listing: Listing, report: DualTrustReport
       report.stale,
     ],
   );
+
+  await sql.query(`DELETE FROM trust_check_results WHERE scan_id = $1`, [scanId]);
 
   for (const c of report.checks) {
     await sql.query(
@@ -361,7 +404,11 @@ export async function storeScan(
   listing: Listing,
   report: DualTrustReport,
 ): Promise<string> {
-  const scanId = randomId('chk');
+  const scanId = await deterministicScanId(
+    listing.id,
+    report.version || 'unknown',
+    report.checkedAt || new Date().toISOString(),
+  );
 
   // postgres.js rejects raw BEGIN once the pool has been used — require a real
   // transaction helper (sql.begin / reserved client). Never silently no-op.
@@ -450,12 +497,12 @@ export async function publishListing(
 export async function rescanDueListings(
   sql: Sql,
   opts: { limit?: number; olderThanDays?: number } = {},
-): Promise<{ attempted: number; updated: number; failed: number }> {
+): Promise<{ attempted: number; updated: number; failed: number; skippedDup: number }> {
   const limit = opts.limit ?? 25;
   const days = opts.olderThanDays ?? 7;
   const { rows } = await sql.query<ListingRow>(
     `SELECT l.* FROM listings l
-     LEFT JOIN trust_scans s ON s.id = l.latest_scan_id
+     ${LATEST_SCAN_JOIN}
      WHERE l.status = 'published'
        AND (
          l.last_checked_at IS NULL
@@ -473,7 +520,14 @@ export async function rescanDueListings(
   );
   let updated = 0;
   let failed = 0;
+  let skippedDup = 0;
+  const seen = new Set<string>();
   for (const row of rows) {
+    if (seen.has(row.id)) {
+      skippedDup += 1;
+      continue;
+    }
+    seen.add(row.id);
     const listing = rowToListing(row, await loadReport(sql, row.latest_scan_id));
     try {
       const report = await runAndStoreChecks(sql, listing, { dnsLookup: defaultDnsLookup });
@@ -483,7 +537,7 @@ export async function rescanDueListings(
       failed += 1;
     }
   }
-  return { attempted: rows.length, updated, failed };
+  return { attempted: seen.size, updated, failed, skippedDup };
 }
 
 export async function submitListing(

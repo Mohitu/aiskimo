@@ -29,14 +29,24 @@ import {
   isAlternativesIndexable,
   isSafetyIndexable,
 } from '../../src/domain/listings/seoIndexability';
+import { adminBearerAuthorized } from '../../src/domain/listings/adminAuth';
+import {
+  CRON_PURGE_RESCAN,
+  CRON_SEO_CACHE,
+  SCHEDULED_RESCAN_LIMIT,
+  isSeoCacheCron,
+  runCronStep,
+} from '../../src/domain/listings/cronSteps';
 import { agentsHtmlRedirect } from '../../src/domain/archive/agentsRoutes';
 import { archiveRedirectFor, canonicalRedirect } from '../../src/domain/archive/redirects';
 import { robotsNoindexForHost } from '../../src/ssr/requestHost';
 import { qualifiesForSecurityCheckedBadge } from '../../src/domain/trust/types';
 import { METHODOLOGY } from '../../src/domain/trust/methodology';
 import {
+  assertIpRateLimit,
   countPublished,
   getBySlug,
+  isRateLimited,
   listByCategory,
   listByCategoryPage,
   listByBuiltWithPage,
@@ -44,6 +54,7 @@ import {
   listPublishedPage,
   publishListing,
   purgeExpiredReviewLeads,
+  RateLimitedError,
   recheckListing,
   rescanDueListings,
   searchPublished,
@@ -372,38 +383,20 @@ async function serveSpa(env: Env, req: Request, opts?: { noindex?: boolean }): P
   return new Response(body, { status: 200, headers });
 }
 
-async function rebuildCachesAfterScan(
+async function rebuildSeoCacheJob(
   env: Env,
   sql: Sql,
   opts?: { debounce?: boolean },
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   const kv = asCacheKv(env.AISKIMO_CACHE);
   if (!kv) {
-    console.log(
-      JSON.stringify({
-        ts: new Date().toISOString(),
-        kind: 'seo_cache_skip',
-        reason: 'AISKIMO_CACHE unbound',
-      }),
-    );
-    return;
+    return { skipped: true, reason: 'AISKIMO_CACHE unbound' };
   }
   const origin = (env.PUBLIC_ORIGIN || 'https://aiskimo.com').replace(/\/$/, '');
   const listings = await getPublishedCatalogue(sql);
   const result = await rebuildSeoCaches(kv, origin, listings, [...LISTING_CATEGORIES], {
     debounce: opts?.debounce ?? true,
   });
-  if (result.debounced) {
-    console.log(
-      JSON.stringify({
-        ts: new Date().toISOString(),
-        kind: 'seo_cache_debounced',
-        debounceMs: SEO_REBUILD_DEBOUNCE_MS,
-        writesToday: result.writesToday,
-      }),
-    );
-    return;
-  }
   if (result.warned || result.writesToday >= SEO_CACHE_WRITE_WARN) {
     console.warn(
       JSON.stringify({
@@ -415,19 +408,17 @@ async function rebuildCachesAfterScan(
       }),
     );
   }
-  console.log(
-    JSON.stringify({
-      ts: new Date().toISOString(),
-      kind: 'seo_cache_rebuild',
-      totalPuts: result.totalPuts,
-      skipped: result.skipped,
-      writesToday: result.writesToday,
-      sitemapKeys: result.sitemap.keys.length,
-      childPaths: result.sitemap.childPaths.length,
-      altsKeys: result.alts.keys.length,
-      categories: result.alts.categories,
-    }),
-  );
+  return {
+    debounced: result.debounced,
+    debounceMs: SEO_REBUILD_DEBOUNCE_MS,
+    totalPuts: result.totalPuts,
+    skipped: result.skipped,
+    writesToday: result.writesToday,
+    sitemapKeys: result.sitemap.keys.length,
+    childPaths: result.sitemap.childPaths.length,
+    altsKeys: result.alts.keys.length,
+    categories: result.alts.categories,
+  };
 }
 
 /** Peer pool for listing / safety / alternatives: prefer KV index, else catalogue. */
@@ -438,23 +429,35 @@ async function peerPoolForListing(env: Env, sql: Sql, listing: Parameters<typeof
 }
 
 export default {
-  async scheduled(_event: ScheduledEvent, env: Env, _ctx: ExecutionContext): Promise<void> {
+  async scheduled(event: ScheduledEvent, env: Env, _ctx: ExecutionContext): Promise<void> {
+    const cron = (event as ScheduledEvent & { cron?: string }).cron;
     const sql = createSql(env);
     try {
-      const n = await purgeExpiredReviewLeads(sql);
-      console.log(JSON.stringify({ ts: new Date().toISOString(), kind: 'lead_purge', deleted: n }));
-      // Methodology cadence: top tier daily / next ~3d / rest ~7d. Without visit
-      // metrics we pull stale + due listings frequently with a higher batch size.
-      const rescans = await rescanDueListings(sql, { limit: 40, olderThanDays: 3 });
+      // Dedicated SEO-cache cron: never waits on purge/rescan.
+      if (isSeoCacheCron(cron)) {
+        await runCronStep('seo_cache_rebuild', () =>
+          rebuildSeoCacheJob(env, sql, { debounce: true }),
+        );
+        return;
+      }
+
+      // Purge + rescan cron: each step isolated so one failure cannot skip the other.
+      await runCronStep('lead_purge', async () => {
+        const deleted = await purgeExpiredReviewLeads(sql);
+        return { deleted };
+      });
+      await runCronStep('scheduled_rescan', () =>
+        rescanDueListings(sql, { limit: SCHEDULED_RESCAN_LIMIT, olderThanDays: 3 }),
+      );
+      // Rebuild is owned by CRON_SEO_CACHE; do not chain it here (Free-plan CPU).
       console.log(
         JSON.stringify({
           ts: new Date().toISOString(),
-          kind: 'scheduled_rescan',
-          ...rescans,
+          kind: 'seo_cache_deferred',
+          cron: cron ?? CRON_PURGE_RESCAN,
+          next: CRON_SEO_CACHE,
         }),
       );
-      // Post-rescan SEO cache rebuild (hash-gated; debounced ≤1 / 15 min).
-      await rebuildCachesAfterScan(env, sql, { debounce: true });
     } finally {
       if (sql.end) await sql.end().catch(() => undefined);
     }
@@ -522,7 +525,7 @@ export default {
       const needsDb =
         path.startsWith('/api/trust') ||
         path.startsWith('/api/mcp') ||
-        path.startsWith('/api/admin/listings') ||
+        path.startsWith('/api/admin/') ||
         path.startsWith('/api/v1/archive') ||
         path === '/' ||
         path === '/directory' ||
@@ -843,10 +846,7 @@ export default {
       // Moderator publish (pending → published)
       const publishMatch = path.match(/^\/api\/admin\/listings\/([^/]+)\/publish$/);
       if (publishMatch && method === 'POST') {
-        const token = env.ADMIN_TOKEN?.trim();
-        const auth = req.headers.get('authorization') || '';
-        const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-        if (!token || bearer !== token) {
+        if (!(await adminBearerAuthorized(req.headers.get('authorization'), env.ADMIN_TOKEN))) {
           const res = Response.json({ error: { code: 'unauthorized' } }, { status: 401 });
           await logRequest(env, req, path, 401, 'api');
           return secure(res);
@@ -858,6 +858,41 @@ export default {
           return secure(res);
         }
         const res = Response.json({ ok: true, listing: result.listing });
+        await logRequest(env, req, path, 200, 'api');
+        return secure(res);
+      }
+
+      // Manual SEO cache rebuild (KV sitemap + alts index). Debounced + IP rate limited.
+      if (path === '/api/admin/rebuild-cache' && method === 'POST') {
+        if (!(await adminBearerAuthorized(req.headers.get('authorization'), env.ADMIN_TOKEN))) {
+          const res = Response.json({ error: { code: 'unauthorized' } }, { status: 401 });
+          await logRequest(env, req, path, 401, 'api');
+          return secure(res);
+        }
+        try {
+          const ip = req.headers.get('cf-connecting-ip') || 'unknown';
+          const rateKey = `admin:rebuild:${await sha256Hex(ip)}`;
+          await assertIpRateLimit(sql!, rateKey, 12);
+        } catch (err) {
+          if (isRateLimited(err) || err instanceof RateLimitedError) {
+            const res = Response.json({ error: { code: 'rate_limited' } }, { status: 429 });
+            await logRequest(env, req, path, 429, 'api');
+            return secure(res);
+          }
+          throw err;
+        }
+        const outcome = await runCronStep('admin_seo_cache_rebuild', () =>
+          rebuildSeoCacheJob(env, sql!, { debounce: true }),
+        );
+        if (!outcome.ok) {
+          const res = Response.json(
+            { error: { code: 'rebuild_failed', message: outcome.error } },
+            { status: 500 },
+          );
+          await logRequest(env, req, path, 500, 'api');
+          return secure(res);
+        }
+        const res = Response.json({ ok: true, ...outcome.result });
         await logRequest(env, req, path, 200, 'api');
         return secure(res);
       }
@@ -1284,6 +1319,12 @@ export default {
               },
               '/api/admin/listings/{slug}/publish': {
                 post: { summary: 'Moderator publish (Bearer ADMIN_TOKEN)' },
+              },
+              '/api/admin/rebuild-cache': {
+                post: {
+                  summary:
+                    'Rebuild sitemap/alts KV cache (Bearer ADMIN_TOKEN; rate limited; debounced)',
+                },
               },
             },
           });
@@ -2182,6 +2223,12 @@ export default {
               },
               '/api/admin/listings/{slug}/publish': {
                 post: { summary: 'Moderator publish (Bearer ADMIN_TOKEN)' },
+              },
+              '/api/admin/rebuild-cache': {
+                post: {
+                  summary:
+                    'Rebuild sitemap/alts KV cache (Bearer ADMIN_TOKEN; rate limited; debounced)',
+                },
               },
             },
           }),

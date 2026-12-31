@@ -66,16 +66,18 @@ run_worker_first = [
   "/index.html",
 ]
 
-# SEO cache rebuild every 6 hours (KV Free = 1,000 writes/day). Post-rescan rebuild is
-# debounced to at most once per 15 minutes. Hash-gated puts skip unchanged keys.
+# Two independent crons so SEO cache rebuild is not blocked by purge/rescan CPU.
+# Hash-gated puts; Free-plan KV = 1,000 writes/day.
 [triggers]
-crons = ["0 */6 * * *"]
+crons = [
+  "0 */6 * * *",   # lead purge + due rescans (limit 10)
+  "30 */6 * * *",  # SEO sitemap/alts KV rebuild only
+]
 
-# Create the namespace at deploy (`wrangler kv namespace create AISKIMO_CACHE`) and replace ids.
 [[kv_namespaces]]
 binding = "AISKIMO_CACHE"
-id = "00000000000000000000000000000000"
-preview_id = "00000000000000000000000000000000"
+id = "e63e8f8ddc504976a681f47e97b15abb"
+preview_id = "c7d45dfdfc3d4bc184afd218b0ffc936"
 
 [vars]
 PUBLIC_ORIGIN = "https://aiskimo.com"
