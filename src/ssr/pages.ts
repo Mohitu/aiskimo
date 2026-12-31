@@ -56,6 +56,7 @@ import {
   orderForTagArch,
   typeFilterHtml,
 } from '@/ssr/designComponents';
+import { toolsBootstrapScript, toolsPayloadFromListings } from '@/ssr/toolsPayload';
 import { CHECK_TITLES, qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
 
 function scoreCard(title: string, pillar: PillarScore | undefined): string {
@@ -383,10 +384,19 @@ function heroSearch(opts?: { query?: string; action?: string; inputId?: string }
     </form>`;
 }
 
+/** Tags shown by default on mobile (design v2 homepage.html); others get .x until More. */
+const USE_CHIP_DEFAULT_VISIBLE = new Set<UseTag>([
+  'programming',
+  'writing',
+  'research',
+  'security',
+  'data',
+]);
+
 function useChipsRow(active?: UseTag | null): string {
-  const chips = USE_TAGS.map((tag, i) => {
+  const chips = USE_TAGS.map((tag) => {
     const on = active === tag ? ' on' : '';
-    const hideExtra = i >= 5 ? ' x' : '';
+    const hideExtra = USE_CHIP_DEFAULT_VISIBLE.has(tag) ? '' : ' x';
     return `<a class="${hideExtra}${on}" href="${useTagPath(tag)}">${escapeHtml(USE_TAG_LABELS[tag])}</a>`;
   }).join('');
   return `<nav class="use" aria-label="Use cases">${chips}<button type="button" class="more" aria-expanded="false">More</button></nav>`;
@@ -401,7 +411,7 @@ export function directoryPillsHtml(listings: Listing[], origin: string): string 
   const items = orderForTagArch(listings)
     .map((l) => designTagBrick(l, origin))
     .join('');
-  return `<div class="w2" data-type-grid>${items}</div>`;
+  return `<div class="w2 on-all">${items}</div>`;
 }
 
 /** Numbered window so deepest page stays within ~5 clicks via first/prev/window/next/last. */
@@ -521,7 +531,7 @@ function deeperReviewCta(listing?: Listing): string {
   const slug = listing?.slug
     ? `<input type="hidden" name="listingSlug" value="${escapeHtml(listing.slug)}" />`
     : '';
-  return `<section class="wrap" id="contact" style="padding-bottom:8px">
+  return `<section class="wrap" id="contact">
     <div class="ct">
       <div class="cl1">
         <div>
@@ -643,7 +653,7 @@ export function renderHome(
     <section class="hero"><div class="stack">
       <div class="copy">
         <p class="eye">TRUST INDEX · AI×CYBER</p>
-        <h1>Security and Trust scores<br />for AI tools</h1>
+        <h1>Security and Trust scores for AI tools</h1>
         <p class="sub">A public directory of AI tools, agents and MCP servers. Every listing gets a transparent Security Score and Trust Score, with evidence.</p>
         ${heroSearch({ inputId: 'hero-q-home' })}
         ${useChipsRow()}
@@ -659,7 +669,7 @@ export function renderHome(
     </section>
     <section class="band wrap" id="wall">
       <div class="sh">
-        <div><h2>More from the directory</h2><p>Colour shows the type of tool. Dot colour matches the type; scores are tabular.</p></div>
+        <div><h2>More from the directory</h2><p>Colour shows the type of tool. Deeper colour means a higher Trust Score. Select any tile for its evidence.</p></div>
       </div>
       ${typeFilterPills()}
       ${directoryPillsHtml(more, origin)}
@@ -669,6 +679,7 @@ export function renderHome(
   `;
 
   const base = origin.replace(/\/$/, '');
+  const tools = toolsPayloadFromListings(wallSource.length ? wallSource : published);
   return layout({
     title: 'AIskimo Trust Index for AI tools',
     description:
@@ -679,6 +690,7 @@ export function renderHome(
     active: 'home',
     noindex: opts?.noindex,
     shell: 'home',
+    toolsBootstrap: toolsBootstrapScript(tools),
     jsonLd: [
       {
         '@context': 'https://schema.org',
@@ -709,17 +721,14 @@ export function renderDirectory(
   const rankOffset = (opts.page - 1) * pageSize;
   const mosaicHtml = opts.mosaicHtml ?? mosaicGrid(listings, origin, rankOffset, 'list');
   const body = `
-    ${directoryTabs('directory')}
-    ${masthead({
-      kicker: 'Directory · AIskimo',
-      title: 'AI tool directory',
-      lede: `${opts.total} published listings, ranked by trust score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.`,
-    })}
-    ${heroSearch({ inputId: 'hero-q-directory' })}
-    ${useChipsRow()}
-    <section class="section mosaic-section">
-      <h2>All listings</h2>
-      <div style="margin-top:16px">${mosaicHtml}</div>
+    <section class="band wrap" id="featured">
+      <div class="sh">
+        <div><h2>Browse the directory</h2><p>${opts.total.toLocaleString('en-US')} published listings, ranked by Trust Score. Page ${opts.page}${pages ? ` of ${pages}` : ''}.</p></div>
+      </div>
+      ${heroSearch({ inputId: 'hero-q-directory' })}
+      ${useChipsRow()}
+      ${typeFilterPills()}
+      ${mosaicHtml}
       ${paginationNav({
         page: opts.page,
         total: opts.total,
@@ -738,6 +747,8 @@ export function renderDirectory(
     origin,
     body,
     active: 'directory',
+    shell: 'home',
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(listings)),
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
@@ -1021,7 +1032,10 @@ export function renderSafetyFragment(
   if (opts?.omitReportLink) {
     frag = frag
       .replace(/<a class="btn bl" href="\/tools\/[^"]+\/safety">View safety report<\/a>/, '')
-      .replace(/<button type="button" class="cl"[^>]*>[\s\S]*?<\/button>/, '');
+      .replace(/<button type="button" class="cl"[^>]*>[\s\S]*?<\/button>/, '')
+      // On the full safety page, unwrap the fold dialog chrome so it reads as page content.
+      .replace(/^<div class="fold[^"]*"[^>]*>/, '<article class="safety-report">')
+      .replace(/<\/div>\s*$/, '</article>');
   }
   return frag;
 }
@@ -1122,6 +1136,7 @@ export function renderDesignComponentsSheet(origin: string, listings: Listing[])
     body,
     active: 'home',
     shell: 'home',
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(sorted)),
     noindex: true,
     machineReadable: false,
   });
@@ -1151,15 +1166,17 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
   const fragment = renderSafetyFragment(listing, { omitReportLink: true });
 
   const body = `
-    <p class="muted" style="margin:0;font-size:13px"><a href="/directory">Directory</a> / <a href="/l/${encodeURIComponent(listing.slug)}">${escapeHtml(listing.name)}</a> / Safety</p>
-    <section class="section safety-page">
+    <section class="band wrap safety-page">
+      <p class="eye" style="margin:0 0 12px"><a href="/directory">Directory</a> · <a href="/l/${encodeURIComponent(listing.slug)}">${escapeHtml(listing.name)}</a> · Safety</p>
       ${fragment}
     </section>
-    ${checksSection('What AIskimo checked', checkedBits, 'No completed check evidence is stored for this listing yet.')}
-    ${checksSection('Permissions and access', perm, 'No authentication or permissions evidence is stored.')}
-    ${checksSection('Privacy, training and retention', privacy, 'No privacy, training or retention evidence is stored.')}
-    ${checksSection('Known vulnerabilities and maintenance', vulns, 'No vulnerability or maintenance evidence is stored.')}
-    <section class="section">
+    <section class="band wrap">
+      ${checksSection('What AIskimo checked', checkedBits, 'No completed check evidence is stored for this listing yet.')}
+      ${checksSection('Permissions and access', perm, 'No authentication or permissions evidence is stored.')}
+      ${checksSection('Privacy, training and retention', privacy, 'No privacy, training or retention evidence is stored.')}
+      ${checksSection('Known vulnerabilities and maintenance', vulns, 'No vulnerability or maintenance evidence is stored.')}
+    </section>
+    <section class="band wrap">
       <h2>What we did not check</h2>
       ${
         limitations.length
@@ -1169,20 +1186,17 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
       <p class="lead" style="margin-top:12px">${escapeHtml(answer)}</p>
       <p class="muted"><a href="/l/${encodeURIComponent(listing.slug)}">Full listing evidence</a> · <a href="/methodology">How scoring works</a></p>
     </section>
-    <section class="section">
+    <section class="band wrap">
       <h2>Alternatives</h2>
       ${
         alts.length
-          ? `<div class="list" style="margin-top:16px">${alts
-              .map((l) => {
-                const sec = l.trust?.security.score;
-                const tru = l.trust?.trust.score;
-                return `<p><a href="/tools/${encodeURIComponent(l.slug)}/safety" data-report-modal data-slug="${escapeHtml(l.slug)}">${escapeHtml(l.name)}</a>: Security ${sec ?? 'Not scored yet'}, Trust ${tru ?? 'Not scored yet'}</p>`;
-              })
+          ? `<div class="mos list" style="margin-top:16px">${alts
+              .map((l, i) => designTileHtml(l, origin, i + 1, { mode: 'list' }))
               .join('')}</div>`
           : '<p class="lead">Unknown. No scanned alternatives with current evidence are available yet.</p>'
       }
     </section>
+    ${deeperReviewCta(listing)}
   `;
 
   return layout({
@@ -1192,6 +1206,8 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
     origin,
     body,
     active: 'listing',
+    shell: 'home',
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings([listing, ...alts, ...pool.slice(0, 40)])),
     noindex: !indexable,
     breadcrumbs: [
       { name: 'Home', path: '/' },

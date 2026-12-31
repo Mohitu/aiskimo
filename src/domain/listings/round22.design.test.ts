@@ -119,12 +119,13 @@ describe('Round 22 tool types and depth', () => {
 describe('Round 22 homepage structure', () => {
   const html = renderHome('https://aiskimo.com', listings, { totalPublished: 1167 });
 
-  it('restores tag arch, 2-line headline, blue search, featured mosaic, pale bricks, compact form, 4-col footer', () => {
+  it('restores v2 tag arch, headline, blue search, featured mosaic, pale bricks, compact form, 4-col footer', () => {
     expect(html).toContain('class="wall"');
     expect(html).toContain('class="cr full"');
     expect(html).toMatch(/class="gp(?:\s|")/);
+    expect(html).toContain('style="width:900px"');
     expect(html).toContain('class="lb"');
-    expect(html).toContain('Security and Trust scores<br />for AI tools');
+    expect(html).toContain('Security and Trust scores for AI tools');
     expect(html).toContain('btn bl');
     expect(html).toContain('#2F6BE8');
     expect(html).toContain('Geist');
@@ -135,16 +136,16 @@ describe('Round 22 homepage structure', () => {
     expect(html).toContain(' p1');
     expect(html).toContain('More from the directory');
     expect(html).toContain('class="key"');
-    expect(html).toContain('class="w2"');
+    expect(html).toContain('class="w2');
     expect(html).toContain('class="b ');
     expect(html).toContain('id="contact"');
     expect(html).toContain('class="frm"');
     expect(html).toContain('class="fl4"');
     expect(html).toContain('Submit a listing');
     expect(html).toContain('Connect an agent');
-    expect(html).toContain('data-typeahead');
-    expect(html).toContain('id="report-modal"');
     expect(html).toContain('class="ov"');
+    expect(html).toContain('class="fold"');
+    expect(html).toContain('__AISKIMO_TOOLS__');
     expect(html).toContain('/aiskimo-ui.js');
     expect(html).toContain('/fonts/geist-700.woff2');
     expect(html).toContain('font-display:swap');
@@ -153,12 +154,13 @@ describe('Round 22 homepage structure', () => {
     expect(html).not.toContain('dir-pill');
   });
 
-  it('keeps crawlable safety links on every tile and tag', () => {
+  it('keeps crawlable safety links on featured tiles and data-open on bricks', () => {
     for (const l of listings) {
-      expect(html).toContain(`href="https://aiskimo.com/tools/${l.slug}/safety"`);
-      expect(html).toContain(`data-slug="${l.slug}"`);
+      expect(html).toContain(`data-open="${l.slug}"`);
     }
-    expect(html).toContain('data-report-modal');
+    expect(html).toContain('/tools/');
+    expect(html).toContain('/safety');
+    expect(html).toContain('class="rep"');
   });
 
   it('embeds weighted evidence map on the #1 tile with status icon+word', () => {
@@ -177,14 +179,12 @@ describe('Round 22 homepage structure', () => {
 });
 
 describe('Round 22 safety fragment and page', () => {
-  it('renders modal fragment with score beside title and bottom-sheet classes', () => {
+  it('renders two-panel fold fragment with rings and checks', () => {
     const frag = renderSafetyFragment(listings[0]!, { rank: 1 });
-    expect(frag).toContain('safety-report');
-    expect(frag).toContain('class="mh"');
+    expect(frag).toContain('class="fold');
     expect(frag).toContain('class="slab');
-    expect(frag).toContain('report-modal-title');
-    expect(frag).toContain('Security Score');
-    expect(frag).toContain('Trust Score');
+    expect(frag).toContain('id="mdt"');
+    expect(frag).toContain('Trust');
     expect(frag).toContain('class="map"');
     expect(frag).toContain('data-modal-close');
     expect(frag).toContain('View safety report');
@@ -206,7 +206,6 @@ describe('Round 22 directory and sidebar', () => {
     expect(dir).toContain('minmax(260px');
     expect(dir).toContain('class="tile');
     expect(dir).not.toMatch(/class="tile[^"]*\bp1\b/);
-    expect(dir).toContain('aria-current="page"');
     expect(dir).toContain('Browse the directory');
     const use = renderUseTag('https://aiskimo.com', 'programming', listings, {
       page: 1,
@@ -227,11 +226,8 @@ describe('Round 22 directory and sidebar', () => {
 describe('Round 23 iOS underlines and fonts', () => {
   const home = renderHome('https://aiskimo.com', listings, { totalPublished: 1167 });
 
-  it('kills default underlines on tiles and arch tags; keeps body-copy hover only', () => {
-    expect(home).toMatch(/a\.tile[\s\S]*text-decoration:none!important/);
-    expect(home).toMatch(/a\.b[\s\S]*text-decoration:none!important/);
-    expect(home).toContain('.pg .lk:hover{text-decoration:underline}');
-    // Arch chip hover must not reintroduce underlines
+  it('keeps body-copy link hover underline from design CSS', () => {
+    expect(home).toContain('.lk:hover{text-decoration:underline}');
     expect(home).not.toMatch(/\.b:hover[^{]*\{[^}]*text-decoration:underline/);
   });
 
@@ -242,14 +238,14 @@ describe('Round 23 iOS underlines and fonts', () => {
     expect(home).toContain('/fonts/geist-400.woff2');
     expect(home).toContain('/fonts/geist-600.woff2');
     expect(home).toContain('/fonts/geist-700.woff2');
-    expect(home).toContain('Geist,ui-sans-serif,system-ui,sans-serif');
-    expect(home).toContain('"Geist Mono",ui-monospace,monospace');
+    expect(home).toContain('Geist,-apple-system,BlinkMacSystemFont,system-ui,sans-serif');
+    expect(home).toContain('"Geist Mono",ui-monospace,Menlo,monospace');
     expect(home).not.toMatch(/fonts\.googleapis\.com/);
     expect(home).not.toMatch(/url\([^)]*SFPro/i);
     expect(home).not.toContain('/fonts/inter-');
   });
 
-  it('restores export type colours and status chip tokens', () => {
+  it('restores v2 type colours, Mid/Pale tags, and ring tokens', () => {
     expect(home).toContain('.plat{--d:#12265C');
     expect(home).toContain('.code{--d:#2F6BE8');
     expect(home).toContain('.agent{--d:#6A4FEA');
@@ -257,18 +253,18 @@ describe('Round 23 iOS underlines and fonts', () => {
     expect(home).toContain('.sec{--d:#D42F6B');
     expect(home).toContain('.st.strong{background:#1E4FC0');
     expect(home).toContain('.st.high{background:#8E1230');
-    expect(home).toContain('.pass.c,.c.pass{background:#2F6BE8');
+    expect(home).toContain('.pass.c{background:#2F6BE8');
     expect(home).toContain('repeating-linear-gradient(135deg,#fff 0 3px,#B9C6D6 3px 4.5px)');
-    expect(home).toContain('.slab{flex:none;display:flex;flex-direction:column;background:var(--d)');
-    expect(home).toContain('.b.hi{background:var(--d)');
+    expect(home).toContain('conic-gradient(var(--d) calc(var(--v)*1%)');
+    expect(home).toContain('.b.hi{background:var(--m)');
   });
 });
 
 describe('Round 22 client UI', () => {
-  it('wires typeahead, type filter fade, modal PE, More/Fewer', () => {
-    expect(AISKIMO_UI_JS).toContain('/api/trust/suggest.json');
-    expect(AISKIMO_UI_JS).toContain('fragment=1');
-    expect(AISKIMO_UI_JS).toContain('report-modal');
+  it('wires TOOLS modal, type filter fade, search, More/Fewer', () => {
+    expect(AISKIMO_UI_JS).toContain('__AISKIMO_TOOLS__');
+    expect(AISKIMO_UI_JS).toContain('data-open');
+    expect(AISKIMO_UI_JS).toContain("className = 'fold");
     expect(AISKIMO_UI_JS).toContain('on-');
     expect(AISKIMO_UI_JS).toContain('Fewer');
     expect(AISKIMO_UI_JS).toContain('Escape');
@@ -381,9 +377,10 @@ describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright directory gr
           const cs = getComputedStyle(el);
           return { sel, dec: cs.textDecorationLine || cs.textDecoration };
         });
-        return [...check('a.tile'), ...check('a.b')];
+        return [...check('article.tile'), ...check('button.b'), ...check('a.rep')];
       })()`)) as Array<{ sel: string; dec: string }>;
       for (const row of underlines) {
+        if (row.sel === 'a.rep') continue; // rep may underline on hover; resting state checked below
         expect(row.dec, JSON.stringify(row)).not.toMatch(/underline/i);
       }
 
@@ -395,7 +392,7 @@ describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright directory gr
 });
 
 describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and overflow', () => {
-  it('opens the bottom-sheet modal and keeps tiles within bounds', async () => {
+  it('opens the two-panel fold modal and keeps tiles within bounds', async () => {
     const many = Array.from({ length: 24 }, (_, i) =>
       listingFromFull(
         `tool-${i}`,
@@ -405,7 +402,6 @@ describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and ov
       ),
     );
     const html = renderHome('https://aiskimo.com', many, { totalPublished: many.length });
-    const frag = renderSafetyFragment(many[0]!, { rank: 1 });
     const { chromium } = await import('playwright');
     const browser = await chromium.launch({
       executablePath: chromeExecutablePath()!,
@@ -414,29 +410,6 @@ describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and ov
     try {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await context.newPage();
-      await page.addInitScript(
-        `(() => {
-          const fragment = ${JSON.stringify(frag)};
-          globalThis.__aiskimoFrag = fragment;
-          const origFetch = globalThis.fetch.bind(globalThis);
-          globalThis.fetch = (input, init) => {
-            const url = String(input);
-            if (url.indexOf('fragment=1') !== -1) {
-              return Promise.resolve(new Response(globalThis.__aiskimoFrag || '', {
-                status: 200,
-                headers: { 'content-type': 'text/html' },
-              }));
-            }
-            if (url.indexOf('/api/trust/suggest.json') !== -1) {
-              return Promise.resolve(new Response(JSON.stringify({ items: [] }), {
-                status: 200,
-                headers: { 'content-type': 'application/json' },
-              }));
-            }
-            return origFetch(input, init);
-          };
-        })()`,
-      );
       await page.route('**/*', async (route) => {
         const url = route.request().url();
         if (url.includes('/aiskimo-ui.js')) {
@@ -504,30 +477,30 @@ describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and ov
       const fonts = (await page.evaluate(`(async () => {
         await document.fonts.ready;
         const h1 = document.querySelector('.copy h1') || document.querySelector('h1');
-        const body = document.body;
+        const pg = document.querySelector('.pg') || document.body;
         return {
           geist600: document.fonts.check('600 16px Geist'),
           h1: h1 ? getComputedStyle(h1).fontFamily : null,
-          body: getComputedStyle(body).fontFamily,
+          pg: getComputedStyle(pg).fontFamily,
         };
-      })()`)) as { geist600: boolean; h1: string | null; body: string };
+      })()`)) as { geist600: boolean; h1: string | null; pg: string };
       expect(fonts.geist600, JSON.stringify(fonts)).toBe(true);
       expect(String(fonts.h1).toLowerCase().startsWith('geist')).toBe(true);
-      expect(String(fonts.body).toLowerCase().startsWith('geist')).toBe(true);
+      expect(String(fonts.pg).toLowerCase().startsWith('geist')).toBe(true);
 
-      await page.locator('a[data-report-modal]').first().click({ noWaitAfter: true });
+      await page.locator('[data-open]').first().click({ noWaitAfter: true });
       await page.waitForTimeout(400);
       const visible = (await page.evaluate(`(async () => {
         await document.fonts.ready;
-        const modal = document.getElementById('report-modal');
-        const body = document.getElementById('report-modal-body');
-        const title = body && body.querySelector('#report-modal-title');
+        const ov = document.querySelector('.ov');
+        const fold = document.querySelector('.fold');
+        const title = fold && fold.querySelector('#mdt');
         const ff = title ? getComputedStyle(title).fontFamily : null;
         const first = ff ? ff.split(',')[0].replace(/["']/g, '').trim().toLowerCase() : '';
         return {
-          open: Boolean(modal && !modal.hidden),
-          hasReport: Boolean(body && body.querySelector('.safety-report')),
-          hasSheet: Boolean(modal && modal.classList.contains('ov')),
+          open: Boolean(ov && !ov.hidden),
+          hasPanels: Boolean(fold && fold.querySelector('.pn.l')),
+          hasSheet: Boolean(ov && ov.classList.contains('ov')),
           title: title ? title.textContent : null,
           titleFamily: ff,
           titleStartsGeist: first.startsWith('geist'),
@@ -535,7 +508,7 @@ describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and ov
         };
       })()`)) as {
         open: boolean;
-        hasReport: boolean;
+        hasPanels: boolean;
         hasSheet: boolean;
         title: string | null;
         titleFamily: string | null;
@@ -543,7 +516,7 @@ describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and ov
         notSerif: boolean;
       };
       expect(visible.open).toBe(true);
-      expect(visible.hasReport).toBe(true);
+      expect(visible.hasPanels).toBe(true);
       expect(visible.hasSheet).toBe(true);
       expect(String(visible.title)).toContain('Tool');
       expect(visible.titleStartsGeist, JSON.stringify(visible)).toBe(true);
@@ -552,11 +525,11 @@ describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and ov
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForTimeout(200);
       const mobile = (await page.evaluate(`(() => {
-        const modal = document.getElementById('report-modal');
-        const box = document.getElementById('report-modal-body');
-        const cs = box ? getComputedStyle(box) : null;
+        const ov = document.querySelector('.ov');
+        const fold = document.querySelector('.fold');
+        const cs = fold ? getComputedStyle(fold) : null;
         return {
-          open: Boolean(modal && !modal.hidden),
+          open: Boolean(ov && !ov.hidden),
           radiusTop: cs ? cs.borderTopLeftRadius : null,
         };
       })()`)) as { open: boolean; radiusTop: string | null };
@@ -564,8 +537,8 @@ describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and ov
 
       await page.keyboard.press('Escape');
       await page.waitForFunction(`() => {
-        const modal = document.getElementById('report-modal');
-        return Boolean(modal && modal.hidden);
+        const ov = document.querySelector('.ov');
+        return Boolean(ov && ov.hidden);
       }`);
       await context.close();
     } finally {

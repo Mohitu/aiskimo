@@ -178,6 +178,8 @@ export function layout(opts: {
   machineReadable?: boolean;
   /** Homepage uses a centred single-column shell without the left rail. */
   shell?: 'home' | 'default';
+  /** Inline script that sets window.__AISKIMO_TOOLS__ before /aiskimo-ui.js. */
+  toolsBootstrap?: string;
 }): string {
   const origin = opts.origin.replace(/\/$/, '');
   const canonical = `${origin}${opts.path}`;
@@ -218,15 +220,9 @@ export function layout(opts: {
 .tile .ds{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
 .me .ds{-webkit-line-clamp:3}.sm h3{-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical}
 .map .c{min-width:0;overflow:hidden}.map .c em{white-space:normal;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.15;font-size:11px}
-.lg.xl .map{min-height:220px}.lg .map{min-height:160px}
-.w2{justify-content:flex-start;text-align:left}
-.pg .sb .btn.bl,.pg .btn.bl{background:#2F6BE8;border-color:#2F6BE8;color:#fff}
-a.tile,a.tile:hover,a.tile:focus-visible,a.tile:visited,a.b,a.b:hover,a.b:focus-visible,a.b:visited{text-decoration:none!important}
-a.tile *,a.b *{text-decoration:none!important}
-.tile .ds,.slab b,.nums dd,.rk,.b b{text-decoration:none!important}
-@media (max-width:760px){.hdr .act .btn{display:inline-flex!important}.top-connect-compact{display:none!important}.sb{flex-wrap:nowrap}.sb .btn{flex:none}}
-.foot .fl4 a{color:#1D1D1F}
-.safety-page .mf .btn.bl{display:none}
+.mos.list{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));grid-auto-rows:auto}
+.mos.list .tile{grid-column:auto!important;grid-row:auto!important}
+a.b,a.b:hover,a.b:focus-visible,a.b:visited,a.open,a.open:hover,a.open:focus-visible,a.open:visited{text-decoration:none!important;color:inherit}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 `;
   const fontPreload = `
@@ -234,9 +230,8 @@ a.tile *,a.b *{text-decoration:none!important}
   <link rel="preload" href="/fonts/geist-600.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/geist-700.woff2" as="font" type="font/woff2" crossorigin />`;
 
-  const designModal = `<div id="report-modal" class="ov" hidden aria-hidden="true">
-    <div class="md0" id="report-modal-body" role="dialog" aria-modal="true" aria-labelledby="report-modal-title" tabindex="-1"></div>
-  </div>`;
+  const designModal = `<div class="ov" hidden><div class="fold" role="dialog" aria-modal="true" aria-labelledby="mdt" tabindex="-1"></div></div>`;
+  const toolsBoot = opts.toolsBootstrap ?? '';
 
   const designFooter = `<footer class="foot"><div class="wrap">
     <div><a class="logo" href="/"><img src="${escapeHtml(logoSrc)}" alt="">AIskimo</a>
@@ -293,6 +288,7 @@ a.tile *,a.b *{text-decoration:none!important}
   ${designFooter}
   ${designModal}
 </div>
+${toolsBoot}
 <script src="/aiskimo-ui.js" defer></script>
 <!--cf-web-analytics-->
 </body>
@@ -368,6 +364,7 @@ a.tile *,a.b *{text-decoration:none!important}
 
   ${designFooter}
   ${designModal}
+  ${toolsBoot}
   <script src="/aiskimo-ui.js" defer></script>
   <!--cf-web-analytics-->
 </body>

@@ -93,10 +93,11 @@ describe('Round 15 topFindings + ranking', () => {
     expect(findings.some((f) => /header|HSTS|Transport|HTTPS/i.test(`${f.title} ${f.summary}`))).toBe(true);
 
     const html = renderDirectory('https://aiskimo.com', [scanned], { page: 1, total: 1 });
-    expect(html).toContain('mosaic-findings');
+    expect(html).toContain('class="tile');
+    expect(html).toContain('data-open="botpress"');
     expect(html).not.toContain('No check findings yet');
     expect(html).not.toContain('Not scanned yet.');
-    expect(html).toContain('ranked by trust score');
+    expect(html).toMatch(/ranked by Trust Score/i);
     expect(html).not.toContain('Top by security');
     expect(html).not.toContain('TOP BY SECURITY');
     const home = renderHome('https://aiskimo.com', [scanned], { totalPublished: 1 });

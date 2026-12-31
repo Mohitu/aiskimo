@@ -98,29 +98,23 @@ function chromeAvailable(): boolean {
 describe('Round 13 mobile overflow CSS contract', () => {
   const html = renderDirectory('https://aiskimo.com', listings, { page: 1, total: listings.length });
 
-  it('ships a single-column mobile mosaic with natural heights', () => {
+  it('ships design v2 mobile breakpoints and directory list mosaic', () => {
     expect(html).toMatch(/@media \(max-width:\s*760px\)/);
-    expect(html).toMatch(/\.mosaic\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
-    expect(html).toContain('grid-auto-rows: auto');
-    expect(html).toContain('align-items: stretch');
-    expect(html).toContain('overflow-wrap: anywhere');
-    expect(html).toMatch(/\.mosaic-tile\s*\{[^}]*min-width:\s*0/);
-    expect(html).toContain('flex-direction: column');
-    expect(html).toMatch(
-      /\.hero-search-form\s*\{[^}]*flex-direction:\s*column[^}]*width:\s*100%/,
-    );
+    expect(html).toContain('class="mos list"');
+    expect(html).toContain('minmax(260px');
+    expect(html).toContain('class="tile');
+    expect(html).toContain('class="pg"');
   });
 
-  it('marks empty-description tiles compact', () => {
-    expect(html).toContain('is-compact');
-    expect(html).toContain('size-small');
+  it('renders short tiles for empty-description listings', () => {
     expect(html).toContain('Delta');
     expect(html).toContain('Epsilon');
+    expect(html).toContain('class="tile sm');
   });
 
-  it('desktop shell fills the viewport width (no 1400px cap)', () => {
-    expect(html).toContain('max-width: none');
-    expect(html).toContain('grid-template-columns: 220px minmax(0,1fr)');
+  it('home/directory shell uses full-bleed .pg (no 1400px marketing cap)', () => {
+    expect(html).toContain('class="pg"');
+    expect(html).not.toContain('max-width:1400px');
   });
 });
 

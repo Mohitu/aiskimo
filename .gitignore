@@ -41,3 +41,4 @@ firebase-debug.log*
 # MCP registry private keys (public half is /.well-known/mcp-registry-auth)
 secrets/
 *.pem
+public/design-v2-compare/

@@ -180,7 +180,22 @@ function numsHtml(listing: Listing): string {
 
 export type DesignTileMode = 'featured' | 'list';
 
-/** Featured / directory tile matching the design markup. Whole tile is an &lt;a&gt;. */
+function slabHtml(listing: Listing, trustDisp: string): string {
+  const trust = listing.trust?.trust.score;
+  const v = trust == null ? 0 : Math.round(trust);
+  return `<div class="slab" style="--v:${v}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div>`;
+}
+
+function openButton(listing: Listing, origin: string): string {
+  // Anchor keeps crawlable /tools/<slug>/safety; script.js preventDefault opens the fold modal.
+  return `<a class="open" href="${safetyHref(origin, listing.slug)}" data-open="${escapeHtml(listing.slug)}">${escapeHtml(listing.name)}</a>`;
+}
+
+function reportLink(origin: string, listing: Listing): string {
+  return `<a class="rep" href="${safetyHref(origin, listing.slug)}">View safety report ${ICON_ARROW}</a>`;
+}
+
+/** Featured / directory tile matching design v2 markup (article + open button + crawlable .rep). */
 export function designTileHtml(
   listing: Listing,
   origin: string,
@@ -190,7 +205,6 @@ export function designTileHtml(
   const type = toolTypeForListing(listing);
   const trust = listing.trust?.trust.score;
   const trustDisp = trust == null ? 'n/a' : String(Math.round(trust));
-  const href = safetyHref(origin, listing.slug);
   const mode = opts?.mode ?? 'featured';
   const featured = mode === 'featured' && rank >= 1 && rank <= 23;
   let kind: 'xl' | 'lg' | 'me' | 'sm';
@@ -201,13 +215,10 @@ export function designTileHtml(
   if (mode === 'list' && kind === 'xl') kind = 'lg';
   if (mode === 'list' && kind === 'lg') kind = 'me';
   const pos = featured ? ` p${rank}` : '';
-  const openAttrs = `href="${href}" data-report-modal data-slug="${escapeHtml(listing.slug)}" data-tool-type="${type}"`;
+  const head = `<div class="top"><div class="hd"><span class="rk">#${rank}</span><h3>${openButton(listing, origin)}</h3></div>${slabHtml(listing, trustDisp)}</div>`;
 
   if (kind === 'sm') {
-    return `<a class="tile sm ${type}${pos}" ${openAttrs}>
-      <div class="top"><div class="hd"><span class="rk">#${rank}</span><h3>${escapeHtml(listing.name)}</h3></div><div class="slab"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div></div>
-      ${chipsHtml(listing, 2)}
-    </a>`;
+    return `<article class="tile sm ${type}${pos}">${head}${chipsHtml(listing, 2)}</article>`;
   }
 
   const desc = clipAtWord(listing.description, kind === 'xl' ? 220 : 140);
@@ -215,21 +226,23 @@ export function designTileHtml(
     kind === 'xl' ? `lg ${type} xl` : kind === 'lg' ? `lg ${type}` : `me ${type}`;
 
   if (kind === 'me') {
-    return `<a class="tile ${sizeClass}${pos}" ${openAttrs}>
-      <div class="top"><div class="hd"><span class="rk">#${rank}</span><h3>${escapeHtml(listing.name)}</h3></div><div class="slab"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div></div>
-      ${desc ? `<p class="ds">${escapeHtml(desc)}</p>` : ''}
-      <div class="btm">${numsHtml(listing)}<div class="ft">${chipsHtml(listing, 2)}${statusPillHtml(listing)}</div></div>
-    </a>`;
+    const cov =
+      listing.trust?.coverage != null ? coverageBarHtml(listing) : '';
+    return `<article class="tile ${sizeClass}${pos}">
+${head}
+${desc ? `<p class="ds">${escapeHtml(desc)}</p>` : ''}
+<div class="btm">${cov}${numsHtml(listing)}<div class="ft">${chipsHtml(listing, 2)}${statusPillHtml(listing)}</div></div>
+</article>`;
   }
 
-  return `<a class="tile ${sizeClass}${pos}" ${openAttrs}>
-    <div class="top"><div class="hd"><span class="rk">#${rank}</span><h3>${escapeHtml(listing.name)}</h3></div><div class="slab"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div></div>
-    ${desc ? `<p class="ds">${escapeHtml(desc)}</p>` : ''}
-    <div class="row">${numsHtml(listing)}${coverageBarHtml(listing)}</div>
-    ${kind === 'xl' ? designEvidenceMapHtml(listing) : ''}
-    ${findingsListHtml(listing, 2)}
-    <div class="ft">${chipsHtml(listing, 3)}${statusPillHtml(listing)}<span class="rep">View safety report ${ICON_ARROW}</span></div>
-  </a>`;
+  return `<article class="tile ${sizeClass}${pos}">
+${head}
+${desc ? `<p class="ds">${escapeHtml(desc)}</p>` : ''}
+<div class="row">${numsHtml(listing)}${coverageBarHtml(listing)}</div>
+${kind === 'xl' ? designEvidenceMapHtml(listing) : ''}
+${findingsListHtml(listing, 2)}
+<div class="ft">${chipsHtml(listing, 3)}${statusPillHtml(listing)}${reportLink(origin, listing)}</div>
+</article>`;
 }
 
 export function designTagBrick(
@@ -240,11 +253,10 @@ export function designTagBrick(
   const type = toolTypeForListing(listing);
   const depth = toolTypeDepth(listing.trust?.trust.score);
   const score = listing.trust?.trust.score;
-  const href = safetyHref(origin, listing.slug);
   const delay =
     opts?.delayMs != null ? ` style="animation-delay:${opts.delayMs}ms"` : '';
   const extra = opts?.className ? ` ${opts.className}` : '';
-  return `<a class="b ${type} ${depth}${extra}" href="${href}" data-report-modal data-slug="${escapeHtml(listing.slug)}" data-tool-type="${type}"${delay}><i aria-hidden="true"></i><span>${escapeHtml(listing.name)}</span><b>${score == null ? 'n/a' : Math.round(score)}</b></a>`;
+  return `<a class="b ${type} ${depth}${extra}" href="${safetyHref(origin, listing.slug)}" data-open="${escapeHtml(listing.slug)}"${delay}><i></i><span>${escapeHtml(listing.name)}</span><b>${score == null ? 'n/a' : Math.round(score)}</b></a>`;
 }
 
 export function typeFilterHtml(): string {
@@ -256,73 +268,124 @@ export function typeFilterHtml(): string {
   return `<div class="key" role="group" aria-label="Highlight a type">${all}${rest}</div>`;
 }
 
+/** Static two-panel fold markup (same structure script.js builds) for fragment / safety embeds. */
 export function designSafetyFragment(listing: Listing, opts?: { rank?: number }): string {
   const type = toolTypeForListing(listing);
   const typeLabel = toolTypeLabel(type);
   const trust = listing.trust?.trust.score;
   const sec = listing.trust?.security.score;
   const trustDisp = trust == null ? 'n/a' : String(Math.round(trust));
-  const checked = listing.trust?.checkedAt
-    ? listing.trust.checkedAt.slice(0, 10)
+  const trustV = trust == null ? 0 : Math.round(trust);
+  const cov = listing.trust?.coverage;
+  const checkedRaw = listing.trust?.checkedAt;
+  const checked = checkedRaw
+    ? new Date(checkedRaw).toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })
     : 'Unknown';
-  const findings = topFindings(listing, 13);
-  const findingsHtml = findings.length
-    ? `<ul class="fs-l">${findings
-        .map((f) => {
-          const st = f.status === 'skip' ? 'unknown' : f.status;
-          const label = st === 'unknown' ? 'UNKNOWN' : st.toUpperCase();
-          return `<li class="f"><span class="fs ${st}">${label}</span><div><strong>${escapeHtml(f.title)}</strong><span>${escapeHtml(clipAtWord(f.summary, 140))}</span></div></li>`;
-        })
-        .join('')}</ul>`
-    : `<p class="nt">All 13 checks, with the evidence behind each one, are in the safety report for this listing.</p>`;
+  const byId = new Map((listing.trust?.checks ?? []).map((c) => [c.id, c]));
+  const hasChecks = (listing.trust?.checks?.length ?? 0) > 0;
 
-  const mapInner = designEvidenceMapHtml(listing)
-    .replace(/^<div class="mapw">/, '')
-    .replace(/<p class="mk">[\s\S]*?<\/p><\/div>$/, '');
+  const ring = (cls: string, v: number, label: string, x: string) =>
+    `<div class="slab ${cls}" style="--v:${v}"><span>${escapeHtml(label)}</span><b>${escapeHtml(x)}</b></div>`;
 
-  return `<article class="safety-report" data-slug="${escapeHtml(listing.slug)}">
-    <div class="mh">
-      <div class="slab ${type}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div>
-      <div class="mt">
-        <span class="eye">${opts?.rank != null ? `#${opts.rank} · ` : ''}${escapeHtml(typeLabel)}</span>
-        <h2 id="report-modal-title">${escapeHtml(listing.name)}</h2>
-        <p>${escapeHtml(clipAtWord(listing.description, 220))}</p>
-        ${statusPillHtml(listing)}
-      </div>
-      <button type="button" class="cl" data-modal-close aria-label="Close">${ICON_CLOSE}</button>
-    </div>
-    <div class="mb">
-      <div class="row">
-        <dl class="nums"><div><dt>Security Score</dt><dd>${sec == null ? 'Not scored' : `${sec} / 100`}</dd></div><div><dt>Trust Score</dt><dd>${trust == null ? 'Not scored' : `${trust} / 100`}</dd></div></dl>
-        ${coverageBarHtml(listing)}
-      </div>
-      <div><div class="halves"><span>Security checks</span><span>Trust checks</span></div>${mapInner}</div>
-      ${findingsHtml}
-      <div class="mf"><p>Last checked ${escapeHtml(checked)}. Automated, passive checks only. Not a penetration test or certification.</p><a class="btn bl" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a></div>
-    </div>
-  </article>`;
+  let rings = ring(type, trustV, 'Trust', trustDisp);
+  let mid = `<p class="nt">All 13 checks, with the evidence behind each one, are in the safety report for this listing.</p>`;
+  let right = '';
+
+  if (hasChecks) {
+    const n = sec == null;
+    rings += ring(`sc${n ? ' none' : ''}`, n ? 0 : Math.round(sec!), 'Security', n ? 'Not scored' : String(Math.round(sec!)));
+    const covPct = cov == null ? 0 : Math.round(cov);
+    const mapBlocks = EMAP_CHECKS.map((row) => {
+      const st = checkStatus(byId.get(row.id));
+      const cls = st === 'pass' || st === 'warn' || st === 'fail' ? st : 'unknown';
+      return `<span class="c ${row.key} ${cls}"></span>`;
+    }).join('');
+    mid = `<div class="card"><div class="cov"><div class="covh"><span>Evidence</span><b>${covPct}% coverage</b></div><div class="bar"><i style="width:${covPct}%"></i><u></u></div></div><div class="halves"><span>Security checks</span><span>Trust checks</span></div><div class="map" role="img" aria-label="Map of 13 checks, listed in full beside it">${mapBlocks}</div></div>`;
+
+    const groups: Array<[string, string]> = [
+      ['fail', 'High concern'],
+      ['warn', 'Needs attention'],
+      ['unknown', 'Not checked'],
+      ['pass', 'Passed'],
+    ];
+    right = `<div class="pn r"><h3>13 checks</h3>${groups
+      .map(([s, l]) => {
+        const rows = EMAP_CHECKS.filter((row) => {
+          const st = checkStatus(byId.get(row.id));
+          const cls = st === 'pass' || st === 'warn' || st === 'fail' ? st : 'unknown';
+          return cls === s;
+        });
+        if (!rows.length) return '';
+        return `<section><h4>${escapeHtml(l)} · ${rows.length}</h4><ul class="card ls">${rows
+          .map((row) => {
+            const result = byId.get(row.id);
+            const summary = result?.summary?.trim() || 'Not checked yet.';
+            // Long title matches script.js CHECKS middle column
+            const long =
+              row.key === 'vuln'
+                ? 'Known vulnerabilities and malicious code'
+                : row.key === 'auth'
+                  ? 'Authentication and access control'
+                  : row.key === 'perm'
+                    ? 'Permissions and least privilege'
+                    : row.key === 'tls'
+                      ? 'Transport security'
+                      : row.key === 'maint'
+                        ? 'Maintenance'
+                        : row.key === 'dep'
+                          ? 'Dependencies and release integrity'
+                          : row.key === 'web'
+                            ? 'Web security configuration'
+                            : row.key === 'pub'
+                              ? 'Publisher identity'
+                              : row.key === 'train'
+                                ? 'Training and sharing'
+                                : row.key === 'data'
+                                  ? 'Data collection, retention and deletion'
+                                  : row.key === 'priv'
+                                    ? 'Privacy policy'
+                                    : row.key === 'disc'
+                                      ? 'Security and incident disclosure'
+                                      : 'Ownership and change transparency';
+            return `<li class="${s}"><i></i><div><strong>${escapeHtml(long)}</strong><span>${escapeHtml(clipAtWord(summary, 160))}</span></div></li>`;
+          })
+          .join('')}</ul></section>`;
+      })
+      .join('')}</div>`;
+  }
+
+  const rankBit = opts?.rank != null ? `#${opts.rank} · ` : '';
+  const covNote = hasChecks && (cov ?? 0) < 60 ? statusPillHtml(listing) : hasChecks ? statusPillHtml(listing) : '';
+
+  return `<div class="fold${hasChecks ? '' : ' one'}" data-slug="${escapeHtml(listing.slug)}" role="dialog" aria-modal="true" aria-labelledby="mdt" tabindex="-1">
+<button type="button" class="cl" data-modal-close aria-label="Close">${ICON_CLOSE}</button>
+<div class="pn l"><div class="mt"><p class="ey">${rankBit}${escapeHtml(typeLabel)}</p><h2 id="mdt">${escapeHtml(listing.name)}</h2><p class="de">${escapeHtml(clipAtWord(listing.description, 220))}</p>${covNote}</div><div class="card rgs">${rings}</div>${mid}<div class="mf"><a class="btn bl" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a><p>Last checked ${escapeHtml(checked)}. Automated checks, not a penetration test or certification.</p></div></div>${right}
+</div>`;
 }
 
-/** Hero tag-arch layout. Gaps are flex ratios (not fixed px) so the arch stays centered in-viewport. */
+/** Hero tag-arch from design v2 homepage.html — fixed px gap widths. */
 const WALL_ROWS: Array<{
   kind: 'full' | 'gap';
   left: number;
   right?: number;
-  /** CSS flex gap size class: g-sm..g-xl */
-  gap?: 'sm' | 'md' | 'lg' | 'xl';
+  gapPx?: number;
 }> = [
-  { kind: 'full', left: 9 },
+  { kind: 'full', left: 8 },
   { kind: 'full', left: 10 },
-  { kind: 'gap', left: 3, gap: 'sm', right: 3 },
-  { kind: 'gap', left: 2, gap: 'md', right: 2 },
-  { kind: 'gap', left: 2, gap: 'lg', right: 1 },
-  { kind: 'gap', left: 1, gap: 'xl', right: 2 },
-  { kind: 'gap', left: 1, gap: 'xl', right: 2 },
-  { kind: 'gap', left: 2, gap: 'xl', right: 2 },
-  { kind: 'gap', left: 1, gap: 'xl', right: 1 },
-  { kind: 'gap', left: 1, gap: 'xl', right: 1 },
-  { kind: 'gap', left: 2, gap: 'xl', right: 1 },
-  { kind: 'gap', left: 2, gap: 'xl', right: 1 },
+  { kind: 'gap', left: 3, gapPx: 470, right: 3 },
+  { kind: 'gap', left: 2, gapPx: 800, right: 2 },
+  { kind: 'gap', left: 1, gapPx: 880, right: 2 },
+  { kind: 'gap', left: 1, gapPx: 900, right: 1 },
+  { kind: 'gap', left: 1, gapPx: 900, right: 2 },
+  { kind: 'gap', left: 1, gapPx: 900, right: 2 },
+  { kind: 'gap', left: 2, gapPx: 900, right: 1 },
+  { kind: 'gap', left: 1, gapPx: 900, right: 2 },
+  { kind: 'gap', left: 1, gapPx: 900, right: 1 },
+  { kind: 'gap', left: 2, gapPx: 900, right: 1 },
 ];
 
 export const HERO_WALL_COUNT = WALL_ROWS.reduce(
@@ -359,12 +422,12 @@ export function heroTagWallHtml(listings: Listing[], origin: string): string {
     if (row.kind === 'full') {
       return `<div class="cr full">${take(row.left)}</div>`;
     }
-    return `<div class="cr"><div class="fl">${take(row.left)}</div><div class="gp g-${row.gap ?? 'xl'}" aria-hidden="true"></div><div class="fl">${take(row.right ?? 0)}</div></div>`;
+    return `<div class="cr"><div class="fl">${take(row.left)}</div><div class="gp" style="width:${row.gapPx ?? 900}px"></div><div class="fl">${take(row.right ?? 0)}</div></div>`;
   }).join('');
-  // Mobile fallback strip (design `.lb`): first 26 of the wall set, no delays needed (CSS hides most).
+  // Mobile fallback strip (design `.lb`): first 26 of the wall set.
   const lb = bricks
     .slice(0, 26)
-    .map((l) => designTagBrick(l, origin))
+    .map((l, idx) => designTagBrick(l, origin, { delayMs: idx * 22 }))
     .join('');
   return `<div class="wall" aria-label="Listed tools with Trust Scores">${rows}<div class="lb">${lb}</div></div>`;
 }
