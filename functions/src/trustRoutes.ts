@@ -4,8 +4,10 @@
 
 import type { Request, Response } from 'express';
 import { LISTING_CATEGORIES, type ListingSubmission, type ReviewLeadSubmission } from '@/domain/listings/types';
+import { sortByTrustScore } from '@/domain/listings/mosaic';
 import { listingSitemapEntries, renderSitemapXml } from '@/domain/listings/sitemap';
 import { renderLlmsTxt } from '@/domain/listings/llmsTxt';
+import { indexNowKey, isIndexNowKeyPath } from '@/domain/listings/indexNow';
 import { createPgSql } from '@/db/pgClient';
 import * as pgListings from '@/db/listingsRepo';
 import {
@@ -30,10 +32,8 @@ import {
   renderPrivacy,
   renderSubmit,
   renderMcp,
-  renderBadgeSvg,
-  renderSuspendedBadgeSvg,
+  renderListingBadgeSvg,
 } from './ssr/pages';
-import { qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
 
 /**
  * Prefer Hexdiv/local Postgres when DATABASE_URL is set; else legacy Firestore.
@@ -63,8 +63,10 @@ async function listingBySlug(slug: string) {
 }
 
 async function categoryListings(category: string) {
-  if (usePostgres()) return withSql((sql) => pgListings.listByCategory(sql, category));
-  return listByCategory(category);
+  const listings = usePostgres()
+    ? await withSql((sql) => pgListings.listByCategory(sql, category))
+    : await listByCategory(category);
+  return sortByTrustScore(listings);
 }
 
 async function doSubmitListing(
@@ -161,7 +163,12 @@ function formToLead(body: Record<string, unknown>): ReviewLeadSubmission {
   return {
     name: String(body.name ?? ''),
     email: String(body.email ?? ''),
-    company: body.company ? String(body.company) : undefined,
+    // Design form uses name="url" for Tool URL; API historically used company.
+    company: body.company
+      ? String(body.company)
+      : body.url
+        ? String(body.url)
+        : undefined,
     message: body.message ? String(body.message) : undefined,
     listingSlug: body.listingSlug ? String(body.listingSlug) : undefined,
     source: (body.source as ReviewLeadSubmission['source']) || undefined,
@@ -179,6 +186,14 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   const method = (req.method || 'GET').toUpperCase();
 
   // ----- Machine endpoints -----
+  if (method === 'GET' && isIndexNowKeyPath(path, indexNowKey(process.env.INDEXNOW_KEY))) {
+    const key = indexNowKey(process.env.INDEXNOW_KEY);
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.status(200).send(`${key}\n`);
+    return true;
+  }
+
   if (path === '/sitemap.xml' && method === 'GET') {
     const listings = await publishedListings(5000);
     const xml = renderSitemapXml(
@@ -308,19 +323,10 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   const badgeMatch = path.match(/^\/badge\/([^/]+)\.svg$/);
   if (badgeMatch && method === 'GET') {
     const listing = await listingBySlug(decodeURIComponent(badgeMatch[1]));
-    if (!listing) {
-      res.status(404).send('Not found');
-      return true;
-    }
     res.set('Content-Type', 'image/svg+xml; charset=utf-8');
-    res.set('Cache-Control', 'public, max-age=300');
-    // Soft link-back comment for humans reading source
-    const svg = qualifiesForSecurityCheckedBadge(listing.trust)
-      ? renderBadgeSvg(listing)
-      : renderSuspendedBadgeSvg(listing);
-    res.status(200).send(
-      svg + `\n<!-- https://aiskimo.com/l/${listing.slug} · Security checked by AIskimo · AI×CYBER -->`,
-    );
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.set('Access-Control-Allow-Origin', '*');
+    res.status(200).send(`${renderListingBadgeSvg(listing, origin)}\n`);
     return true;
   }
 

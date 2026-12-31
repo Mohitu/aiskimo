@@ -117,8 +117,8 @@ export interface DualTrustReport {
   version: string;
 }
 
-/** Bump when check IDs/weights/scoring semantics change — old scans are suppressed until rescan. */
-export const TRUST_CHECK_VERSION = '0.2.0';
+/** Bump when check IDs/weights/scoring semantics change — scores recompute from stored checks. */
+export const TRUST_CHECK_VERSION = '0.5.0';
 
 export const DEFAULT_LIMITATIONS: string[] = [
   'No penetration test, authenticated scan, or source-code audit was performed.',
@@ -156,7 +156,7 @@ export function labelText(label: CombinedLabel): string {
     case 'high_concern':
       return 'High concern';
     case 'insufficient_evidence':
-      return 'Insufficient evidence';
+      return 'Limited evidence';
     case 'strong':
       return 'Strong';
     case 'good':
@@ -170,4 +170,18 @@ export function qualifiesForSecurityCheckedBadge(report: DualTrustReport | undef
   if (!report) return false;
   if (report.stale) return false;
   return report.label === 'strong' || report.label === 'good';
+}
+
+/**
+ * Public score badge: Strong, Good, or Caution from `combineLabel` once both
+ * pillars have coverage ≥ 60 and there is no serious FAIL, plus a numeric Trust
+ * score. Limited evidence, High concern, not checked, and stale reports are not rated.
+ */
+export function qualifiesForScoreBadge(report: DualTrustReport | undefined): boolean {
+  if (!report || report.stale) return false;
+  if (report.label !== 'strong' && report.label !== 'good' && report.label !== 'caution') {
+    return false;
+  }
+  const score = report.trust.score;
+  return score != null && Number.isFinite(score);
 }

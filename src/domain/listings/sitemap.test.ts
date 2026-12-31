@@ -34,17 +34,21 @@ const sample: Listing = {
 };
 
 describe('sitemap', () => {
-  it('includes listing, alternatives, category and built-with URLs for checked listings', () => {
-    const peers = [1, 2, 3].map((i) => ({
+  it('includes listing, alternatives, category, use-tag and built-with URLs for checked listings', () => {
+    const peers = [1, 2, 3, 4, 5].map((i) => ({
       ...sample,
       id: `p${i}`,
       slug: `peer-${i}`,
       name: `Peer ${i}`,
-      categories: ['saas'] as string[],
+      description: 'AI helper for gaming worlds and NPC dialogue.',
+      categories: ['saas', 'llm'] as string[],
     }));
     const entries = listingSitemapEntries(
       'https://aiskimo.com',
-      [sample, ...peers],
+      [
+        { ...sample, description: 'AI helper for gaming worlds and NPC dialogue.', categories: ['saas', 'llm'] },
+        ...peers,
+      ],
       ['saas', 'mcp'],
     );
     const locs = entries.map((e) => e.loc);
@@ -56,6 +60,7 @@ describe('sitemap', () => {
     expect(locs).toContain('https://aiskimo.com/category/saas');
     expect(locs).toContain('https://aiskimo.com/built-with/openai');
     expect(locs).toContain('https://aiskimo.com/threat-gauge');
+    expect(locs).toContain('https://aiskimo.com/use/gaming');
     const home = entries.find((e) => e.loc === 'https://aiskimo.com/');
     expect(home?.lastmod).toBeUndefined();
   });

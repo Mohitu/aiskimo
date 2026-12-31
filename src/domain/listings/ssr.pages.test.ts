@@ -57,51 +57,51 @@ function sampleListing(): Listing {
 }
 
 describe('SSR pages (existing Aiskimo look)', () => {
-  it('reuses SPA chrome: Instrument stack, AppHeader, left rail, tokens', () => {
+  it('reuses SPA chrome: iOS stack, AppHeader, left rail, tokens', () => {
     const html = renderHome('https://aiskimo.com', [sampleListing()]);
-    expect(html).toContain('Instrument Sans');
-    expect(html).toContain('Instrument Serif');
-    expect(html).toContain('#0E1B3D');
+    expect(html).toContain('Geist');
+    expect(html).toContain('/fonts/geist-400.woff2');
     expect(html).toContain('#F4F7FA');
+    expect(html).toContain('#2F6BE8');
     expect(html).toMatch(/AIskimo|Aiskimo/);
     expect(html).toContain('AI×CYBER');
     expect(html).toContain('Connect an agent');
-    expect(html).toContain('href="/mcp"');
-    expect(html).toContain('Agent archive');
+    expect(html).toContain('href="/connect"');
     expect(html).toContain('href="/archive"');
     expect(html).toContain('href="/directory"');
     expect(html).toContain('href="/threat-gauge"');
-    expect(html).toContain('bottom-nav');
-    expect(html).toContain('mix-blend-mode: multiply');
     expect(html).toContain('Submit a listing');
-    expect(html).toContain('>Home<');
-    expect(html).toContain('>Docs<');
-    expect(html).toContain('class="feed-card');
-    expect(html).toContain('class="mast"');
+    expect(html).toContain('class="pg"');
+    expect(html).toContain('class="tile');
+    expect(html).toContain('class="sf"');
+    expect(html).toContain('action="/search"');
+    expect(html).toContain('href="/use/gaming"');
+    expect(html).toContain('class="hero"');
     expect(html).toContain('og:site_name');
     expect(html).toContain('summary_large_image');
     expect(html).not.toContain('Fraunces');
     expect(html).not.toContain('IBM Plex');
-    expect(html).not.toContain('radial-gradient');
   });
 
-  it('listing page shows dual scores and deeper-review CTA', () => {
+  it('listing page shows dual scores and safety report CTA', () => {
     const listing = sampleListing();
     const html = renderListing('https://aiskimo.com', listing, [listing]);
-    expect(html).toContain('Security breakdown');
-    expect(html).toContain('Trust breakdown');
-    expect(html).toContain('Request a deeper security review');
-    expect(html).toContain('/methodology');
-    expect(html).toContain('hello@aixcyber.com');
+    expect(html).toContain('>Security</span>');
+    expect(html).toContain('>Trust</span>');
+    expect(html).toContain('What we found');
+    expect(html).toContain('View safety report');
+    expect(html).toContain(`/tools/${listing.slug}/safety`);
     expect(html).toContain('security score and trust score | AIskimo');
   });
 
   it('methodology and badge keep product credit', () => {
     expect(renderMethodology('https://aiskimo.com')).toContain('aixcyber.com');
-    expect(renderMethodology('https://aiskimo.com')).toContain('hello@aixcyber.com');
+    expect(renderMethodology('https://aiskimo.com')).toContain('How scoring works');
+    expect(renderHome('https://aiskimo.com', [sampleListing()])).toContain('hello@aixcyber.com');
     const svg = renderBadgeSvg(sampleListing());
-    expect(svg).toContain('Security checked by');
-    expect(svg).toContain('AI×CYBER');
+    expect(svg).toContain('AIskimo');
+    expect(svg).toContain('Trust');
+    expect(svg).toContain('/l/demo-tool');
   });
 
   it('SSR paints scores fully visible without fade-in animation', () => {
@@ -111,7 +111,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).not.toMatch(/animation\s*:\s*fadeInCard/);
     expect(html).toContain('hello@aixcyber.com');
     expect(html).not.toContain('Firestore');
-    expect(html).toContain("We'll follow up by email from");
+    expect(html).toContain("We'll follow up from");
   });
 
   it('MCP connect page covers remote MCP URL for Claude, Cursor, Codex, ChatGPT', () => {
@@ -124,7 +124,8 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('/api/trust/listings.json');
     expect(html).toContain('/archive');
     expect(html).toContain('/api/mcp');
-    expect(html).toContain('com.aiskimo/trust-index');
+    expect(html).toContain('/server.json');
+    expect(html).toContain('aiskimo.com/api/mcp');
     expect(html).not.toContain('npx -y aiskimo-mcp');
     expect(html).toContain('Listed on:');
     expect(html).toContain('fazier.com');
@@ -144,7 +145,9 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(agent).toContain('Northwind');
     expect(agent).toContain('Research agent');
     expect(agent).toContain('/api/v1/archive/agents/agent-1');
+    expect(agent).toContain('<title>Archived agent: Northwind | AIskimo</title>');
     expect(agent).not.toMatch(/Showing archived document/);
+    expect(agent).not.toContain('—');
 
     const post = renderArchive('https://aiskimo.com', {
       id: 'post-9',
@@ -154,6 +157,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(post).toContain('Shipped a caveat today.');
     expect(post).toContain('/api/v1/archive/agents/posts/post-9');
     expect(post).not.toContain('/api/v1/archive/agents/post-9"');
+    expect(post).toContain('<title>Archived post: post-9 | AIskimo</title>');
 
     expect(renderPrivacy('https://aiskimo.com')).toMatch(/do not use Trust Index submissions/i);
     expect(renderTerms('https://aiskimo.com')).toMatch(/not.*certifications/i);
