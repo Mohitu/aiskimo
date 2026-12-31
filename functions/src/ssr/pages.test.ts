@@ -54,10 +54,11 @@ describe('SSR pages', () => {
     expect(html).toMatch(/AIskimo|Aiskimo/);
     expect(html).toContain('AI×CYBER');
     expect(html).toContain('Security and Trust scores');
-    expect(html).toContain('TRUST');
+    expect(html).toContain('Trust');
     expect(html).toContain('Demo Tool');
     expect(html).toContain('<h1');
-    expect(html).toContain('mix-blend-mode: multiply');
+    expect(html).toContain('#2F6BE8');
+    expect(html).toContain('class="pg"');
   });
 
   it('listing page separates security and trust breakdowns with evidence', () => {
