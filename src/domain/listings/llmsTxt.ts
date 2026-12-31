@@ -79,6 +79,17 @@ export function renderLlmsTxt(origin: string, listings: Listing[]): string {
 /** Soft cap before splitting linked full-catalogue pages. */
 export const LLMS_FULL_PAGE_SIZE = 2000;
 
+/** True when `page` is a valid 1-based llms-full catalogue page. */
+export function isLlmsFullPageInRange(
+  publishedCount: number,
+  page: number,
+  pageSize = LLMS_FULL_PAGE_SIZE,
+): boolean {
+  if (!Number.isInteger(page) || page < 1) return false;
+  const pages = Math.max(1, Math.ceil(Math.max(0, publishedCount) / pageSize));
+  return page <= pages;
+}
+
 export function renderLlmsFullTxt(
   origin: string,
   listings: Listing[],

@@ -35,7 +35,7 @@ const sample: Listing = {
 
 describe('sitemap', () => {
   it('includes listing, alternatives, category, use-tag and built-with URLs for checked listings', () => {
-    const peers = [1, 2, 3].map((i) => ({
+    const peers = [1, 2, 3, 4, 5].map((i) => ({
       ...sample,
       id: `p${i}`,
       slug: `peer-${i}`,

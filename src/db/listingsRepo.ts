@@ -429,7 +429,11 @@ export async function storeScan(
 export async function runAndStoreChecks(
   sql: Sql,
   listing: Listing,
-  deps?: { fetch?: typeof fetch; dnsLookup?: import('@/domain/ssrf/publicUrl').DnsLookup },
+  deps?: {
+    fetch?: typeof fetch;
+    dnsLookup?: import('@/domain/ssrf/publicUrl').DnsLookup;
+    githubToken?: string;
+  },
 ): Promise<DualTrustReport> {
   const attemptedAt = new Date().toISOString();
   let report: DualTrustReport;
@@ -442,7 +446,11 @@ export async function runAndStoreChecks(
         mcpEndpoint: listing.mcpEndpoint,
         name: listing.name,
       },
-      { fetch: deps?.fetch ?? fetch, dnsLookup: deps?.dnsLookup },
+      {
+        fetch: deps?.fetch ?? fetch,
+        dnsLookup: deps?.dnsLookup,
+        githubToken: deps?.githubToken ?? (typeof process !== 'undefined' ? process.env.GITHUB_TOKEN : undefined),
+      },
     );
   } catch (err) {
     // Network/check failure: retain last successful result for callers that already have one.
@@ -498,7 +506,7 @@ export async function publishListing(
  */
 export async function rescanDueListings(
   sql: Sql,
-  opts: { limit?: number; olderThanDays?: number } = {},
+  opts: { limit?: number; olderThanDays?: number; githubToken?: string } = {},
 ): Promise<{ attempted: number; updated: number; failed: number; skippedDup: number }> {
   const limit = opts.limit ?? 25;
   const days = opts.olderThanDays ?? 7;
@@ -532,7 +540,10 @@ export async function rescanDueListings(
     seen.add(row.id);
     const listing = rowToListing(row, await loadReport(sql, row.latest_scan_id));
     try {
-      const report = await runAndStoreChecks(sql, listing, { dnsLookup: defaultDnsLookup });
+      const report = await runAndStoreChecks(sql, listing, {
+        dnsLookup: defaultDnsLookup,
+        githubToken: opts.githubToken,
+      });
       if (report.scanFailed) failed += 1;
       else updated += 1;
     } catch {
@@ -659,7 +670,7 @@ export async function submitListing(
 export async function recheckListing(
   sql: Sql,
   slug: string,
-  meta?: { ip?: string },
+  meta?: { ip?: string; githubToken?: string },
 ): Promise<
   { ok: true; listing: Listing; report: DualTrustReport } | { ok: false; status: number; error: unknown }
 > {
@@ -684,7 +695,10 @@ export async function recheckListing(
     return { ok: false, status: 422, error: { code: 'ssrf_blocked' } };
   }
   try {
-    const report = await runAndStoreChecks(sql, listing, { dnsLookup: defaultDnsLookup });
+    const report = await runAndStoreChecks(sql, listing, {
+      dnsLookup: defaultDnsLookup,
+      githubToken: meta?.githubToken,
+    });
     return { ok: true, listing: { ...listing, trust: report }, report };
   } catch (err) {
     return {

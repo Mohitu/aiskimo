@@ -3,7 +3,6 @@
  * Powers /use/<tag> pages, chip filters, and search.
  */
 
-import { hasIndexableScan } from './seoIndexability';
 import type { Listing } from './types';
 
 export const USE_TAGS = [
@@ -138,16 +137,18 @@ export function filterByUseTag(listings: Listing[], tag: UseTag): Listing[] {
   return listings.filter((l) => l.status === 'published' && listingUseTags(l).includes(tag));
 }
 
+/** Thin /use pages (fewer than this many listings) stay noindex. */
+export const USE_TAG_INDEX_MIN = 6;
+
 /**
- * Index /use/<tag> only when at least `min` of its listings have an indexable scan.
+ * Index /use/<tag> only when the tag has at least `min` matching listings.
  */
-export function isUseTagIndexable(listings: Listing[], tag: UseTag, min = 3): boolean {
-  const matched = filterByUseTag(listings, tag);
-  return matched.filter(hasIndexableScan).length >= min;
+export function isUseTagIndexable(listings: Listing[], tag: UseTag, min = USE_TAG_INDEX_MIN): boolean {
+  return filterByUseTag(listings, tag).length >= min;
 }
 
 /** All use tags that should appear in the sitemap for this catalogue. */
-export function indexableUseTags(listings: Listing[], min = 3): UseTag[] {
+export function indexableUseTags(listings: Listing[], min = USE_TAG_INDEX_MIN): UseTag[] {
   return USE_TAGS.filter((tag) => isUseTagIndexable(listings, tag, min));
 }
 

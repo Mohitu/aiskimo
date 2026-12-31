@@ -45,6 +45,8 @@ export interface TrustCheckDeps {
   lookupDomainAge?: (hostname: string) => Promise<DomainAgeResult | null>;
   /** Optional DNS resolver for SSRF (Node dns or Cloudflare). */
   dnsLookup?: DnsLookup;
+  /** GitHub personal access token / fine-grained token for authenticated API (5k req/hr). */
+  githubToken?: string;
 }
 
 const SECURITY_HEADERS = [
@@ -519,6 +521,17 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function githubApiHeaders(deps: TrustCheckDeps): Record<string, string> {
+  const headers: Record<string, string> = {
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+  };
+  if (deps.githubToken) {
+    headers.authorization = `Bearer ${deps.githubToken}`;
+  }
+  return headers;
+}
+
 /** Retry GitHub advisories on 429/503 with exponential backoff. */
 export async function fetchAdvisoriesWithRetry(
   deps: TrustCheckDeps,
@@ -530,7 +543,7 @@ export async function fetchAdvisoriesWithRetry(
   let last: Response | null = null;
   for (let i = 0; i < attempts; i++) {
     last = await safeFetch(deps, url, {
-      headers: { accept: 'application/vnd.github+json' },
+      headers: githubApiHeaders(deps),
     });
     if (!last) return null;
     if (last.status !== 429 && last.status !== 503) return last;
@@ -649,7 +662,7 @@ export async function checkDependenciesIntegrity(
 
   const releasesUrl = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/releases?per_page=1`;
   const rel = await safeFetch(deps, releasesUrl, {
-    headers: { accept: 'application/vnd.github+json' },
+    headers: githubApiHeaders(deps),
   });
   let hasRelease = false;
   if (rel && rel.ok) {
@@ -730,11 +743,18 @@ export async function checkMaintenance(
   }
   const api = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`;
   const res = await safeFetch(deps, api, {
-    headers: { accept: 'application/vnd.github+json' },
+    headers: githubApiHeaders(deps),
   });
-  if (!res || !res.ok) {
-    return sec('maintenance', 'unknown', `GitHub API returned ${res?.status ?? 'error'}.`, {
+  if (!res || res.status === 429 || res.status === 503) {
+    return sec('maintenance', 'unknown', 'GitHub check not completed.', {
       status: res?.status ?? null,
+      incomplete: true,
+    });
+  }
+  if (!res.ok) {
+    return sec('maintenance', 'unknown', 'GitHub check not completed.', {
+      status: res.status,
+      incomplete: true,
     });
   }
   const data = (await res.json()) as {

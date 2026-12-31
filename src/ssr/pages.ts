@@ -84,14 +84,25 @@ function formatEvidence(evidence: Record<string, unknown>): string {
   return `<ul class="evidence-list">${items}</ul>`;
 }
 
+/** Humanize incomplete / rate-limit summaries on listing & safety pages. */
+export function displayCheckSummary(c: CheckResult): string {
+  if (c.evidence?.incomplete === true) return 'Check not completed.';
+  if (/HTTP\s*429|status\s*[:=]?\s*429|GitHub API returned\s*429|rate\s*limit|Advisories query returned/i.test(c.summary)) {
+    return 'Check not completed.';
+  }
+  return c.summary;
+}
+
 function checkBlock(c: CheckResult): string {
   const title = CHECK_TITLES[c.id] ?? c.id;
+  const summary = displayCheckSummary(c);
+  const statusLabel = c.evidence?.incomplete === true || summary === 'Check not completed.' ? 'unknown' : c.status;
   return `<article class="check">
     <header>
       <strong>${escapeHtml(title)}</strong>
-      <span class="status ${c.status}">${c.status} · ${c.points}/${c.maxPoints}</span>
+      <span class="status ${statusLabel}">${statusLabel} · ${c.points}/${c.maxPoints}</span>
     </header>
-    <p style="margin:.4rem 0 0">${escapeHtml(c.summary)}</p>
+    <p style="margin:.4rem 0 0">${escapeHtml(summary)}</p>
     <p class="muted" style="margin:.35rem 0 0;font-size:.85rem">${escapeHtml(c.scoringNote)}</p>
     ${formatEvidence(c.evidence)}
   </article>`;
@@ -106,7 +117,7 @@ function scoreBadgeHtml(listing: Listing): string {
 
 /** Weak trailing words that look broken when an ellipsis follows (e.g. "to…"). */
 const WEAK_CLIP_TAIL =
-  /^(?:a|an|the|and|or|but|to|of|for|in|on|at|by|with|from|as|is|are|be|into|onto|over|under|via|vs|vs\.)$/i;
+  /^(?:a|an|the|and|or|but|to|of|for|in|on|at|by|with|from|as|is|are|be|into|onto|over|under|via|vs|vs\.|its|their|our|your|than|then|that|this|these|those|such|per)$/i;
 
 /** Clip prose on a word boundary so mosaic descriptions never end mid-word. */
 export function clipAtWord(text: string, max: number): string {
@@ -162,9 +173,9 @@ function listingHasScan(listing: Listing): boolean {
 const NON_FINDING_SUMMARY =
   /HTTP\s*429|rate\s*limit|not completed|query returned HTTP|could not be parsed|advisory surface unavailable|advisories are not publicly listed|No GitHub repository linked/i;
 
-/** Generic pass blurbs that repeat across tiles — keep at most one, prefer distinctive. */
-const GENERIC_PASS_SUMMARY =
-  /Public URL uses HTTPS|HTTPS is enforced|No published GitHub security advisories|of applicable checks returned evidence|Security score reflects|Trust score reflects/i;
+/** Generic pass/warn blurbs that repeat across tiles — prefer distinctive findings. */
+const GENERIC_FINDING_SUMMARY =
+  /Public URL uses HTTPS|HTTPS is enforced|No published GitHub security advisories|of applicable checks returned evidence|Security score reflects|Trust score reflects|some present|headers? (are )?missing|HSTS missing on apex|Login forms observed|Privacy policy found/i;
 
 function isTileFinding(c: CheckResult): boolean {
   if (c.status === 'skip' || c.status === 'unknown') return false;
@@ -174,8 +185,8 @@ function isTileFinding(c: CheckResult): boolean {
 }
 
 function findingFingerprint(c: CheckResult): string {
-  // Collapse near-duplicates (same check id or same generic pass family).
-  if (c.status === 'pass' && GENERIC_PASS_SUMMARY.test(c.summary)) return `generic-pass:${c.id}`;
+  // Collapse near-duplicates (same check id or same generic family).
+  if (GENERIC_FINDING_SUMMARY.test(c.summary)) return `generic:${c.status}:${c.id}`;
   return `${c.status}:${c.id}`;
 }
 
@@ -187,10 +198,12 @@ export function topFindings(listing: Listing, limit = 2): MosaicFinding[] {
     .sort((a, b) => {
       const byStatus = FINDING_STATUS_RANK[a.status] - FINDING_STATUS_RANK[b.status];
       if (byStatus !== 0) return byStatus;
-      // Prefer non-generic warnings/fails before generic passes.
-      const aGeneric = a.status === 'pass' && GENERIC_PASS_SUMMARY.test(a.summary) ? 1 : 0;
-      const bGeneric = b.status === 'pass' && GENERIC_PASS_SUMMARY.test(b.summary) ? 1 : 0;
+      // Prefer non-generic findings before repeated generic blurbs.
+      const aGeneric = GENERIC_FINDING_SUMMARY.test(a.summary) ? 1 : 0;
+      const bGeneric = GENERIC_FINDING_SUMMARY.test(b.summary) ? 1 : 0;
       if (aGeneric !== bGeneric) return aGeneric - bGeneric;
+      // Prefer longer, more specific summaries.
+      if (b.summary.length !== a.summary.length) return b.summary.length - a.summary.length;
       return b.maxPoints - a.maxPoints;
     });
 
@@ -248,7 +261,7 @@ function mosaicFindingsHtml(listing: Listing): string {
   const findings = topFindings(listing, 2);
   if (!findings.length) {
     if (listingHasScan(listing)) {
-      return `<p class="mosaic-findings-empty muted">Scan on file — open the safety report for full checks.</p>`;
+      return `<p class="mosaic-findings-empty muted">Scan on file; open the safety report for full checks.</p>`;
     }
     return `<p class="mosaic-findings-empty muted">Not scanned yet.</p>`;
   }
@@ -321,7 +334,7 @@ function mosaicTile(l: RankedListing, origin: string): string {
   const richHero = l.mosaicCols >= 4 && (l.mosaicSize === 'hero' || l.mosaicSize === 'wide' || l.mosaicRows === 2);
   // Budget by columns so narrow tiles clamp in JS (word-safe) before CSS line-clamp.
   const descBudget =
-    l.mosaicCols <= 2 ? 72 : l.mosaicCols <= 3 ? 96 : l.mosaicSize === 'hero' ? 160 : l.mosaicSize === 'wide' ? 120 : 90;
+    l.mosaicCols <= 2 ? 64 : l.mosaicCols <= 3 ? 88 : l.mosaicSize === 'hero' ? 150 : l.mosaicSize === 'wide' ? 110 : 84;
   const desc = clipAtWord(l.description, descBudget);
   const status = scanStatusLabel(l);
   const pills = `<div class="mosaic-pills" aria-label="Tags">
@@ -369,7 +382,8 @@ function mosaicTile(l: RankedListing, origin: string): string {
   </a>`;
 }
 
-function mosaicGrid(listings: Listing[], origin: string, rankOffset = 0): string {
+/** Exported for edge Cache API fragment caching (home / directory). */
+export function mosaicGrid(listings: Listing[], origin: string, rankOffset = 0): string {
   const ranked = assignMosaicRanks(listings, rankOffset);
   if (!ranked.length) return '<p class="muted">No listings are published yet.</p>';
   return `<div class="mosaic" role="list">${ranked.map((l) => mosaicTile(l, origin)).join('')}</div>`;
@@ -597,13 +611,20 @@ const HOME_DIRECTORY_TEASER = 24;
 export function renderHome(
   origin: string,
   listings: Listing[],
-  opts?: { query?: string; noindex?: boolean; totalPublished?: number },
+  opts?: {
+    query?: string;
+    noindex?: boolean;
+    totalPublished?: number;
+    /** Pre-rendered mosaic HTML (e.g. from Cache API). */
+    mosaicHtml?: string;
+  },
 ): string {
   const published = listings.filter((l) => l.status === 'published');
   const top = sortByTrustScore(published);
   const q = opts?.query?.trim();
   const totalPublished = opts?.totalPublished ?? published.length;
   const teaser = q ? top : top.slice(0, HOME_DIRECTORY_TEASER);
+  const mosaicHtml = opts?.mosaicHtml ?? mosaicGrid(teaser, origin);
 
   const body = `
     ${directoryTabs('directory')}
@@ -619,7 +640,7 @@ export function renderHome(
     <section class="section mosaic-section">
       <h2>${q ? 'Search results' : 'Featured tools'}</h2>
       <p class="lead">${totalPublished} published listings, ranked by trust score${q ? ` · search “${escapeHtml(q)}”` : ''}. Top results appear as larger tiles. <a href="/directory">View full directory</a>.</p>
-      <div style="margin-top:16px">${mosaicGrid(teaser, origin)}</div>
+      <div style="margin-top:16px">${mosaicHtml}</div>
       ${
         !q && totalPublished > HOME_DIRECTORY_TEASER
           ? `<p class="muted" style="margin-top:14px"><a href="/directory">See all ${totalPublished} listings</a> · <a href="${directoryPath(2)}">Page 2</a></p>`
@@ -663,12 +684,13 @@ export function renderHome(
 export function renderDirectory(
   origin: string,
   listings: Listing[],
-  opts: { page: number; total: number; pageSize?: number },
+  opts: { page: number; total: number; pageSize?: number; mosaicHtml?: string },
 ): string {
   const pageSize = opts.pageSize ?? DIRECTORY_PAGE_SIZE;
   const pages = totalPages(opts.total, pageSize);
   const path = directoryPath(opts.page);
   const rankOffset = (opts.page - 1) * pageSize;
+  const mosaicHtml = opts.mosaicHtml ?? mosaicGrid(listings, origin, rankOffset);
   const body = `
     ${directoryTabs('directory')}
     ${masthead({
@@ -680,7 +702,7 @@ export function renderDirectory(
     ${useChipsRow()}
     <section class="section mosaic-section">
       <h2>All listings</h2>
-      <div style="margin-top:16px">${mosaicGrid(listings, origin, rankOffset)}</div>
+      <div style="margin-top:16px">${mosaicHtml}</div>
       ${paginationNav({
         page: opts.page,
         total: opts.total,
@@ -690,10 +712,7 @@ export function renderDirectory(
     </section>
   `;
   return layout({
-    title:
-      opts.page <= 1
-        ? 'AI tool directory | AIskimo'
-        : `AI tool directory, page ${opts.page} | AIskimo`,
+    title: `AI tool directory, page ${opts.page} | AIskimo`,
     description: `Browse ${opts.total} published AI tools, agents and MCP servers with Security and Trust scores on AIskimo.`,
     path,
     origin,
@@ -785,7 +804,7 @@ export function renderUseTag(
   `;
   const empty = opts.total === 0;
   return layout({
-    title: opts.page <= 1 ? `${title} | AIskimo` : `${title}, page ${opts.page} | AIskimo`,
+    title: `${title}, page ${opts.page} | AIskimo`,
     description: `Best AI tools for ${label.toLowerCase()}, ranked by AIskimo trust score.`,
     path,
     origin,
@@ -1126,10 +1145,7 @@ export function renderCategory(
   `;
   const empty = total === 0;
   return layout({
-    title:
-      page <= 1
-        ? `${display} AI tools | AIskimo`
-        : `${display} AI tools, page ${page} | AIskimo`,
+    title: `${display} AI tools, page ${page} | AIskimo`,
     description: `AIskimo directory: ${display}. AI tools with Security and Trust scores.`,
     path,
     origin,
@@ -1141,7 +1157,7 @@ export function renderCategory(
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
       { name: display, path: categoryPath(category, 1) },
-      ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
+      { name: `Page ${page}`, path },
     ],
     jsonLd: itemListJsonLd(origin, display, path, listings),
   });
@@ -1177,10 +1193,7 @@ export function renderBuiltWith(
     })}
   `;
   return layout({
-    title:
-      page <= 1
-        ? `Built with ${tool} | AIskimo`
-        : `Built with ${tool}, page ${page} | AIskimo`,
+    title: `Built with ${tool}, page ${page} | AIskimo`,
     description: `AI tools and agents built with ${tool}, scored by AIskimo.`,
     path,
     origin,
@@ -1191,7 +1204,7 @@ export function renderBuiltWith(
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: `Built with ${tool}`, path: builtWithPath(tool, 1) },
-      ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
+      { name: `Page ${page}`, path },
     ],
     jsonLd: itemListJsonLd(origin, `Built with ${tool}`, path, listings),
   });
@@ -1226,7 +1239,7 @@ export function renderMethodology(
 
     ${
       focus === 'changelog'
-        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.3.0: Trust Score capped by evidence coverage and discounted for Security WARN/FAIL; Trust 100 requires full dual coverage with no warnings; ranking ties break on Security then coverage; advisories HTTP 429 is incomplete evidence (not a finding) with retry/backoff.</li><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
+        ? `<section class="section"><h2>Changelog</h2><p class="lead">Draft methodology. See <a href="/methodology">docs/methodology.md</a> for the pending CEO-approved contract.</p><ul class="limitations"><li>v0.4.0: Incomplete checks soft-cap Trust (max 90) instead of dragging it toward zero; High concern requires a FAIL; low coverage is Limited evidence; bounded WARN/FAIL penalties; Trust stays near Security without a FAIL.</li><li>v0.3.0: Trust Score capped by evidence coverage and discounted for Security WARN/FAIL; Trust 100 requires full dual coverage with no warnings; ranking ties break on Security then coverage; advisories HTTP 429 is incomplete evidence (not a finding) with retry/backoff.</li><li>v0.2.0: Suppress old-methodology scores until rescan; auth/training heuristics no longer award credit for missing evidence.</li><li>v0.1.0: S1–S7 / T1–T6 weights, Unknown status, coverage gates, Strong/Good/Caution labels.</li></ul></section>`
         : ''
     }
     ${
@@ -1707,6 +1720,9 @@ export function renderArchive(
   list?: {
     kind: 'agents' | 'feed';
     items: Array<{ id: string; title: string; href: string; summary?: string }>;
+    page?: number;
+    total?: number;
+    pageSize?: number;
   },
 ): string {
   if (list) {
@@ -1720,17 +1736,31 @@ export function renderArchive(
           }</li>`,
       )
       .join('');
-    const title = list.kind === 'agents' ? 'Archived agents directory' : 'Archived feed directory';
+    const page = list.page ?? 1;
+    const title =
+      list.kind === 'agents'
+        ? `Archived agents directory, page ${page}`
+        : `Archived feed directory, page ${page}`;
     const lede =
       list.kind === 'agents'
         ? 'Agents migrated into Postgres. JSON: <code>/api/v1/archive/agents</code>.'
         : 'Feed events migrated into Postgres. JSON: <code>/api/v1/archive/feed</code> · posts: <code>/api/v1/archive/agents/posts/{id}</code>.';
-    const path = list.kind === 'agents' ? '/archive/agents' : '/archive/feed';
+    const basePath = list.kind === 'agents' ? '/archive/agents' : '/archive/feed';
+    const path = page <= 1 ? basePath : `${basePath}/page/${page}`;
+    const nav =
+      list.total != null && list.pageSize
+        ? paginationNav({
+            page,
+            total: list.total,
+            pageSize: list.pageSize,
+            hrefForPage: (p) => (p <= 1 ? basePath : `${basePath}/page/${p}`),
+          })
+        : '';
     return renderScaffoldPage(
       origin,
       path,
       title,
-      `${lede}<ul class="checked-list" style="margin-top:1rem;line-height:1.7">${rows || '<li class="muted">No rows yet.</li>'}</ul><p class="muted" style="margin-top:1rem"><a href="/archive">Archive home</a></p>`,
+      `${lede}<ul class="checked-list" style="margin-top:1rem;line-height:1.7">${rows || '<li class="muted">No rows yet.</li>'}</ul>${nav}<p class="muted" style="margin-top:1rem"><a href="/archive">Archive home</a></p>`,
       { description: RESOURCE_META['/archive'] },
     );
   }

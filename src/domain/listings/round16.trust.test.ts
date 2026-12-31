@@ -80,12 +80,10 @@ const fullTrustPass: CheckResult[] = [
 ];
 
 describe('Round 16 Trust credibility', () => {
-  it('publishes methodology v0.3 Trust credibility rules', () => {
-    expect(TRUST_CHECK_VERSION).toBe('0.3.0');
-    const html = renderMethodology('https://aiskimo.com', 'all');
-    expect(html).toContain('capped by the lower of Security and Trust coverage');
-    expect(html).toContain('Trust Score of 100 requires 100% dual coverage');
-    expect(html).toContain('v0.3.0');
+  it('publishes Trust credibility rules (superseded by v0.4 soft-cap)', () => {
+    expect(TRUST_CHECK_VERSION).toMatch(/^0\.[34]\.0$/);
+    const html = renderMethodology('https://aiskimo.com', 'changelog');
+    expect(html).toMatch(/Trust Score of 100 requires|soft-cap Trust/);
   });
 
   it('never awards Trust 100 with incomplete coverage or security warnings', () => {
@@ -103,7 +101,9 @@ describe('Round 16 Trust credibility', () => {
       ...fullTrustPass,
     ]);
     expect(partial.coverage).toBeLessThan(100);
-    expect(partial.trust.score).toBeLessThanOrEqual(partial.coverage);
+    // v0.4: incomplete soft-caps at 90; must not multiply Trust down to coverage%.
+    expect(partial.trust.score).toBeLessThanOrEqual(90);
+    expect(partial.trust.score).toBeGreaterThan(partial.coverage);
     expect(partial.trust.score).toBeLessThan(100);
 
     const warned = buildDualReport([

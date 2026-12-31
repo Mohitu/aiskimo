@@ -73,7 +73,7 @@ describe('dual score aggregate', () => {
     expect(report.version).toBeTruthy();
   });
 
-  it('caps Trust by coverage and reserves 100 for full clean evidence', () => {
+  it('soft-caps Trust when coverage is incomplete and reserves 100 for full clean evidence', () => {
     const trustChecks = [
       check('publisher_identity', 'trust', 'pass', 20),
       check('privacy_policy', 'trust', 'pass', 15),
@@ -93,9 +93,10 @@ describe('dual score aggregate', () => {
       '2026-01-01T00:00:00.000Z',
     );
     expect(lowCoverage.security.coverage).toBe(27); // 15/55
-    // Trust pillar may be 100 raw, but credibility caps by min coverage
+    // Trust pillar may be 100 raw; v0.4 soft-caps at 90 instead of min(score, coverage%).
     expect(lowCoverage.trust.rawScore).toBe(100);
-    expect(lowCoverage.trust.score).toBeLessThanOrEqual(lowCoverage.coverage);
+    expect(lowCoverage.trust.score).toBeLessThanOrEqual(90);
+    expect(lowCoverage.trust.score).toBeGreaterThan(lowCoverage.coverage);
     expect(lowCoverage.trust.score).toBeLessThan(100);
 
     const clean = buildDualReport(

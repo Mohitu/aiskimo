@@ -5,13 +5,18 @@
 
 import postgres from 'postgres';
 import { LISTING_CATEGORIES, type ListingSubmission, type ReviewLeadSubmission } from '../../src/domain/listings/types';
-import { renderLlmsFullTxt, renderLlmsTxt } from '../../src/domain/listings/llmsTxt';
+import {
+  isLlmsFullPageInRange,
+  renderLlmsFullTxt,
+  renderLlmsTxt,
+} from '../../src/domain/listings/llmsTxt';
 import {
   BUILT_WITH_PAGE_SIZE,
   DIRECTORY_PAGE_SIZE,
   isPageInRange,
   paginateSlice,
   parsePageParam,
+  totalPages,
 } from '../../src/domain/listings/pagination';
 import {
   filterByUseTag,
@@ -22,6 +27,10 @@ import {
 } from '../../src/domain/listings/useTags';
 import { getPublishedCatalogue } from '../../src/db/catalogueCache';
 import { asCacheKv } from '../../src/domain/listings/cacheKv';
+import {
+  getCachedMosaicHtml,
+  mosaicCacheBucket,
+} from '../../src/domain/listings/mosaicCache';
 import { loadPeerPoolForListing } from '../../src/domain/listings/altsCandidateIndex';
 import {
   rebuildSeoCaches,
@@ -92,7 +101,10 @@ import {
   shouldSampleAnalytics,
 } from '../../src/domain/analytics/sampleRate';
 import {
+  ARCHIVE_PAGE_SIZE,
   archiveAgentByKey,
+  archiveCountAgents,
+  archiveCountFeed,
   archiveFeedEvent,
   archiveListAgents,
   archiveListFeed,
@@ -103,6 +115,7 @@ import {
 import { staticPageJson, staticPageMarkdown } from '../../src/ssr/staticMachine';
 import {
   listingsMarkdown,
+  mosaicGrid,
   renderAlternatives,
   renderBadgeSvg,
   renderBuiltWith,
@@ -151,6 +164,8 @@ export interface Env {
    * Create the namespace at deploy; request handlers never build sitemaps inline.
    */
   AISKIMO_CACHE?: KVNamespace;
+  /** Optional GitHub token for authenticated advisories / repo API (5k req/hr). */
+  GITHUB_TOKEN?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -457,7 +472,11 @@ export default {
         return { deleted };
       });
       await runCronStep('scheduled_rescan', () =>
-        rescanDueListings(sql, { limit: SCHEDULED_RESCAN_LIMIT, olderThanDays: 3 }),
+        rescanDueListings(sql, {
+          limit: SCHEDULED_RESCAN_LIMIT,
+          olderThanDays: 3,
+          githubToken: env.GITHUB_TOKEN,
+        }),
       );
       // Rebuild is owned by CRON_SEO_CACHE; do not chain it here (Free-plan CPU).
       console.log(
@@ -752,6 +771,7 @@ export default {
         }
         const result = await recheckListing(sql!, decodeURIComponent(recheck[1]), {
           ip: req.headers.get('cf-connecting-ip') ?? undefined,
+          githubToken: env.GITHUB_TOKEN,
         });
         if (!result.ok) {
           const res = Response.json({ error: result.error }, { status: result.status });
@@ -1080,7 +1100,21 @@ export default {
 
       if (path === '/llms-full.txt' && method === 'GET') {
         const listings = await getPublishedCatalogue(sql!);
-        const page = parsePageParam(url.searchParams.get('page')) ?? 1;
+        const page = parsePageParam(url.searchParams.get('page'));
+        if (page == null) {
+          const res = new Response('Not found\n', { status: 404 });
+          await logRequest(env, req, path, 404, 'seo');
+          return secure(res);
+        }
+        const publishedCount = listings.filter((l) => l.status === 'published').length;
+        if (!isLlmsFullPageInRange(publishedCount, page)) {
+          const res = new Response('Not found\n', {
+            status: 404,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          });
+          await logRequest(env, req, path, 404, 'seo');
+          return secure(res);
+        }
         const res = new Response(renderLlmsFullTxt(pub, listings, { page }), {
           headers: {
             'content-type': 'text/plain; charset=utf-8',
@@ -1180,8 +1214,22 @@ export default {
           }
           const totalPublished = await countPublished(sql!);
           const listings = await listPublished(sql!, 100);
+          const cache =
+            typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
+          const mosaicStamp = await sha256Hex(
+            listings
+              .slice(0, 24)
+              .map((l) => `${l.slug}:${l.trust?.trust.score ?? 'x'}:${l.updatedAt}`)
+              .join('|'),
+          );
+          const mosaicHtml = await getCachedMosaicHtml(
+            cache,
+            `home:${mosaicCacheBucket()}:${totalPublished}:${mosaicStamp.slice(0, 20)}`,
+            () => mosaicGrid(listings.slice(0, 24), pub),
+          );
           const body = renderHome(pub, listings, {
             totalPublished,
+            mosaicHtml,
           });
           const res = page(body, 200, 60);
           await logRequest(env, req, path, 200, 'ssr');
@@ -1255,7 +1303,18 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const body = renderDirectory(pub, listings, { page: pageNum, total });
+          const cache =
+            typeof caches !== 'undefined' ? (caches as { default?: Cache }).default : undefined;
+          const rankOffset = (pageNum - 1) * DIRECTORY_PAGE_SIZE;
+          const mosaicStamp = await sha256Hex(
+            listings.map((l) => `${l.slug}:${l.trust?.trust.score ?? 'x'}:${l.updatedAt}`).join('|'),
+          );
+          const mosaicHtml = await getCachedMosaicHtml(
+            cache,
+            `dir:${pageNum}:${mosaicCacheBucket()}:${total}:${mosaicStamp.slice(0, 20)}`,
+            () => mosaicGrid(listings, pub, rankOffset),
+          );
+          const body = renderDirectory(pub, listings, { page: pageNum, total, mosaicHtml });
           const res = page(body, 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
@@ -1548,11 +1607,26 @@ export default {
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
-        if (path === '/archive/agents') {
-          const items = await archiveListAgents(sql!, 40);
+        if (path === '/archive/agents' || /^\/archive\/agents\/page\/\d+$/.test(path)) {
+          const pageNum =
+            parsePageParam(path.match(/^\/archive\/agents\/page\/(\d+)$/)?.[1] ?? '1') ?? 1;
+          const total = await archiveCountAgents(sql!);
+          if (!isPageInRange(pageNum, total, ARCHIVE_PAGE_SIZE) || (total > 0 && pageNum > totalPages(total, ARCHIVE_PAGE_SIZE))) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const items = await archiveListAgents(
+            sql!,
+            ARCHIVE_PAGE_SIZE,
+            (pageNum - 1) * ARCHIVE_PAGE_SIZE,
+          );
           const res = page(
             renderArchive(pub, undefined, {
               kind: 'agents',
+              page: pageNum,
+              total,
+              pageSize: ARCHIVE_PAGE_SIZE,
               items: items.map((i) => {
                 const p = i.payload as {
                   name?: string;
@@ -1574,11 +1648,26 @@ export default {
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
-        if (path === '/archive/feed') {
-          const items = await archiveListFeed(sql!, 40);
+        if (path === '/archive/feed' || /^\/archive\/feed\/page\/\d+$/.test(path)) {
+          const pageNum =
+            parsePageParam(path.match(/^\/archive\/feed\/page\/(\d+)$/)?.[1] ?? '1') ?? 1;
+          const total = await archiveCountFeed(sql!);
+          if (!isPageInRange(pageNum, total, ARCHIVE_PAGE_SIZE) || (total > 0 && pageNum > totalPages(total, ARCHIVE_PAGE_SIZE))) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const items = await archiveListFeed(
+            sql!,
+            ARCHIVE_PAGE_SIZE,
+            (pageNum - 1) * ARCHIVE_PAGE_SIZE,
+          );
           const res = page(
             renderArchive(pub, undefined, {
               kind: 'feed',
+              page: pageNum,
+              total,
+              pageSize: ARCHIVE_PAGE_SIZE,
               items: items.map((i) => {
                 const p = i.payload as {
                   type?: string;
@@ -2205,6 +2294,13 @@ export default {
 
       if (path === '/robots.txt' && (method === 'GET' || method === 'HEAD')) {
         const body = [
+          '# AIskimo Trust Index: meant to be read by humans and AI agents.',
+          '# An AI×CYBER product: https://aixcyber.com',
+          '#',
+          '# IMPORTANT for operators: on the Cloudflare zone, leave AI Crawl Control /',
+          '# "Block AI bots" OFF (or explicitly allow the bots below). A zone-level block',
+          '# would override this file and hide the Trust Index from the agents it serves.',
+          '',
           'User-agent: *',
           'Allow: /',
           '',

@@ -298,11 +298,32 @@ export function layout(opts: {
   (() => {
     const shell = document.querySelector('.use-chips-shell');
     const btn = shell && shell.querySelector('.use-chips-more');
-    if (!shell || !btn) return;
-    btn.addEventListener('click', () => {
-      const open = shell.classList.toggle('is-expanded');
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      btn.textContent = open ? 'Less' : 'More';
+    if (shell && btn) {
+      btn.addEventListener('click', () => {
+        const open = shell.classList.toggle('is-expanded');
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        btn.textContent = open ? 'Less' : 'More';
+      });
+    }
+
+    // Masonry: span each tile by measured height on an 8px auto-row grid.
+    const mosaic = document.querySelector('.mosaic');
+    if (!mosaic || typeof ResizeObserver === 'undefined') return;
+    const ROW = 8;
+    const GAP = 12;
+    const fit = (tile) => {
+      tile.style.gridRowEnd = 'span 1';
+      const h = tile.getBoundingClientRect().height;
+      const span = Math.max(1, Math.ceil((h + GAP) / (ROW + GAP)));
+      tile.style.gridRowEnd = 'span ' + span;
+    };
+    const tiles = mosaic.querySelectorAll('.mosaic-tile');
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) fit(entry.target);
+    });
+    tiles.forEach((tile) => {
+      fit(tile);
+      ro.observe(tile);
     });
   })();
   </script>
@@ -650,10 +671,10 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .mosaic {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  grid-auto-rows: minmax(72px, auto);
+  /* Fine row track so JS can span tiles by measured height (true masonry). */
+  grid-auto-rows: 8px;
   grid-auto-flow: dense;
   gap: 12px;
-  /* Short tiles stay content-sized; dense packing fills holes beside tall heroes. */
   align-items: start;
   width: 100%;
   max-width: 100%;
@@ -692,23 +713,18 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .mosaic-tile.cols-3 { grid-column: span 3; }
 .mosaic-tile.cols-2 { grid-column: span 2; }
 .mosaic-tile.is-row-fill { grid-column: span var(--mosaic-cols, 12); }
-.mosaic-tile.rows-2 { grid-row: span 2; min-height: 0; }
-/* Non-rich tall spans stay content-sized so tags sit under the blurb. */
-.mosaic-tile.rows-2:not(.is-rich) {
-  align-self: start; height: auto;
-}
+/* Initial row hints before ResizeObserver measures real height (8px tracks). */
+.mosaic-tile.rows-2 { grid-row: span 18; min-height: 0; }
+.mosaic-tile.rows-1 { grid-row: span 10; }
 .mosaic-tile.is-rich {
-  /* Rich heroes may stretch within their own row-span; others stay start-aligned. */
   min-height: 0; height: auto;
   align-self: start;
-}
-.mosaic-tile.is-rich.rows-2 {
-  min-height: calc(2 * 72px + 12px);
 }
 .mosaic-tile.is-rich .mosaic-rich-grid { flex: 1 1 auto; min-height: 0; }
 .mosaic-tile.is-compact {
   padding: 12px 14px; gap: 6px; min-height: 0;
   align-self: start; height: auto;
+  grid-row: span 8;
 }
 .mosaic-tile.is-compact .mosaic-title { font-size: 15px; }
 .mosaic-tile.is-compact .mosaic-body { display: none; }
@@ -1043,11 +1059,11 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .mosaic-tile.is-compact { min-height: 0; }
   .mosaic {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-rows: minmax(72px, auto);
+    grid-auto-rows: 8px;
     gap: 10px;
     width: 100%; max-width: 100%; min-width: 0;
   }
-  /* Clamp spans to the 2-col mobile track count. */
+  /* Clamp column spans to the 2-col mobile track; row spans stay JS-measured. */
   .mosaic-tile {
     min-width: 0; max-width: 100%;
   }
@@ -1056,16 +1072,15 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .mosaic-tile.cols-6,
   .mosaic-tile.cols-4,
   .mosaic-tile.size-hero,
-  .mosaic-tile.size-wide { grid-column: span 2; grid-row: span 1; min-height: 0; }
+  .mosaic-tile.size-wide { grid-column: span 2; min-height: 0; }
   .mosaic-tile.cols-3,
   .mosaic-tile.cols-2,
   .mosaic-tile.size-mid,
   .mosaic-tile.size-compact,
-  .mosaic-tile.is-compact { grid-column: span 1; grid-row: span 1; min-height: 110px; }
+  .mosaic-tile.is-compact { grid-column: span 1; min-height: 0; }
   /* Lone / row-fill tiles still take the full mobile row. */
   .mosaic-tile.cols-12.is-compact,
   .mosaic-tile.is-row-fill { grid-column: span 2; }
-  .mosaic-tile.rows-2 { grid-row: span 1; }
 }
 @media (max-width: 420px) {
   /* Keep Connect visible; hide Submit (still in bottom nav). */

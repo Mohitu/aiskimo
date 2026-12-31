@@ -2,7 +2,14 @@
  * Sitemap generation from published, indexable listings.
  */
 
-import { categoryPath, directoryPath, totalPages, DIRECTORY_PAGE_SIZE, useTagPagePath } from './pagination';
+import {
+  builtWithPath,
+  categoryPath,
+  directoryPath,
+  totalPages,
+  DIRECTORY_PAGE_SIZE,
+  useTagPagePath,
+} from './pagination';
 import { indexableAlternativesSlugs, isSafetyIndexable } from './seoIndexability';
 import { filterByUseTag, indexableUseTags, useTagPath } from './useTags';
 import type { Listing } from './types';
@@ -59,6 +66,8 @@ export function listingSitemapEntries(
     { loc: `${base}/about`, changefreq: 'yearly', priority: '0.3' },
     { loc: `${base}/mcp`, changefreq: 'monthly', priority: '0.7' },
     { loc: `${base}/archive`, changefreq: 'monthly', priority: '0.4' },
+    { loc: `${base}/archive/agents`, changefreq: 'weekly', priority: '0.4' },
+    { loc: `${base}/archive/feed`, changefreq: 'weekly', priority: '0.4' },
     { loc: `${base}/checked`, changefreq: 'daily', priority: '0.7' },
     { loc: `${base}/agent-security`, changefreq: 'monthly', priority: '0.5' },
     { loc: `${base}/security-skills`, changefreq: 'monthly', priority: '0.5' },
@@ -131,11 +140,33 @@ export function listingSitemapEntries(
         priority: '0.6',
       });
     }
+  }
+
+  // Built-with index pages (including pagination).
+  const builtWithCounts = new Map<string, number>();
+  for (const listing of published) {
     for (const tool of listing.builtWith) {
+      builtWithCounts.set(tool, (builtWithCounts.get(tool) ?? 0) + 1);
+    }
+  }
+  for (const [tool, count] of builtWithCounts) {
+    const pages = totalPages(count, DIRECTORY_PAGE_SIZE);
+    for (let page = 1; page <= pages; page++) {
       urls.push({
-        loc: `${base}/built-with/${encodeURIComponent(tool)}`,
+        loc: `${base}${builtWithPath(tool, page)}`,
         changefreq: 'weekly',
-        priority: '0.5',
+        priority: page === 1 ? '0.5' : '0.4',
+      });
+    }
+  }
+
+  // Archive pagination (agents + feed). Keep a modest crawlable window.
+  for (const kind of ['agents', 'feed'] as const) {
+    for (let page = 2; page <= 16; page++) {
+      urls.push({
+        loc: `${base}/archive/${kind}/page/${page}`,
+        changefreq: 'weekly',
+        priority: '0.3',
       });
     }
   }
