@@ -85,6 +85,6 @@ describe('SSR pages', () => {
     const svg = renderBadgeSvg(sampleListing());
     expect(svg).toContain('AIskimo');
     expect(svg).toContain('Trust');
-    expect(svg).toContain('/l/demo-tool');
+    expect(svg).toContain('/tools/demo-tool/safety');
   });
 });

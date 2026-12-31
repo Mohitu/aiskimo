@@ -142,7 +142,7 @@ describe('SEO round 8 alternatives indexability', () => {
     expect(shown).toHaveLength(ALTERNATIVES_DISPLAY_LIMIT);
     const html = renderAlternatives('https://aiskimo.com', subject, pool);
     for (const alt of shown.slice(0, 5)) {
-      expect(html).toContain(`/l/${alt.slug}`);
+      expect(html).toContain(`/tools/${alt.slug}/safety`);
     }
   });
 });
@@ -193,7 +193,7 @@ describe('SEO round 8 host and titles', () => {
       trust: undefined,
     };
     const entries = listingSitemapEntries('https://aiskimo.com', [onlyCreated, ...peers], ['saas']);
-    expect(entries.find((e) => e.loc.endsWith('/l/tool-1'))?.lastmod).toBeUndefined();
+    expect(entries.find((e) => e.loc.endsWith('/tools/tool-1/safety'))?.lastmod).toBeUndefined();
 
     const withScan = checkedListing(10);
     withScan.createdAt = '2020-01-01T00:00:00Z';
@@ -204,6 +204,6 @@ describe('SEO round 8 host and titles', () => {
       lastChangedAt: undefined,
     };
     const scanned = listingSitemapEntries('https://aiskimo.com', [withScan, ...peers], ['saas']);
-    expect(scanned.find((e) => e.loc.endsWith('/l/tool-10'))?.lastmod).toBe('2026-08-15');
+    expect(scanned.find((e) => e.loc.endsWith('/tools/tool-10/safety'))?.lastmod).toBe('2026-08-15');
   });
 });

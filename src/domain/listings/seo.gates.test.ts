@@ -126,8 +126,8 @@ describe('listing and alternatives gates', () => {
     const locs = listingSitemapEntries('https://aiskimo.com', [thin, rich], ['mcp']).map(
       (u) => u.loc,
     );
-    expect(locs).not.toContain('https://aiskimo.com/l/thin');
-    expect(locs).toContain('https://aiskimo.com/l/rich');
+    expect(locs).not.toContain('https://aiskimo.com/tools/thin/safety');
+    expect(locs).toContain('https://aiskimo.com/tools/rich/safety');
     expect(locs).not.toContain('https://aiskimo.com/alternatives/thin');
   });
 
@@ -161,9 +161,9 @@ describe('listing and alternatives gates', () => {
       [limited, zero, ...peers],
       ['mcp'],
     ).map((u) => u.loc);
-    expect(locs).toContain('https://aiskimo.com/l/limited');
-    expect(locs).not.toContain('https://aiskimo.com/l/zero');
-    expect(locs).not.toContain('https://aiskimo.com/tools/limited/safety');
+    expect(locs).toContain('https://aiskimo.com/tools/limited/safety');
+    expect(locs).not.toContain('https://aiskimo.com/tools/zero/safety');
+    expect(locs).not.toContain('https://aiskimo.com/l/limited');
     expect(locs).not.toContain('https://aiskimo.com/alternatives/limited');
   });
 
@@ -288,17 +288,17 @@ describe('robots and sitemap consistency', () => {
     const locs = listingSitemapEntries('https://aiskimo.com', [thin, rich], ['mcp']).map(
       (u) => u.loc,
     );
-    expect(locs).toContain('https://aiskimo.com/l/rich');
-    expect(locs).not.toContain('https://aiskimo.com/l/thin');
+    expect(locs).toContain('https://aiskimo.com/tools/rich/safety');
+    expect(locs).not.toContain('https://aiskimo.com/tools/thin/safety');
     expect(locs).not.toContain('https://aiskimo.com/is-rich-safe');
     // Child sitemap split lists only indexable compare/permission URLs.
     const parts = sitemapByType('https://aiskimo.com', [thin, rich], ['mcp']);
-    expect(parts.listings.every((u) => !u.loc.includes('/l/thin'))).toBe(true);
+    expect(parts.listings.every((u) => !u.loc.includes('/tools/thin'))).toBe(true);
     expect(parts['is-safe']).toHaveLength(0);
 
     const richHtml = renderListing('https://aiskimo.com', rich, [thin, rich]);
     const thinHtml = renderListing('https://aiskimo.com', thin, [thin, rich]);
-    const sitemapHas = (slug: string) => locs.includes(`https://aiskimo.com/l/${slug}`);
+    const sitemapHas = (slug: string) => locs.includes(`https://aiskimo.com/tools/${slug}/safety`);
     expect(thinHtml.includes('noindex')).toBe(!sitemapHas('thin'));
     expect(richHtml.includes('name="robots" content="noindex')).toBe(!sitemapHas('rich'));
   });
@@ -351,7 +351,7 @@ describe('IndexNow persistence and production guard', () => {
     let calls = 0;
     const failed = await syncIndexNowQueue({
       kv,
-      desired: [{ loc: 'https://aiskimo.com/l/new', hash: 'a' }],
+      desired: [{ loc: 'https://aiskimo.com/tools/new/safety', hash: 'a' }],
       origin: 'https://aiskimo.com',
       maxRetries: 2,
       retryBaseMs: 1,
@@ -365,7 +365,7 @@ describe('IndexNow persistence and production guard', () => {
     expect(calls).toBe(3); // initial + 2 retries
     const retry = await syncIndexNowQueue({
       kv,
-      desired: [{ loc: 'https://aiskimo.com/l/new', hash: 'a' }],
+      desired: [{ loc: 'https://aiskimo.com/tools/new/safety', hash: 'a' }],
       origin: 'https://aiskimo.com',
       fetchImpl: async () => new Response('', { status: 202 }),
     });
@@ -377,7 +377,7 @@ describe('IndexNow persistence and production guard', () => {
     await syncIndexNowQueue({
       kv,
       desired: [
-        { loc: 'https://aiskimo.com/l/rich', hash: 'a' },
+        { loc: 'https://aiskimo.com/tools/rich/safety', hash: 'a' },
         { loc: 'https://aiskimo.com/threat-gauge', hash: 'h1' },
       ],
       origin: 'https://aiskimo.com',
@@ -395,7 +395,7 @@ describe('IndexNow persistence and production guard', () => {
     const again = await syncIndexNowQueue({
       kv,
       desired: [
-        { loc: 'https://aiskimo.com/l/rich', hash: 'a' },
+        { loc: 'https://aiskimo.com/tools/rich/safety', hash: 'a' },
         { loc: 'https://aiskimo.com/threat-gauge', hash: 'h2' },
       ],
       origin: 'https://aiskimo.com',

@@ -147,7 +147,7 @@ describe('Round 11 mosaic layout SSR', () => {
     });
     expect(thin).toContain('noindex');
     expect(thin).toContain('AI tools for gaming');
-    expect(thin).toContain(`href="/l/${gaming[0].slug}"`);
+    expect(thin).toContain(`href="/tools/${gaming[0].slug}/safety"`);
 
     const richPool = [1, 2, 3].map((i) =>
       scoredListing(`game-${i}`, `Game ${i}`, 80 - i, 'AI for gaming quests.', ['llm']),

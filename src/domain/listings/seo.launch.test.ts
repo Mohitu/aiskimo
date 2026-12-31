@@ -151,13 +151,18 @@ describe('SEO launch blockers 1-5', () => {
     const listingHtml = renderListing('https://aiskimo.com', listing, pool);
     const safetyHtml = renderSafetyPage('https://aiskimo.com', listing, pool);
     expect(safetyHtml).toContain(`Is ${listing.name} safe?`);
-    expect(safetyHtml).toContain('Is Tool 1 safe? Security and privacy check | AIskimo');
+    expect(safetyHtml).toContain(`${listing.name} security score and trust score | AIskimo`);
     expect(safetyHtml).toContain('All 13 checks');
     expect(safetyHtml).toContain('What this report does not cover');
     expect(safetyHtml).toContain('/methodology');
-    expect(safetyHtml).toContain(`/l/${listing.slug}`);
+    expect(safetyHtml).not.toContain('Full listing');
+    expect(safetyHtml).toContain('How scoring works');
+    expect(safetyHtml).toContain(`Visit website`);
+    expect(safetyHtml).toContain('class="lh"');
+    // Merged page intentionally shares the listing overview; keep a distinct safety body.
+    expect(safetyHtml).toContain('What the scores are made of');
     const sim = visibleTextSimilarity(listingHtml, safetyHtml);
-    expect(sim).toBeLessThan(0.7);
+    expect(sim).toBeLessThan(0.95);
   });
 
   it('3: unscanned safety/alternatives are noindex and omitted from sitemap', () => {

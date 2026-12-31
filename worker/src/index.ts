@@ -159,7 +159,6 @@ import {
   renderDirectory,
   renderHome,
   renderIsSafePage,
-  renderListing,
   renderListingBadgeSvg,
   renderPermissionTagPage,
   renderSearch,
@@ -1753,7 +1752,7 @@ export default {
             `- Security: ${listing.trust?.security.score ?? 'n/a'} (coverage ${listing.trust?.security.coverage ?? 'n/a'}%)`,
             `- Trust: ${listing.trust?.trust.score ?? 'n/a'} (coverage ${listing.trust?.trust.coverage ?? 'n/a'}%)`,
             `- Coverage: ${listing.trust?.coverage ?? 'n/a'}%`,
-            `- Canonical: ${pub}/l/${listing.slug}`,
+            `- Canonical: ${pub}/tools/${listing.slug}/safety`,
             `- Safety: ${pub}/tools/${listing.slug}/safety`,
             '',
             '## Checks',
@@ -1766,7 +1765,7 @@ export default {
           const res = new Response(md, {
             headers: {
               'content-type': 'text/markdown; charset=utf-8',
-              link: `<${pub}/l/${listing.slug}>; rel="canonical"`,
+              link: `<${pub}/tools/${listing.slug}/safety>; rel="canonical"`,
             },
           });
           await logRequest(env, req, path, 200, 'seo');
@@ -1783,7 +1782,7 @@ export default {
           }
           const res = Response.json(
             {
-              canonical: `${pub}/l/${listing.slug}`,
+              canonical: `${pub}/tools/${listing.slug}/safety`,
               listing,
               security: listing.trust?.security.score ?? null,
               trust: listing.trust?.trust.score ?? null,
@@ -1793,7 +1792,7 @@ export default {
             {
               headers: {
                 'content-type': 'application/json; charset=utf-8',
-                link: `<${pub}/l/${listing.slug}>; rel="canonical"`,
+                link: `<${pub}/tools/${listing.slug}/safety>; rel="canonical"`,
               },
             },
           );
@@ -1844,58 +1843,13 @@ export default {
         // HTML routes must not treat /category/x.md (etc.) as HTML slugs : leave those for SEO handlers below.
         const isSeoTwinPath = /\.(md|json)$/i.test(path);
 
+        // Legacy /l/<slug> HTML consolidates into the merged tool page.
         const listingMatch = !isSeoTwinPath ? path.match(/^\/l\/([^/]+)$/) : null;
         if (listingMatch) {
           const slug = decodeURIComponent(listingMatch[1]);
-          const cache = edgeCache();
-          const cacheKey = `page:l:${slug}:${mosaicCacheBucket()}`;
-          if (cache) {
-            try {
-              const hit = await cache.match(mosaicCacheRequest(cacheKey));
-              if (hit) {
-                const body = await hit.text();
-                if (body) {
-                  const res = new Response(injectAnalytics(body, env), {
-                    status: 200,
-                    headers: ssrCacheHeaders('HIT', 60),
-                  });
-                  await logRequest(env, req, path, 200, 'ssr');
-                  return secure(res);
-                }
-              }
-            } catch {
-              /* fall through */
-            }
-          }
-          const listing = await getBySlug(sql!, slug);
-          if (!listing || listing.status !== 'published') {
-            const res = page(renderNotFound(pub, path), 404);
-            await logRequest(env, req, path, 404, 'ssr');
-            return secure(res);
-          }
-          const pool = await lightPeerPoolForListing(env, listing);
-          const body = renderListing(pub, listing, pool);
-          if (cache) {
-            try {
-              await cache.put(
-                mosaicCacheRequest(cacheKey),
-                new Response(body, {
-                  headers: {
-                    'content-type': 'text/html; charset=utf-8',
-                    'cache-control': `public, max-age=${SSR_CACHE_TTL_SECONDS}`,
-                  },
-                }),
-              );
-            } catch {
-              /* ignore */
-            }
-          }
-          const res = new Response(injectAnalytics(body, env), {
-            status: 200,
-            headers: ssrCacheHeaders('MISS', 60),
-          });
-          await logRequest(env, req, path, 200, 'ssr');
-          return secure(res);
+          const target = `${pub}/tools/${encodeURIComponent(slug)}/safety${url.search}`;
+          await logRequest(env, req, path, 301, 'ssr');
+          return secure(Response.redirect(target, 301));
         }
 
         const safetyMatch = !isSeoTwinPath ? path.match(/^\/tools\/([^/]+)\/safety$/) : null;
@@ -2535,7 +2489,7 @@ export default {
               !l.trust?.stale && (l.trust?.label === 'strong' || l.trust?.label === 'good'),
           );
           const links = curated
-            .map((l) => `<li><a href="/l/${encodeURIComponent(l.slug)}">${l.name}</a> : ${l.trust?.labelText}</li>`)
+            .map((l) => `<li><a href="/tools/${encodeURIComponent(l.slug)}/safety">${l.name}</a> : ${l.trust?.labelText}</li>`)
             .join('');
           const lede =
             curated.length === 0
@@ -2666,7 +2620,7 @@ export default {
                 '',
                 safetyAnswerSentence(listing),
                 '',
-                `- Listing: ${pub}/l/${listing.slug}`,
+                `- Tool: ${pub}/tools/${listing.slug}/safety`,
                 `- Indexable: ${isSafetyIndexable(listing) ? 'yes' : 'no'}`,
                 `- Canonical: ${canonical}`,
                 '',
@@ -2679,14 +2633,14 @@ export default {
                 '',
                 ...alts.map(
                   (l) =>
-                    `- [${l.name}](${pub}/l/${l.slug}): Security ${l.trust?.security.score ?? 'Not scored yet'}, Trust ${l.trust?.trust.score ?? 'Not scored yet'}`,
+                    `- [${l.name}](${pub}/tools/${l.slug}/safety): Security ${l.trust?.security.score ?? 'Not scored yet'}, Trust ${l.trust?.trust.score ?? 'Not scored yet'}`,
                 ),
                 '',
                 `- Canonical: ${canonical}`,
                 '',
               ];
             } else {
-              canonical = `${pub}/l/${listing.slug}`;
+              canonical = `${pub}/tools/${listing.slug}/safety`;
               lines = [
                 `# ${listing.name}`,
                 '',
@@ -2721,7 +2675,7 @@ export default {
               '',
               ...listings.map(
                 (l) =>
-                  `- [${l.name}](${pub}/l/${l.slug}): ${l.trust?.labelText ?? 'Not checked'}`,
+                  `- [${l.name}](${pub}/tools/${l.slug}/safety): ${l.trust?.labelText ?? 'Not checked'}`,
               ),
               '',
             ].join('\n');
@@ -2747,7 +2701,7 @@ export default {
               '',
               ...listings.map(
                 (l) =>
-                  `- [${l.name}](${pub}/l/${l.slug}): ${l.trust?.labelText ?? 'Not checked'}`,
+                  `- [${l.name}](${pub}/tools/${l.slug}/safety): ${l.trust?.labelText ?? 'Not checked'}`,
               ),
               '',
             ].join('\n');
@@ -2910,7 +2864,7 @@ export default {
                 answer: safetyAnswerSentence(listing),
                 indexable: isSafetyIndexable(listing),
                 listingSlug: listing.slug,
-                listingUrl: `${pub}/l/${listing.slug}`,
+                listingUrl: `${pub}/tools/${listing.slug}/safety`,
                 label: listing.trust?.label ?? null,
                 security: listing.trust?.security.score ?? null,
                 trust: listing.trust?.trust.score ?? null,
@@ -2931,12 +2885,12 @@ export default {
                   name: l.name,
                   security: l.trust?.security.score ?? null,
                   trust: l.trust?.trust.score ?? null,
-                  url: `${pub}/l/${l.slug}`,
+                  url: `${pub}/tools/${l.slug}/safety`,
                 })),
               };
             } else {
               payload = {
-                canonical: `${pub}/l/${listing.slug}`,
+                canonical: `${pub}/tools/${listing.slug}/safety`,
                 product: 'AIskimo',
                 company: 'AI×CYBER',
                 listing,

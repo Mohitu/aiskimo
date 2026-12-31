@@ -47,18 +47,28 @@ export function isLimitedEvidenceListingIndexable(listing: Listing): boolean {
   return hasListingContent(listing);
 }
 
+/**
+ * Full-scan gate used for alternatives, compare peers, and similar-tool cards.
+ * The merged tool page itself uses {@link isListingIndexable} / {@link isToolPageIndexable}.
+ */
 export function isSafetyIndexable(listing: Listing): boolean {
   return listing.status === 'published' && hasIndexableScan(listing);
 }
 
 /**
- * Indexable /l/<slug>: full scans, plus Limited evidence with known checks and content.
- * Safety / alternatives / is-safe still require hasIndexableScan.
+ * Indexable tool page (/tools/<slug>/safety, formerly /l/<slug>): full scans, plus
+ * Limited evidence with known checks and content. Zero-coverage shells stay noindex.
+ * Alternatives / is-safe still require hasIndexableScan via isSafetyIndexable.
  */
 export function isListingIndexable(listing: Listing): boolean {
   if (listing.status !== 'published') return false;
   if (hasIndexableScan(listing)) return true;
   return isLimitedEvidenceListingIndexable(listing);
+}
+
+/** Merged listing+safety page at /tools/<slug>/safety. */
+export function isToolPageIndexable(listing: Listing): boolean {
+  return isListingIndexable(listing);
 }
 
 /** Alternatives actually shown on the alternatives page (shared across HTML/md/json/sitemap). */

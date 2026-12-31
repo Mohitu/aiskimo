@@ -101,7 +101,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     const svg = renderBadgeSvg(sampleListing());
     expect(svg).toContain('AIskimo');
     expect(svg).toContain('Trust');
-    expect(svg).toContain('/l/demo-tool');
+    expect(svg).toContain('/tools/demo-tool/safety');
   });
 
   it('SSR paints scores fully visible without fade-in animation', () => {

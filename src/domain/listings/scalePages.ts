@@ -1,5 +1,5 @@
 /**
- * Programmatic SEO pages from real scan data only — no filler copy.
+ * Programmatic SEO pages from real scan data only - no filler copy.
  *
  * Routes:
  *   /is-<slug>-safe
@@ -151,7 +151,7 @@ export function isSafeFactCount(listing: Listing): number {
   const report = listing.trust;
   if (!report) return 0;
   let n = 0;
-  // Only count known evidence checks — not coverage/date alone.
+  // Only count known evidence checks - not coverage/date alone.
   n += knownEvidenceChecks(listing).length;
   return n;
 }
@@ -207,7 +207,7 @@ export function comparePairKey(a: string, b: string): string {
   return a.localeCompare(b) <= 0 ? `${a}|${b}` : `${b}|${a}`;
 }
 
-/** Higher is more related — used to prefer the best pairs under the per-listing cap. */
+/** Higher is more related - used to prefer the best pairs under the per-listing cap. */
 export function compareRelatedness(a: Listing, b: Listing): number {
   const shared = meaningfulSharedCategories(a, b).length;
   let diffs = 0;
@@ -460,7 +460,7 @@ function listingLastmodDay(listing: Listing): string | undefined {
 
 /**
  * Programmatic scale URLs for sitemap / IndexNow (indexable only).
- * No soft-cap truncation — callers split into child sitemaps by type.
+ * No soft-cap truncation - callers split into child sitemaps by type.
  */
 export function scaleSitemapEntries(
   origin: string,

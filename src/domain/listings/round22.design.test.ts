@@ -196,9 +196,11 @@ describe('Round 22 safety fragment and page', () => {
 
   it('omits redundant self-link on the full safety page', () => {
     const page = renderSafetyPage('https://aiskimo.com', listings[0]!, listings);
-    expect(page).toContain('class="pg sr"');
+    expect(page).toContain('class="pg np sr"');
     expect(page).toContain('What this report does not cover');
     expect(page).toContain('All 13 checks');
+    expect(page).toContain('class="lh"');
+    expect(page).not.toContain('Full listing');
     expect(page).toContain(`Is ${listings[0]!.name} safe?`);
     // Full safety page is not the modal; no "View safety report" CTA pointing at itself.
     expect(page).not.toMatch(/View safety report/);
