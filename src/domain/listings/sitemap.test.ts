@@ -60,9 +60,27 @@ describe('sitemap', () => {
     expect(locs).toContain('https://aiskimo.com/category/saas');
     expect(locs).toContain('https://aiskimo.com/built-with/openai');
     expect(locs).toContain('https://aiskimo.com/threat-gauge');
+    // /gauge stays out until at least one indexable archive day exists.
+    expect(locs).not.toContain('https://aiskimo.com/gauge');
     expect(locs).toContain('https://aiskimo.com/use/gaming');
+    expect(locs).not.toContain('https://aiskimo.com/is-demo-tool-safe');
+    // Compare URLs need check-level diffs; these fixtures share emptyReport checks.
     const home = entries.find((e) => e.loc === 'https://aiskimo.com/');
     expect(home?.lastmod).toBeUndefined();
+  });
+
+  it('emits gauge day archives and /gauge only when indexable days exist', () => {
+    const without = listingSitemapEntries('https://aiskimo.com', [sample], ['saas']).map(
+      (e) => e.loc,
+    );
+    expect(without).not.toContain('https://aiskimo.com/gauge');
+
+    const locs = listingSitemapEntries('https://aiskimo.com', [sample], ['saas'], {
+      gaugeDays: ['2026-12-31', 'not-a-day'],
+    }).map((e) => e.loc);
+    expect(locs).toContain('https://aiskimo.com/gauge');
+    expect(locs).toContain('https://aiskimo.com/gauge/2026-12-31');
+    expect(locs).not.toContain('https://aiskimo.com/gauge/not-a-day');
   });
 
   it('omits safety and alternatives for unchecked listings', () => {
@@ -72,6 +90,7 @@ describe('sitemap', () => {
       trust: { ...emptyReport(), label: 'not_checked', labelText: 'Not checked' },
     };
     const locs = listingSitemapEntries('https://aiskimo.com', [unchecked], []).map((e) => e.loc);
+    // Unscanned / not_checked listings stay out of the sitemap entirely.
     expect(locs).not.toContain('https://aiskimo.com/l/ocean');
     expect(locs).not.toContain('https://aiskimo.com/tools/ocean/safety');
     expect(locs).not.toContain('https://aiskimo.com/alternatives/ocean');
