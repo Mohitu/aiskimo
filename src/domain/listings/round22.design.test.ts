@@ -1,7 +1,7 @@
 /**
  * Round 22: Claude Design homepage export contracts + preview gap closures.
  */
-import { accessSync } from 'node:fs';
+import { accessSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildDualReport, pointsForStatus } from '@/domain/trust/aggregate';
 import type { CheckResult, CheckId } from '@/domain/trust/types';
@@ -122,13 +122,13 @@ describe('Round 22 homepage structure', () => {
   it('restores tag arch, 2-line headline, blue search, featured mosaic, pale bricks, compact form, 4-col footer', () => {
     expect(html).toContain('class="wall"');
     expect(html).toContain('class="cr full"');
-    expect(html).toContain('class="gp"');
+    expect(html).toMatch(/class="gp(?:\s|")/);
     expect(html).toContain('class="lb"');
     expect(html).toContain('Security and Trust scores<br />for AI tools');
     expect(html).toContain('btn bl');
-    expect(html).toContain('#007AFF');
-    expect(html).toContain('SF Pro Text');
-    expect(html).toContain('/fonts/inter-400.woff2');
+    expect(html).toContain('#2F6BE8');
+    expect(html).toContain('Geist');
+    expect(html).toContain('/fonts/geist-400.woff2');
     expect(html).toContain('Featured tools');
     expect(html).toContain('1,167 published listings, ranked by Trust Score');
     expect(html).toContain('class="mos"');
@@ -146,7 +146,7 @@ describe('Round 22 homepage structure', () => {
     expect(html).toContain('id="report-modal"');
     expect(html).toContain('class="ov"');
     expect(html).toContain('/aiskimo-ui.js');
-    expect(html).toContain('/fonts/inter-700.woff2');
+    expect(html).toContain('/fonts/geist-700.woff2');
     expect(html).toContain('font-display:swap');
     expect(html).not.toContain('marquee');
     expect(html).not.toContain('—');
@@ -235,13 +235,32 @@ describe('Round 23 iOS underlines and fonts', () => {
     expect(home).not.toMatch(/\.b:hover[^{]*\{[^}]*text-decoration:underline/);
   });
 
-  it('self-hosts Inter with swap and does not embed Apple font files', () => {
-    expect(home).toContain('@font-face{font-family:Inter');
+  it('self-hosts Geist with swap and does not load Google Fonts at runtime', () => {
+    expect(home).toContain('@font-face{font-family:Geist');
+    expect(home).toContain('@font-face{font-family:"Geist Mono"');
     expect(home).toContain('font-display:swap');
-    expect(home).toContain('/fonts/inter-400.woff2');
-    expect(home).toContain('SF Pro Text');
-    expect(home).not.toMatch(/fonts\.googleapis\.com.*Instrument/);
+    expect(home).toContain('/fonts/geist-400.woff2');
+    expect(home).toContain('/fonts/geist-600.woff2');
+    expect(home).toContain('/fonts/geist-700.woff2');
+    expect(home).toContain('Geist,ui-sans-serif,system-ui,sans-serif');
+    expect(home).toContain('"Geist Mono",ui-monospace,monospace');
+    expect(home).not.toMatch(/fonts\.googleapis\.com/);
     expect(home).not.toMatch(/url\([^)]*SFPro/i);
+    expect(home).not.toContain('/fonts/inter-');
+  });
+
+  it('restores export type colours and status chip tokens', () => {
+    expect(home).toContain('.plat{--d:#12265C');
+    expect(home).toContain('.code{--d:#2F6BE8');
+    expect(home).toContain('.agent{--d:#6A4FEA');
+    expect(home).toContain('.mcp{--d:#087F8C');
+    expect(home).toContain('.sec{--d:#D42F6B');
+    expect(home).toContain('.st.strong{background:#1E4FC0');
+    expect(home).toContain('.st.high{background:#8E1230');
+    expect(home).toContain('.pass.c,.c.pass{background:#2F6BE8');
+    expect(home).toContain('repeating-linear-gradient(135deg,#fff 0 3px,#B9C6D6 3px 4.5px)');
+    expect(home).toContain('.slab{flex:none;display:flex;flex-direction:column;background:var(--d)');
+    expect(home).toContain('.b.hi{background:var(--d)');
   });
 });
 
@@ -307,7 +326,16 @@ describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright directory gr
           });
         }
         if (url.includes('/fonts/')) {
-          return route.fulfill({ status: 200, contentType: 'font/woff2', body: Buffer.alloc(8) });
+          const name = url.split('/fonts/')[1]!;
+          try {
+            return route.fulfill({
+              status: 200,
+              contentType: 'font/woff2',
+              body: readFileSync(`/workspace/public/fonts/${name}`),
+            });
+          } catch {
+            return route.fulfill({ status: 404, body: '' });
+          }
         }
         if (url.includes('/directory')) {
           return route.fulfill({ status: 200, contentType: 'text/html', body: dirHtml });
@@ -418,44 +446,108 @@ describe.runIf(chromeExecutablePath() != null)('Round 22 Playwright modal and ov
             body: AISKIMO_UI_JS,
           });
         }
+        if (url.includes('/fonts/')) {
+          const name = url.split('/fonts/')[1]!;
+          const file = `/workspace/public/fonts/${name}`;
+          try {
+            return route.fulfill({
+              status: 200,
+              contentType: 'font/woff2',
+              body: readFileSync(file),
+            });
+          } catch {
+            return route.fulfill({ status: 404, body: '' });
+          }
+        }
         if (url === 'https://aiskimo.com/' || url === 'https://aiskimo.com') {
           return route.fulfill({ status: 200, contentType: 'text/html', body: html });
         }
         return route.fulfill({ status: 204, body: '' });
       });
-      await page.goto('https://aiskimo.com/', { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(250);
+      await page.goto('https://aiskimo.com/', { waitUntil: 'networkidle' });
+      await page.evaluate('document.fonts.ready');
+      await page.waitForTimeout(200);
 
-      const overflow = (await page.evaluate(`(() => {
-        const tiles = [...document.querySelectorAll('.tile')].slice(0, 23);
-        const bad = tiles.filter((el) => el.scrollWidth > el.clientWidth + 1).length;
-        return { bad, total: tiles.length };
-      })()`)) as { bad: number; total: number };
-      expect(overflow.bad, JSON.stringify(overflow)).toBe(0);
+      for (const width of [1440, 1280, 390] as const) {
+        await page.setViewportSize({
+          width,
+          height: width === 390 ? 844 : 900,
+        });
+        await page.waitForTimeout(150);
+        const overflow = (await page.evaluate(`(() => {
+          const doc = document.documentElement;
+          const h1 = document.querySelector('.copy h1');
+          const stack = document.querySelector('.stack');
+          return {
+            scrollWidth: doc.scrollWidth,
+            clientWidth: doc.clientWidth,
+            h1Right: h1 ? h1.getBoundingClientRect().right : null,
+            stackRight: stack ? stack.getBoundingClientRect().right : null,
+          };
+        })()`)) as {
+          scrollWidth: number;
+          clientWidth: number;
+          h1Right: number | null;
+          stackRight: number | null;
+        };
+        expect(overflow.scrollWidth, `overflow@${width} ${JSON.stringify(overflow)}`).toBeLessThanOrEqual(
+          overflow.clientWidth + 1,
+        );
+        if (overflow.h1Right != null) {
+          expect(overflow.h1Right).toBeLessThanOrEqual(width + 1);
+        }
+      }
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(150);
+
+      const fonts = (await page.evaluate(`(async () => {
+        await document.fonts.ready;
+        const h1 = document.querySelector('.copy h1') || document.querySelector('h1');
+        const body = document.body;
+        return {
+          geist600: document.fonts.check('600 16px Geist'),
+          h1: h1 ? getComputedStyle(h1).fontFamily : null,
+          body: getComputedStyle(body).fontFamily,
+        };
+      })()`)) as { geist600: boolean; h1: string | null; body: string };
+      expect(fonts.geist600, JSON.stringify(fonts)).toBe(true);
+      expect(String(fonts.h1).toLowerCase().startsWith('geist')).toBe(true);
+      expect(String(fonts.body).toLowerCase().startsWith('geist')).toBe(true);
 
       await page.locator('a[data-report-modal]').first().click({ noWaitAfter: true });
       await page.waitForTimeout(400);
-      const visible = (await page.evaluate(`(() => {
+      const visible = (await page.evaluate(`(async () => {
+        await document.fonts.ready;
         const modal = document.getElementById('report-modal');
         const body = document.getElementById('report-modal-body');
+        const title = body && body.querySelector('#report-modal-title');
+        const ff = title ? getComputedStyle(title).fontFamily : null;
+        const first = ff ? ff.split(',')[0].replace(/["']/g, '').trim().toLowerCase() : '';
         return {
           open: Boolean(modal && !modal.hidden),
           hasReport: Boolean(body && body.querySelector('.safety-report')),
           hasSheet: Boolean(modal && modal.classList.contains('ov')),
-          title: body && body.querySelector('#report-modal-title')
-            ? body.querySelector('#report-modal-title').textContent
-            : null,
+          title: title ? title.textContent : null,
+          titleFamily: ff,
+          titleStartsGeist: first.startsWith('geist'),
+          notSerif: first !== 'times' && first !== 'times new roman' && first !== 'serif',
         };
       })()`)) as {
         open: boolean;
         hasReport: boolean;
         hasSheet: boolean;
         title: string | null;
+        titleFamily: string | null;
+        titleStartsGeist: boolean;
+        notSerif: boolean;
       };
       expect(visible.open).toBe(true);
       expect(visible.hasReport).toBe(true);
       expect(visible.hasSheet).toBe(true);
       expect(String(visible.title)).toContain('Tool');
+      expect(visible.titleStartsGeist, JSON.stringify(visible)).toBe(true);
+      expect(visible.notSerif).toBe(true);
 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForTimeout(200);

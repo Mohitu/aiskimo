@@ -1,0 +1,1666 @@
+[
+ {
+  "rank": 1,
+  "name": "Amazon Bedrock",
+  "type": "Models and platforms",
+  "typeKey": "plat",
+  "trust": 90,
+  "description": "AWS service for building generative AI apps with models from several companies.",
+  "security": null,
+  "coverage": 45,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "pass",
+    "reason": "Homepage updated within the last 180 days."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "3 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "pass",
+    "reason": "Training practices disclosed with a documented control."
+   },
+   "data": {
+    "status": "warn",
+    "reason": "Only 2/3 explained. Deletion is missing."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "pass",
+    "reason": "security.txt found, with contact and disclosure details."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 2,
+  "name": "Anthropic API",
+  "type": "Models and platforms",
+  "typeKey": "plat",
+  "trust": 90,
+  "description": "Lets developers add Claude models to their own apps.",
+  "security": null,
+  "coverage": 45,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "pass",
+    "reason": "Homepage updated within the last 180 days."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "5 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "unknown",
+    "reason": "The privacy page never mentions model training."
+   },
+   "data": {
+    "status": "pass",
+    "reason": "Policy language covers collection, retention and deletion."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "warn",
+    "reason": "Only a general contact mention on the homepage."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 3,
+  "name": "Claude Code",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 90,
+  "description": "A coding agent that reads, edits and runs code in a terminal or editor.",
+  "security": null,
+  "coverage": 45,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "pass",
+    "reason": "Homepage updated within the last 180 days."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "5 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "unknown",
+    "reason": "The privacy page never mentions model training."
+   },
+   "data": {
+    "status": "pass",
+    "reason": "Policy language covers collection, retention and deletion."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "warn",
+    "reason": "Only a general contact mention on the homepage."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 4,
+  "name": "Claude Desktop",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 90,
+  "description": null
+ },
+ {
+  "rank": 5,
+  "name": "Glean",
+  "type": "Search and data",
+  "typeKey": "data",
+  "trust": 90,
+  "description": null
+ },
+ {
+  "rank": 6,
+  "name": "JetBrains AI Assistant",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 90,
+  "description": "Code completion and answers inside JetBrains editors.",
+  "security": null,
+  "coverage": 45,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "pass",
+    "reason": "Homepage updated within the last 180 days."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "3 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "unknown",
+    "reason": "The privacy page never mentions model training."
+   },
+   "data": {
+    "status": "unknown",
+    "reason": "Could not find collection, retention or deletion language."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "pass",
+    "reason": "security.txt found, with contact and disclosure details."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 7,
+  "name": "Qodo",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 90,
+  "description": "Inspects software for problems while it is written and after.",
+  "security": null,
+  "coverage": 45,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "pass",
+    "reason": "Homepage updated within the last 180 days."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "6 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "pass",
+    "reason": "Training practices disclosed, with an opt-out."
+   },
+   "data": {
+    "status": "pass",
+    "reason": "Policy language covers collection, retention and deletion."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "warn",
+    "reason": "Security contact found, but no disclosure process."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 8,
+  "name": "Retell AI",
+  "type": "Voice and image",
+  "typeKey": "media",
+  "trust": 90,
+  "description": null
+ },
+ {
+  "rank": 9,
+  "name": "Arcade",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 90,
+  "description": "Lets agents call tools in other services after the user signs in.",
+  "security": null,
+  "coverage": 35,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "unknown",
+    "reason": "No repository linked and no Last-Modified header on the homepage."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "5 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "unknown",
+    "reason": "The privacy page never mentions model training."
+   },
+   "data": {
+    "status": "pass",
+    "reason": "Policy language covers collection, retention and deletion."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "pass",
+    "reason": "security.txt found, with contact and disclosure details."
+   },
+   "own": {
+    "status": "warn",
+    "reason": "Ownership and change history only partly documented."
+   }
+  }
+ },
+ {
+  "rank": 10,
+  "name": "Cursor",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 90,
+  "description": "Code editor with chat, completion and agents that edit files across a project.",
+  "security": null,
+  "coverage": 35,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "unknown",
+    "reason": "No repository linked and no Last-Modified header on the homepage."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "3 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "unknown",
+    "reason": "The privacy page never mentions model training."
+   },
+   "data": {
+    "status": "unknown",
+    "reason": "Could not find collection, retention or deletion language."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "pass",
+    "reason": "security.txt found, with contact and disclosure details."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 11,
+  "name": "Exa",
+  "type": "Search and data",
+  "typeKey": "data",
+  "trust": 90,
+  "description": "Meaning-based web search API that also returns page content."
+ },
+ {
+  "rank": 12,
+  "name": "GitHub Copilot",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 90,
+  "description": "AI coding assistant from GitHub.",
+  "security": null,
+  "coverage": 35,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "unknown",
+    "reason": "No repository linked and no Last-Modified header on the homepage."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "5 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "pass",
+    "reason": "Training practices disclosed with a documented control."
+   },
+   "data": {
+    "status": "warn",
+    "reason": "Only 2/3 of collection, retention and deletion explained."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "pass",
+    "reason": "security.txt found, with contact and disclosure details."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 13,
+  "name": "Notion AI",
+  "type": "Productivity",
+  "typeKey": "prod",
+  "trust": 90,
+  "description": null
+ },
+ {
+  "rank": 14,
+  "name": "Snyk",
+  "type": "Security tools",
+  "typeKey": "sec",
+  "trust": 90,
+  "description": "Scans source code, dependencies and AI-written code for known issues.",
+  "security": null,
+  "coverage": 35,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "unknown",
+    "reason": "No repository linked and no Last-Modified header on the homepage."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "5 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "unknown",
+    "reason": "The privacy page never mentions model training."
+   },
+   "data": {
+    "status": "unknown",
+    "reason": "Could not find collection, retention or deletion language."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "pass",
+    "reason": "security.txt found, with contact and disclosure details."
+   },
+   "own": {
+    "status": "warn",
+    "reason": "Ownership and change history only partly documented."
+   }
+  }
+ },
+ {
+  "rank": 15,
+  "name": "Vertex AI",
+  "type": "Models and platforms",
+  "typeKey": "plat",
+  "trust": 90,
+  "description": "Google Cloud service for building, training and deploying models and agents."
+ },
+ {
+  "rank": 16,
+  "name": "Botpress",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 88,
+  "description": "Platform for building AI agents.",
+  "security": 100,
+  "coverage": 80,
+  "checks": {
+   "vuln": {
+    "status": "pass",
+    "reason": "No published GitHub security advisories were returned."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "README could not be read, so permission claims were not assessed."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "pass",
+    "reason": "Repository pushed within the last 180 days."
+   },
+   "dep": {
+    "status": "pass",
+    "reason": "Lockfile and at least one GitHub release found."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "5 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "unknown",
+    "reason": "The privacy page never mentions model training."
+   },
+   "data": {
+    "status": "warn",
+    "reason": "Only 2/3 explained. Retention is missing."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "pass",
+    "reason": "security.txt found, with contact and disclosure details."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 17,
+  "name": "e2b",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 88,
+  "description": "Open-source cloud sandboxes where agents run code.",
+  "security": 100,
+  "coverage": 80,
+  "checks": {
+   "vuln": {
+    "status": "pass",
+    "reason": "No published GitHub security advisories were returned."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "pass",
+    "reason": "No unrestricted shell, filesystem or credential claims in the README."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "pass",
+    "reason": "Repository pushed within the last 180 days."
+   },
+   "dep": {
+    "status": "pass",
+    "reason": "Lockfile and at least one GitHub release found."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "5 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "unknown",
+    "reason": "The privacy page never mentions model training."
+   },
+   "data": {
+    "status": "warn",
+    "reason": "Only collection is explained. Retention and deletion are missing."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "pass",
+    "reason": "security.txt found, with contact and disclosure details."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 18,
+  "name": "Amazon Q Developer",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 88,
+  "description": "AWS assistant for writing code, fixing errors and upgrading apps."
+ },
+ {
+  "rank": 19,
+  "name": "Brave Leo",
+  "type": "Models and platforms",
+  "typeKey": "plat",
+  "trust": 88,
+  "description": "Assistant built into the Brave browser."
+ },
+ {
+  "rank": 20,
+  "name": "Lakera",
+  "type": "Security tools",
+  "typeKey": "sec",
+  "trust": 88,
+  "description": null,
+  "security": null,
+  "coverage": 45,
+  "checks": {
+   "vuln": {
+    "status": "unknown",
+    "reason": "No GitHub repository linked, so public advisories could not be checked."
+   },
+   "auth": {
+    "status": "pass",
+    "reason": "The page appears to require or offer account sign-in."
+   },
+   "perm": {
+    "status": "unknown",
+    "reason": "No MCP endpoint or public repo to inspect requested permissions."
+   },
+   "tls": {
+    "status": "pass",
+    "reason": "Reached over HTTPS, and HTTP redirects to HTTPS."
+   },
+   "maint": {
+    "status": "pass",
+    "reason": "Homepage updated within the last 180 days."
+   },
+   "dep": {
+    "status": "unknown",
+    "reason": "Hosted product with no linked repository, so provenance is unavailable."
+   },
+   "web": {
+    "status": "pass",
+    "reason": "4 of 6 security headers found, including HSTS."
+   },
+   "pub": {
+    "status": "pass",
+    "reason": "Team, contact and company signals found."
+   },
+   "train": {
+    "status": "unknown",
+    "reason": "The privacy page never mentions model training."
+   },
+   "data": {
+    "status": "unknown",
+    "reason": "Could not find collection, retention or deletion language."
+   },
+   "priv": {
+    "status": "pass",
+    "reason": "Privacy policy link or page found."
+   },
+   "disc": {
+    "status": "warn",
+    "reason": "No security.txt or clear disclosure contact found."
+   },
+   "own": {
+    "status": "pass",
+    "reason": "Changelog and legal or about pages found."
+   }
+  }
+ },
+ {
+  "rank": 21,
+  "name": "Shortwave",
+  "type": "Productivity",
+  "typeKey": "prod",
+  "trust": 88,
+  "description": null
+ },
+ {
+  "rank": 22,
+  "name": "Zendesk AI",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 88,
+  "description": "AI agents and features for customer support."
+ },
+ {
+  "rank": 23,
+  "name": "Apify",
+  "type": "Search and data",
+  "typeKey": "data",
+  "trust": 88,
+  "description": "Collects website data and automates web tasks."
+ },
+ {
+  "rank": 24,
+  "name": "Bland AI",
+  "type": "Voice and image",
+  "typeKey": "media",
+  "trust": 88,
+  "description": null
+ },
+ {
+  "rank": 25,
+  "name": "ChatGPT Atlas",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 88,
+  "description": null
+ },
+ {
+  "rank": 26,
+  "name": "DALL-E",
+  "type": "Voice and image",
+  "typeKey": "media",
+  "trust": 88,
+  "description": null
+ },
+ {
+  "rank": 27,
+  "name": "OpenAI Codex",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 88,
+  "description": null
+ },
+ {
+  "rank": 28,
+  "name": "Runway",
+  "type": "Voice and image",
+  "typeKey": "media",
+  "trust": 88,
+  "description": null
+ },
+ {
+  "rank": 29,
+  "name": "Superhuman",
+  "type": "Productivity",
+  "typeKey": "prod",
+  "trust": 88,
+  "description": null
+ },
+ {
+  "rank": 30,
+  "name": "Zapier",
+  "type": "Productivity",
+  "typeKey": "prod",
+  "trust": 88,
+  "description": null
+ },
+ {
+  "rank": 31,
+  "name": "Atomic Agent",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 86,
+  "description": null
+ },
+ {
+  "rank": 32,
+  "name": "KubeStellar Console",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 86,
+  "description": null
+ },
+ {
+  "rank": 33,
+  "name": "SwarmClaw",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 86,
+  "description": null
+ },
+ {
+  "rank": 34,
+  "name": "Fathom",
+  "type": "Voice and image",
+  "typeKey": "media",
+  "trust": 86,
+  "description": null
+ },
+ {
+  "rank": 35,
+  "name": "Harvey",
+  "type": "Productivity",
+  "typeKey": "prod",
+  "trust": 86,
+  "description": null
+ },
+ {
+  "rank": 36,
+  "name": "Intercom Fin",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 86,
+  "description": null
+ },
+ {
+  "rank": 37,
+  "name": "Lensa",
+  "type": "Voice and image",
+  "typeKey": "media",
+  "trust": 86,
+  "description": null
+ },
+ {
+  "rank": 38,
+  "name": "Pika",
+  "type": "Voice and image",
+  "typeKey": "media",
+  "trust": 86,
+  "description": null
+ },
+ {
+  "rank": 39,
+  "name": "Rows",
+  "type": "Search and data",
+  "typeKey": "data",
+  "trust": 86,
+  "description": null
+ },
+ {
+  "rank": 40,
+  "name": "Hebbia",
+  "type": "Search and data",
+  "typeKey": "data",
+  "trust": 85,
+  "description": null
+ },
+ {
+  "rank": 41,
+  "name": "Jasper",
+  "type": "Productivity",
+  "typeKey": "prod",
+  "trust": 85,
+  "description": null
+ },
+ {
+  "rank": 42,
+  "name": "Synthflow",
+  "type": "Voice and image",
+  "typeKey": "media",
+  "trust": 85,
+  "description": null
+ },
+ {
+  "rank": 43,
+  "name": "Browse AI",
+  "type": "Search and data",
+  "typeKey": "data",
+  "trust": 85,
+  "description": null
+ },
+ {
+  "rank": 44,
+  "name": "Monica",
+  "type": "Productivity",
+  "typeKey": "prod",
+  "trust": 85,
+  "description": null
+ },
+ {
+  "rank": 45,
+  "name": "SWE Agent",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 46,
+  "name": "Actionbook",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 47,
+  "name": "AgentK",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 50,
+  "name": "SkyAGI",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 51,
+  "name": "SourceWeft",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 52,
+  "name": "Spider",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 53,
+  "name": "Voyager",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 54,
+  "name": "5dive-mcp",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 55,
+  "name": "A1 Yandex KIT",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 56,
+  "name": "agent-inspect",
+  "type": "Models and platforms",
+  "typeKey": "plat",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 58,
+  "name": "agent-qa",
+  "type": "Models and platforms",
+  "typeKey": "plat",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 61,
+  "name": "AgentDock",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 62,
+  "name": "Ailoy",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 63,
+  "name": "amux",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 64,
+  "name": "Cate",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 65,
+  "name": "CompozyOS",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 66,
+  "name": "Cortex Memory",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 67,
+  "name": "Dorothy",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 68,
+  "name": "Future AGI",
+  "type": "Models and platforms",
+  "typeKey": "plat",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 69,
+  "name": "Greywall",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 70,
+  "name": "h5i",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 71,
+  "name": "Hive",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 72,
+  "name": "Holon",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 73,
+  "name": "Keen Code",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 75,
+  "name": "Mainplane",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 77,
+  "name": "Nanocoder",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 78,
+  "name": "NeMo Guardrails",
+  "type": "Security tools",
+  "typeKey": "sec",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 79,
+  "name": "OpenBitFun",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 80,
+  "name": "OpenProgram",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 81,
+  "name": "Pilot Protocol",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 85,
+  "name": "Stakpak",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 87,
+  "name": "Tura",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 88,
+  "name": "VoltAgent",
+  "type": "Agents",
+  "typeKey": "agent",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 89,
+  "name": "zeroshot",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 90,
+  "name": "AI Gateway MCP",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 92,
+  "name": "Gemini for Workspace",
+  "type": "Productivity",
+  "typeKey": "prod",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 94,
+  "name": "Nucleo for WordPress",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 95,
+  "name": "OpusClip",
+  "type": "Voice and image",
+  "typeKey": "media",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 96,
+  "name": "Together AI",
+  "type": "Models and platforms",
+  "typeKey": "plat",
+  "trust": 84,
+  "description": null
+ },
+ {
+  "rank": 97,
+  "name": "Continue",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 83,
+  "description": null
+ },
+ {
+  "rank": 98,
+  "name": "A2CR",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": 99,
+  "name": "AgentRun",
+  "type": "Coding tools",
+  "typeKey": "code",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": 100,
+  "name": "Argus",
+  "type": "Models and platforms",
+  "typeKey": "plat",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "agent-receipts",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "agentic-ledger",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "agenticmail",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "amnesic",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Azure MCP Server",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Backblaze B2",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Bambu Studio",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "clawdcursor",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "CleanedWeb",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "codecalc",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "CommitLore",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Doconda",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "eonik",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "EUDAMED MCP",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "krova",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "mongodb-mcp-server",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "PDFops",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "PostFast",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Ragmir",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "super-log",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Terraform",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "mailbox.bot",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 82,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Composio",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 81,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Docker MCP Catalog",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 81,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Khwan",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 81,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Kinocut",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "LinkLore",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "mason",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "MCP Toolbox for Databases",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Microsoft Learn MCP",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Pipedrive CRM",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Postman MCP Server",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "Repowise",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "snapdiff",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "tavily-mcp",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "tamperlens",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ },
+ {
+  "rank": null,
+  "name": "wyrd",
+  "type": "MCP servers",
+  "typeKey": "mcp",
+  "trust": 80,
+  "description": null
+ }
+]

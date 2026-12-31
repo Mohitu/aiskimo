@@ -58,9 +58,9 @@ export const color = {
 } as const;
 
 export const font = {
-  sans: '"Instrument Sans", system-ui, sans-serif',
-  serif: '"Instrument Serif", Georgia, serif',
-  mono: '"JetBrains Mono", ui-monospace, monospace',
+  sans: 'Geist, ui-sans-serif, system-ui, sans-serif',
+  serif: 'Geist, ui-sans-serif, system-ui, sans-serif',
+  mono: '"Geist Mono", ui-monospace, monospace',
 } as const;
 
 /** Avatar fills. Studios use the flat navy tile; everyone else gets a gradient. */

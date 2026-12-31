@@ -303,20 +303,26 @@ export function designSafetyFragment(listing: Listing, opts?: { rank?: number })
   </article>`;
 }
 
-/** Hero tag-arch layout matching homepage-single-file.html row structure. */
-const WALL_ROWS: Array<{ kind: 'full' | 'gap'; left: number; right?: number; gap?: number }> = [
+/** Hero tag-arch layout. Gaps are flex ratios (not fixed px) so the arch stays centered in-viewport. */
+const WALL_ROWS: Array<{
+  kind: 'full' | 'gap';
+  left: number;
+  right?: number;
+  /** CSS flex gap size class: g-sm..g-xl */
+  gap?: 'sm' | 'md' | 'lg' | 'xl';
+}> = [
   { kind: 'full', left: 9 },
   { kind: 'full', left: 10 },
-  { kind: 'gap', left: 3, gap: 470, right: 3 },
-  { kind: 'gap', left: 2, gap: 800, right: 2 },
-  { kind: 'gap', left: 2, gap: 880, right: 1 },
-  { kind: 'gap', left: 1, gap: 900, right: 2 },
-  { kind: 'gap', left: 1, gap: 900, right: 2 },
-  { kind: 'gap', left: 2, gap: 900, right: 2 },
-  { kind: 'gap', left: 1, gap: 900, right: 1 },
-  { kind: 'gap', left: 1, gap: 900, right: 1 },
-  { kind: 'gap', left: 2, gap: 900, right: 1 },
-  { kind: 'gap', left: 2, gap: 900, right: 1 },
+  { kind: 'gap', left: 3, gap: 'sm', right: 3 },
+  { kind: 'gap', left: 2, gap: 'md', right: 2 },
+  { kind: 'gap', left: 2, gap: 'lg', right: 1 },
+  { kind: 'gap', left: 1, gap: 'xl', right: 2 },
+  { kind: 'gap', left: 1, gap: 'xl', right: 2 },
+  { kind: 'gap', left: 2, gap: 'xl', right: 2 },
+  { kind: 'gap', left: 1, gap: 'xl', right: 1 },
+  { kind: 'gap', left: 1, gap: 'xl', right: 1 },
+  { kind: 'gap', left: 2, gap: 'xl', right: 1 },
+  { kind: 'gap', left: 2, gap: 'xl', right: 1 },
 ];
 
 export const HERO_WALL_COUNT = WALL_ROWS.reduce(
@@ -353,7 +359,7 @@ export function heroTagWallHtml(listings: Listing[], origin: string): string {
     if (row.kind === 'full') {
       return `<div class="cr full">${take(row.left)}</div>`;
     }
-    return `<div class="cr"><div class="fl">${take(row.left)}</div><div class="gp" style="width:${row.gap}px"></div><div class="fl">${take(row.right ?? 0)}</div></div>`;
+    return `<div class="cr"><div class="fl">${take(row.left)}</div><div class="gp g-${row.gap ?? 'xl'}" aria-hidden="true"></div><div class="fl">${take(row.right ?? 0)}</div></div>`;
   }).join('');
   // Mobile fallback strip (design `.lb`): first 26 of the wall set, no delays needed (CSS hides most).
   const lb = bricks

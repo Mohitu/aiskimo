@@ -220,7 +220,7 @@ export function layout(opts: {
 .map .c{min-width:0;overflow:hidden}.map .c em{white-space:normal;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.15;font-size:11px}
 .lg.xl .map{min-height:220px}.lg .map{min-height:160px}
 .w2{justify-content:flex-start;text-align:left}
-.pg .sb .btn.bl,.pg .btn.bl{background:#007AFF;border-color:#007AFF;color:#fff}
+.pg .sb .btn.bl,.pg .btn.bl{background:#2F6BE8;border-color:#2F6BE8;color:#fff}
 a.tile,a.tile:hover,a.tile:focus-visible,a.tile:visited,a.b,a.b:hover,a.b:focus-visible,a.b:visited{text-decoration:none!important}
 a.tile *,a.b *{text-decoration:none!important}
 .tile .ds,.slab b,.nums dd,.rk,.b b{text-decoration:none!important}
@@ -230,9 +230,9 @@ a.tile *,a.b *{text-decoration:none!important}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 `;
   const fontPreload = `
-  <link rel="preload" href="/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="/fonts/inter-600.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin />`;
+  <link rel="preload" href="/fonts/geist-400.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/geist-600.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/geist-700.woff2" as="font" type="font/woff2" crossorigin />`;
 
   const designModal = `<div id="report-modal" class="ov" hidden aria-hidden="true">
     <div class="md0" id="report-modal-body" role="dialog" aria-modal="true" aria-labelledby="report-modal-title" tabindex="-1"></div>
@@ -291,8 +291,8 @@ a.tile *,a.b *{text-decoration:none!important}
   ${designHeader}
   <main>${opts.body}</main>
   ${designFooter}
+  ${designModal}
 </div>
-${designModal}
 <script src="/aiskimo-ui.js" defer></script>
 <!--cf-web-analytics-->
 </body>

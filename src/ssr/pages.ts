@@ -44,9 +44,12 @@ import {
   type NavActive,
 } from '@/ssr/layout';
 import {
+  coverageBarHtml,
+  designEvidenceMapHtml,
   designSafetyFragment,
   designTagBrick,
   designTileHtml,
+  findingsListHtml,
   HERO_WALL_COUNT,
   heroTagWallHtml,
   ICON_SEARCH,
@@ -1021,6 +1024,107 @@ export function renderSafetyFragment(
       .replace(/<button type="button" class="cl"[^>]*>[\s\S]*?<\/button>/, '');
   }
   return frag;
+}
+
+/** Design-system sheet matching components-single-file.html sections, with live listings. */
+export function renderDesignComponentsSheet(origin: string, listings: Listing[]): string {
+  const sorted = sortByTrustScore(listings);
+  const xl = sorted[0] ?? listings[0];
+  const mid = sorted[1] ?? xl;
+  const sm = sorted.slice(2, 5);
+  const wall = sorted.slice(0, 24);
+  const originSafe = origin.replace(/\/$/, '');
+
+  // Explicit export demos for status colours so the sheet always shows the full set.
+  const ICON_STRONG = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M8 1.5 13.5 3.6V7.6c0 3.3-2.3 5.7-5.5 6.9C4.8 13.3 2.5 10.9 2.5 7.6V3.6Z"></path><path d="M5.5 7.9 7.3 9.7 10.7 6.2"></path></svg>`;
+  const ICON_GOOD = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8.5 6.4 11.8 13 4.8"></path></svg>`;
+  const ICON_CAUTION = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M8 2.2 14.2 13.2H1.8Z"></path><path d="M8 6.2v3.2M8 11.2h.01"></path></svg>`;
+  const ICON_LIMITED = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.2"></circle><path d="M5.5 8H10.5"></path></svg>`;
+  const ICON_HIGH = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5.2 2.2h5.6L13.8 5.2v5.6L10.8 13.8H5.2L2.2 10.8V5.2Z"></path><path d="M8 5.5v3.2M8 10.5h.01"></path></svg>`;
+
+  const body = `
+  <div class="sheet">
+    <section>
+      <h2 class="g">Tiles</h2>
+      <div class="mos" style="grid-template-rows:auto">
+        ${xl ? designTileHtml(xl, originSafe, 1) : ''}
+        ${mid ? designTileHtml(mid, originSafe, 2) : ''}
+        ${sm.map((l, i) => designTileHtml(l, originSafe, i + 4)).join('')}
+      </div>
+    </section>
+    <section class="g2">
+      <div>
+        <h2 class="g">Score badge</h2>
+        <div class="ln" style="gap:20px;align-items:flex-start">
+          <div class="bdg"><div class="slab" style="background:#1E4FC0;color:#fff"><span>Trust</span><b>90</b></div><span class="st strong">${ICON_STRONG}Strong</span></div>
+          <div class="bdg"><div class="slab" style="background:#D8E6FF;color:#16398C"><span>Trust</span><b>76</b></div><span class="st good">${ICON_GOOD}Good</span></div>
+          <div class="bdg"><div class="slab" style="background:#F5B544;color:#2A1B00"><span>Trust</span><b>58</b></div><span class="st caution">${ICON_CAUTION}Caution</span></div>
+          <div class="bdg"><div class="slab" style="background:#fff;color:#22303D;box-shadow:inset 0 0 0 1.5px dashed #5C6875"><span>Trust</span><b>88</b></div><span class="st limited">${ICON_LIMITED}Limited evidence</span></div>
+          <div class="bdg"><div class="slab" style="background:#8E1230;color:#fff"><span>Trust</span><b>22</b></div><span class="st high">${ICON_HIGH}High concern</span></div>
+        </div>
+        <p class="cap" style="margin-top:14px!important">On tiles the badge uses the tool-type colour; the status chip sits below.</p>
+      </div>
+      <div>
+        <h2 class="g">Status labels</h2>
+        <div class="tb">
+          <span class="st strong">${ICON_STRONG}Strong</span><b>85 to 100</b><span>Solid blue, shield</span>
+          <span class="st good">${ICON_GOOD}Good</span><b>70 to 84</b><span>Light blue, tick</span>
+          <span class="st caution">${ICON_CAUTION}Caution</span><b>50 to 69</b><span>Amber, triangle</span>
+          <span class="st limited">${ICON_LIMITED}Limited evidence</span><b>Coverage under 60%</b><span>Dashed outline</span>
+          <span class="st high">${ICON_HIGH}High concern</span><b>Any FAIL</b><span>Dark red #8E1230, octagon</span>
+        </div>
+      </div>
+    </section>
+    <section class="g2">
+      <div>
+        <h2 class="g">Finding row</h2>
+        ${xl ? findingsListHtml(xl, 4) : ''}
+      </div>
+      <div>
+        <h2 class="g">Coverage bar</h2>
+        <div style="display:grid;gap:22px">
+          ${[35, 45, 80, 100]
+            .map((pct) => {
+              const fake = {
+                ...(xl as Listing),
+                trust: xl?.trust
+                  ? { ...xl.trust, coverage: pct }
+                  : undefined,
+              } as Listing;
+              return coverageBarHtml(fake);
+            })
+            .join('')}
+        </div>
+      </div>
+    </section>
+    <section class="g2">
+      <div>
+        <h2 class="g">Evidence map</h2>
+        ${xl ? designEvidenceMapHtml(xl) : ''}
+        <p class="cap" style="margin-top:12px!important">Left half is Security, right half is Trust. Each block's area is that check's points.</p>
+      </div>
+      <div>
+        <h2 class="g">Chips</h2>
+        <p class="cap">Use-case filter capsules</p>
+        ${useChipsRow()}
+        <p class="cap" style="margin-top:18px!important">Tool tags (type colour, Trust depth)</p>
+        <div class="w2">${wall.map((l) => designTagBrick(l, originSafe)).join('')}</div>
+        <div style="margin-top:16px">${typeFilterHtml()}</div>
+      </div>
+    </section>
+  </div>`;
+
+  return layout({
+    title: 'AIskimo design components',
+    description: 'Design system sheet: score badges, status labels, findings, coverage, evidence map and chips.',
+    path: '/design/components',
+    origin,
+    body,
+    active: 'home',
+    shell: 'home',
+    noindex: true,
+    machineReadable: false,
+  });
 }
 
 export function renderSafetyPage(origin: string, listing: Listing, pool: Listing[]): string {
