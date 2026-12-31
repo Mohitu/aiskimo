@@ -3,7 +3,14 @@ import type { Listing, ListingSubmission } from './types';
 
 export function buildListing(
   input: ListingSubmission,
-  opts: { id: string; slug: string; now?: string },
+  opts: {
+    id: string;
+    slug: string;
+    now?: string;
+    /** Human/agent web submissions stay pending until moderated. Seeds publish. */
+    status?: Listing['status'];
+    submittedBy?: Listing['submittedBy'];
+  },
 ): Listing {
   const now = opts.now ?? new Date().toISOString();
   return {
@@ -17,8 +24,9 @@ export function buildListing(
     githubUrl: input.githubUrl?.trim() || undefined,
     mcpEndpoint: input.mcpEndpoint?.trim() || undefined,
     builtWith: [...new Set((input.builtWith ?? []).map((b) => b.trim().toLowerCase()).filter(Boolean))],
-    submittedBy: input.submittedBy ?? 'human',
-    status: 'published',
+    // Never trust client-supplied submittedBy for authority.
+    submittedBy: opts.submittedBy ?? 'human',
+    status: opts.status ?? 'pending',
     createdAt: now,
     updatedAt: now,
     host: hostFromUrl(input.url.trim()),

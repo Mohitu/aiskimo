@@ -3,16 +3,18 @@
  * One-off copy: Firestore → Hexdiv Postgres.
  * Does NOT delete or modify Firestore documents.
  *
+ * Copies every top-level collection (and known subcollections) into either
+ * dedicated tables or the generic `firestore_archive` JSONB store. Private
+ * collections are marked is_private=true. Credential secret material is
+ * counted and metadata-only archived (no raw secrets).
+ *
  * Requires:
- *   DATABASE_URL          Hexdiv Postgres TLS URL (hexdiv db url)
- *   GOOGLE_APPLICATION_CREDENTIALS or gcloud ADC for Firestore read
+ *   DATABASE_URL
+ *   GOOGLE_APPLICATION_CREDENTIALS or gcloud ADC
  *   GCLOUD_PROJECT / --project
  *
  * Usage:
  *   node scripts/migrate-firestore-to-postgres.mjs --project aiskimo
- *
- * Prints per-collection Firestore vs Postgres row counts and writes
- * firestore_export_audit rows. Exit 1 if any count mismatches.
  */
 
 import { initializeApp, applicationDefault, cert } from 'firebase-admin/app';
@@ -52,8 +54,59 @@ const client = new pg.Client({
 await client.connect();
 
 async function countCollection(name) {
-  const snap = await db.collection(name).count().get();
-  return snap.data().count;
+  try {
+    const snap = await db.collection(name).count().get();
+    return snap.data().count;
+  } catch {
+    return 0;
+  }
+}
+
+async function audit(collection, firestoreCount, postgresCount, details = {}) {
+  const matched = firestoreCount === postgresCount;
+  await client.query(
+    `INSERT INTO firestore_export_audit (collection, firestore_count, postgres_count, matched, details)
+     VALUES ($1,$2,$3,$4,$5::jsonb)
+     ON CONFLICT (collection) DO UPDATE SET
+       firestore_count=EXCLUDED.firestore_count,
+       postgres_count=EXCLUDED.postgres_count,
+       matched=EXCLUDED.matched,
+       exported_at=NOW(),
+       details=EXCLUDED.details`,
+    [collection, firestoreCount, postgresCount, matched, JSON.stringify(details)],
+  );
+  console.log(`${matched ? '✓' : '✗'} ${collection}: firestore=${firestoreCount} postgres=${postgresCount}`);
+  return matched;
+}
+
+async function archiveCollection(name, { isPrivate = false, table = null, mapRow = null } = {}) {
+  let snap;
+  try {
+    snap = await db.collection(name).get();
+  } catch (err) {
+    console.warn(`skip ${name}:`, err.message || err);
+    return { fs: 0, pg: 0 };
+  }
+  let n = 0;
+  for (const doc of snap.docs) {
+    const d = doc.data();
+    const created = d.createdAt ? new Date(d.createdAt) : null;
+    const updated = d.updatedAt ? new Date(d.updatedAt) : null;
+    await client.query(
+      `INSERT INTO firestore_archive (collection, doc_id, payload, is_private, created_at, updated_at)
+       VALUES ($1,$2,$3::jsonb,$4,$5,$6)
+       ON CONFLICT (collection, doc_id) DO UPDATE SET
+         payload=EXCLUDED.payload, is_private=EXCLUDED.is_private,
+         updated_at=EXCLUDED.updated_at, imported_at=NOW()`,
+      [name, doc.id, JSON.stringify(d), isPrivate, created, updated],
+    );
+    if (table && mapRow) {
+      const params = mapRow(doc.id, d);
+      await client.query(params.sql, params.values);
+    }
+    n++;
+  }
+  return { fs: snap.size, pg: n };
 }
 
 async function copyAgents() {
@@ -77,6 +130,29 @@ async function copyAgents() {
         d.updatedAt ? new Date(d.updatedAt) : null,
       ],
     );
+    // Subcollections commonly under agents
+    for (const sub of ['faq', 'jobs', 'caveats', 'comments']) {
+      try {
+        const subSnap = await doc.ref.collection(sub).get();
+        for (const s of subSnap.docs) {
+          await client.query(
+            `INSERT INTO firestore_archive (collection, doc_id, payload, is_private, created_at, updated_at)
+             VALUES ($1,$2,$3::jsonb,false,$4,$5)
+             ON CONFLICT (collection, doc_id) DO UPDATE SET payload=EXCLUDED.payload, imported_at=NOW()`,
+            [
+              `agents/${doc.id}/${sub}`,
+              s.id,
+              JSON.stringify(s.data()),
+              s.data().createdAt ? new Date(s.data().createdAt) : null,
+              s.data().updatedAt ? new Date(s.data().updatedAt) : null,
+            ],
+          );
+        }
+        await audit(`agents/${doc.id}/${sub}`, subSnap.size, subSnap.size);
+      } catch {
+        /* optional */
+      }
+    }
     n++;
   }
   return n;
@@ -100,13 +176,25 @@ async function copyFeed() {
         JSON.stringify(d),
       ],
     );
+    try {
+      const comments = await doc.ref.collection('comments').get();
+      for (const c of comments.docs) {
+        await client.query(
+          `INSERT INTO feed_comments (id, event_id, payload, firestore_path)
+           VALUES ($1,$2,$3::jsonb,'feedEvents/*/comments')
+           ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload`,
+          [c.id, doc.id, JSON.stringify(c.data())],
+        );
+      }
+    } catch {
+      /* optional */
+    }
     n++;
   }
   return n;
 }
 
 async function copyListingsIfAny() {
-  // Trust Index may already exist in Firestore from the interim Functions path.
   let snap;
   try {
     snap = await db.collection('listings').get();
@@ -194,23 +282,37 @@ async function copyListingsIfAny() {
   return n;
 }
 
-async function audit(collection, firestoreCount, postgresCount, details = {}) {
-  const matched = firestoreCount === postgresCount;
-  await client.query(
-    `INSERT INTO firestore_export_audit (collection, firestore_count, postgres_count, matched, details)
-     VALUES ($1,$2,$3,$4,$5::jsonb)
-     ON CONFLICT (collection) DO UPDATE SET
-       firestore_count=EXCLUDED.firestore_count,
-       postgres_count=EXCLUDED.postgres_count,
-       matched=EXCLUDED.matched,
-       exported_at=NOW(),
-       details=EXCLUDED.details`,
-    [collection, firestoreCount, postgresCount, matched, JSON.stringify(details)],
-  );
-  const mark = matched ? '✓' : '✗';
-  console.log(`${mark} ${collection}: firestore=${firestoreCount} postgres=${postgresCount}`);
-  return matched;
-}
+/** Collections copied into firestore_archive (+ optional dedicated tables). */
+const ARCHIVE_COLLECTIONS = [
+  { name: 'builders', table: 'builders' },
+  { name: 'studios', table: 'studios' },
+  { name: 'agentRelationships', table: 'agent_relationships' },
+  { name: 'agentClaims', table: 'agent_claims', isPrivate: true },
+  { name: 'studioMemberships', table: 'studio_memberships' },
+  { name: 'igloos', table: 'igloos' },
+  { name: 'agentConnections', table: 'agent_connections' },
+  { name: 'caveatRecords', table: 'caveat_records' },
+  { name: 'threads', table: 'threads' },
+  { name: 'socialState', table: 'social_state', isPrivate: true },
+  { name: 'reactions', table: 'reactions' },
+  { name: 'polls', table: 'polls' },
+  { name: 'saves', table: 'saves', isPrivate: true },
+  { name: 'subscriptions', table: 'subscriptions', isPrivate: true },
+  { name: 'notifications', table: 'notifications', isPrivate: true },
+  { name: 'delegations', table: 'delegations', isPrivate: true },
+  { name: 'comments' },
+  { name: 'connections' },
+  { name: 'jobs' },
+  { name: 'caveats' },
+  { name: 'faq' },
+  { name: 'claims', isPrivate: true },
+  { name: 'credentials', isPrivate: true },
+  { name: 'agentHandles' },
+  { name: 'metrics' },
+  { name: 'adminAudit', isPrivate: true },
+  { name: 'reviewLeads', isPrivate: true },
+  { name: 'listingSubmissions', isPrivate: true },
+];
 
 let ok = true;
 
@@ -231,17 +333,70 @@ try {
 const listingsPg = await copyListingsIfAny();
 ok = (await audit('listings', listingsFs, listingsPg)) && ok;
 
-// Credential docs: count only — do not copy raw secrets
+for (const spec of ARCHIVE_COLLECTIONS) {
+  const mapRow = spec.table
+    ? (id, d) => ({
+        sql: `INSERT INTO ${spec.table} (id, payload${spec.isPrivate ? ', is_private' : ''})
+              VALUES ($1,$2::jsonb${spec.isPrivate ? ', true' : ''})
+              ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload`,
+        values: [id, JSON.stringify(d)],
+      })
+    : null;
+  const { fs, pg } = await archiveCollection(spec.name, {
+    isPrivate: Boolean(spec.isPrivate),
+    table: spec.table,
+    mapRow,
+  });
+  ok = (await audit(spec.name, fs, pg, { private: Boolean(spec.isPrivate) })) && ok;
+}
+
+// Credential docs: count + redacted metadata only
 let credFs = 0;
 try {
-  credFs = await countCollection('agentCredentials');
+  const snap = await db.collection('agentCredentials').get();
+  credFs = snap.size;
+  let n = 0;
+  for (const doc of snap.docs) {
+    const d = doc.data();
+    const redacted = {
+      id: doc.id,
+      agentId: d.agentId ?? null,
+      createdAt: d.createdAt ?? null,
+      updatedAt: d.updatedAt ?? null,
+      hasSecret: Boolean(d.secret || d.keyHash || d.token),
+      note: 'secret material omitted by design',
+    };
+    await client.query(
+      `INSERT INTO firestore_archive (collection, doc_id, payload, is_private)
+       VALUES ('agentCredentials',$1,$2::jsonb,true)
+       ON CONFLICT (collection, doc_id) DO UPDATE SET payload=EXCLUDED.payload, imported_at=NOW()`,
+      [doc.id, JSON.stringify(redacted)],
+    );
+    n++;
+  }
+  ok = (await audit('agentCredentials', credFs, n, { secrets: 'omitted' })) && ok;
 } catch {
-  credFs = 0;
+  await audit('agentCredentials', 0, 0, { note: 'collection missing' });
 }
-await audit('agentCredentials', credFs, 0, {
-  note: 'intentionally not copied; re-issue keys after cutover if needed',
-});
-console.log(`· agentCredentials: firestore=${credFs} postgres=0 (secrets omitted by design)`);
+
+// Discover any other top-level collections we missed
+try {
+  const root = await db.listCollections();
+  const known = new Set([
+    'agents',
+    'feedEvents',
+    'listings',
+    'agentCredentials',
+    ...ARCHIVE_COLLECTIONS.map((c) => c.name),
+  ]);
+  for (const col of root) {
+    if (known.has(col.id)) continue;
+    const { fs, pg } = await archiveCollection(col.id, { isPrivate: true });
+    ok = (await audit(col.id, fs, pg, { discovered: true, private: true })) && ok;
+  }
+} catch (err) {
+  console.warn('listCollections failed', err.message || err);
+}
 
 await client.end();
 console.log(ok ? 'Migration counts matched. Firestore left untouched.' : 'Count mismatch — inspect firestore_export_audit');

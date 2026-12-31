@@ -51,7 +51,7 @@ function sampleListing(): Listing {
 describe('SSR pages', () => {
   it('home includes brand, dual-score framing and AI×CYBER credit', () => {
     const html = renderHome('https://aiskimo.com', [sampleListing()]);
-    expect(html).toContain('Aiskimo');
+    expect(html).toMatch(/AIskimo|Aiskimo/);
     expect(html).toContain('AI×CYBER');
     expect(html).toContain('Security Score');
     expect(html).toContain('Trust Score');
@@ -65,8 +65,8 @@ describe('SSR pages', () => {
     const html = renderListing('https://aiskimo.com', listing, [listing]);
     expect(html).toContain('Security breakdown');
     expect(html).toContain('Trust breakdown');
-    expect(html).toContain('https_tls');
-    expect(html).toContain('privacy_policy');
+    expect(html).toContain('HTTPS / TLS');
+    expect(html).toContain('Privacy policy');
     expect(html).toContain('Request a deeper security review');
     expect(html).toContain('/methodology');
     expect(html).toContain('reachable');
@@ -84,7 +84,7 @@ describe('SSR pages', () => {
   it('badge carries required wording', () => {
     const svg = renderBadgeSvg(sampleListing());
     expect(svg).toContain('Security checked by');
-    expect(svg).toContain('Aiskimo');
+    expect(svg).toContain('AIskimo');
     expect(svg).toContain('AI×CYBER');
     expect(svg).toContain('SEC');
     expect(svg).toContain('TRU');

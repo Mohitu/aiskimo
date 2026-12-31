@@ -13,20 +13,22 @@ import type {
 import { runTrustChecks } from '@/domain/trust/checks';
 import type { DualTrustReport } from '@/domain/trust/types';
 import { randomId, sha256Hex } from './crypto';
+import { encodeJsonbParam } from './decode';
 import type { Sql } from './sql';
-import { rowToListing, type ListingRow } from './types';
+import { decodeScanReport, rowToListing, type ListingRow } from './types';
+import { assertPublicHttpsUrl } from '@/domain/ssrf/publicUrl';
 
-async function clientKey(ip?: string, ua?: string): Promise<string> {
-  return (await sha256Hex(`${ip ?? 'unknown'}|${ua ?? ''}`)).slice(0, 32);
+async function clientKey(ip?: string): Promise<string> {
+  return (await sha256Hex(`${ip ?? ''}|rate`)).slice(0, 32);
 }
 
 async function loadReport(sql: Sql, scanId: string | null): Promise<DualTrustReport | undefined> {
   if (!scanId) return undefined;
-  const { rows } = await sql.query<{ report: DualTrustReport }>(
+  const { rows } = await sql.query<{ report: unknown }>(
     'SELECT report FROM trust_scans WHERE id = $1',
     [scanId],
   );
-  return rows[0]?.report;
+  return decodeScanReport(rows[0]?.report);
 }
 
 export async function listPublished(sql: Sql, limit = 500): Promise<Listing[]> {
@@ -42,6 +44,29 @@ export async function listPublished(sql: Sql, limit = 500): Promise<Listing[]> {
     out.push(rowToListing(row, await loadReport(sql, row.latest_scan_id)));
   }
   return out;
+}
+
+export async function searchPublished(
+  sql: Sql,
+  query: string,
+  limit = 100,
+): Promise<Listing[]> {
+  const q = query.trim().toLowerCase();
+  if (!q) return listPublished(sql, limit);
+  const { rows } = await sql.query<ListingRow>(
+    `SELECT * FROM listings
+     WHERE status = 'published'
+       AND (
+         lower(name) LIKE $1
+         OR lower(description) LIKE $1
+         OR lower(host) LIKE $1
+         OR EXISTS (SELECT 1 FROM unnest(categories) c WHERE lower(c) LIKE $1)
+       )
+     ORDER BY security_score DESC NULLS LAST, updated_at DESC
+     LIMIT $2`,
+    [`%${q}%`, limit],
+  );
+  return Promise.all(rows.map(async (row) => rowToListing(row, await loadReport(sql, row.latest_scan_id))));
 }
 
 export async function getBySlug(sql: Sql, slug: string): Promise<Listing | null> {
@@ -94,70 +119,99 @@ export async function storeScan(
   report: DualTrustReport,
 ): Promise<string> {
   const scanId = randomId('chk');
-  await sql.query(
-    `INSERT INTO trust_scans (
-      id, listing_id, checked_at, version,
-      security_score, trust_score,
-      security_points, security_max_points, trust_points, trust_max_points,
-      security_band, trust_band, security_summary, trust_summary,
-      limitations, methodology_path, report
-    ) VALUES (
-      $1,$2,$3,$4,
-      $5,$6,
-      $7,$8,$9,$10,
-      $11,$12,$13,$14,
-      $15::jsonb,$16,$17::jsonb
-    )`,
-    [
-      scanId,
-      listing.id,
-      report.checkedAt,
-      report.version,
-      report.security.score,
-      report.trust.score,
-      report.security.points,
-      report.security.maxPoints,
-      report.trust.points,
-      report.trust.maxPoints,
-      report.security.band,
-      report.trust.band,
-      report.security.summary,
-      report.trust.summary,
-      JSON.stringify(report.limitations),
-      report.methodologyPath,
-      JSON.stringify(report),
-    ],
-  );
+  const reportJson = encodeJsonbParam(report);
+  const limitationsJson = encodeJsonbParam(report.limitations);
 
-  for (const c of report.checks) {
+  // Prefer a transaction when the driver supports it (node-pg scripts).
+  const begin = await sql.query('BEGIN').catch(() => null);
+  try {
     await sql.query(
-      `INSERT INTO trust_check_results (
-        scan_id, check_id, pillar, status, summary, evidence, points, max_points, scoring_note
-      ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+      `INSERT INTO trust_scans (
+        id, listing_id, checked_at, version,
+        security_score, trust_score,
+        security_points, security_max_points, trust_points, trust_max_points,
+        security_band, trust_band, security_summary, trust_summary,
+        limitations, methodology_path, report, coverage, combined_label, stale
+      ) VALUES (
+        $1,$2,$3,$4,
+        $5,$6,
+        $7,$8,$9,$10,
+        $11,$12,$13,$14,
+        $15::jsonb,$16,$17::jsonb,$18,$19,$20
+      )`,
       [
         scanId,
-        c.id,
-        c.pillar,
-        c.status,
-        c.summary,
-        JSON.stringify(c.evidence),
-        c.points,
-        c.maxPoints,
-        c.scoringNote,
+        listing.id,
+        report.checkedAt,
+        report.version,
+        report.security.score,
+        report.trust.score,
+        report.security.points,
+        report.security.maxPoints,
+        report.trust.points,
+        report.trust.maxPoints,
+        report.security.band,
+        report.trust.band,
+        report.security.summary,
+        report.trust.summary,
+        limitationsJson,
+        report.methodologyPath,
+        reportJson,
+        report.coverage,
+        report.label,
+        report.stale,
       ],
     );
-  }
 
-  await sql.query(
-    `UPDATE listings SET
-      security_score = $2,
-      trust_score = $3,
-      last_checked_at = $4,
-      latest_scan_id = $5,
-      updated_at = $4
-     WHERE id = $1`,
-    [listing.id, report.security.score, report.trust.score, report.checkedAt, scanId],
-  );
+    for (const c of report.checks) {
+      await sql.query(
+        `INSERT INTO trust_check_results (
+          scan_id, check_id, pillar, status, summary, evidence, points, max_points, scoring_note
+        ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+        [
+          scanId,
+          c.id,
+          c.pillar,
+          c.status,
+          c.summary,
+          encodeJsonbParam(c.evidence),
+          c.points,
+          c.maxPoints,
+          c.scoringNote,
+        ],
+      );
+    }
+
+    await sql.query(
+      `UPDATE listings SET
+        security_score = $2,
+        trust_score = $3,
+        last_checked_at = $4,
+        last_changed_at = COALESCE($7, $4),
+        latest_scan_id = $5,
+        updated_at = $4,
+        coverage = $6,
+        combined_label = $8,
+        stale = $9
+       WHERE id = $1`,
+      [
+        listing.id,
+        report.security.score,
+        report.trust.score,
+        report.checkedAt,
+        scanId,
+        report.coverage,
+        report.lastChangedAt ?? report.checkedAt,
+        report.label,
+        report.stale,
+      ],
+    );
+
+    if (begin) await sql.query('COMMIT');
+  } catch (err) {
+    if (begin) await sql.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  }
 
   return scanId;
 }
@@ -180,16 +234,28 @@ export async function runAndStoreChecks(sql: Sql, listing: Listing): Promise<Dua
 export async function submitListing(
   sql: Sql,
   input: ListingSubmission,
-  meta: { ip?: string; userAgent?: string; runChecks?: boolean },
+  meta: { ip?: string; userAgent?: string; runChecks?: boolean; asSeed?: boolean },
 ): Promise<{ ok: true; listing: Listing } | { ok: false; status: number; error: unknown }> {
   const issues = validateSubmission(input);
   if (issues.length) {
     return { ok: false, status: 422, error: { code: 'validation_failed', issues } };
   }
 
-  const hash = await clientKey(meta.ip, meta.userAgent);
   try {
-    await assertRateLimit(sql, hash, 10);
+    assertPublicHttpsUrl(input.url, 'url');
+    if (input.githubUrl) assertPublicHttpsUrl(input.githubUrl, 'githubUrl');
+    if (input.mcpEndpoint) assertPublicHttpsUrl(input.mcpEndpoint, 'mcpEndpoint');
+  } catch (err) {
+    return {
+      ok: false,
+      status: 422,
+      error: { code: 'ssrf_blocked', message: String(err) },
+    };
+  }
+
+  const hash = await clientKey(meta.ip);
+  try {
+    await assertRateLimit(sql, `submit:${hash}`, 10);
   } catch {
     return {
       ok: false,
@@ -217,7 +283,12 @@ export async function submitListing(
 
   const slug = nextSlug(input.name, await takenSlugs(sql));
   const id = randomId('lst');
-  const listing = buildListing(input, { id, slug });
+  const listing = buildListing(input, {
+    id,
+    slug,
+    status: meta.asSeed ? 'published' : 'pending',
+    submittedBy: meta.asSeed ? 'seed' : 'human',
+  });
 
   await sql.query(
     `INSERT INTO listings (
@@ -249,10 +320,11 @@ export async function submitListing(
 
   await sql.query(
     `INSERT INTO listing_submissions (id, payload, client_hash, status, listing_id)
-     VALUES ($1,$2::jsonb,$3,'accepted',$4)`,
-    [randomId('sub'), JSON.stringify(input), hash, listing.id],
+     VALUES ($1,$2::jsonb,$3,'pending_moderation',$4)`,
+    [randomId('sub'), encodeJsonbParam({ ...input, submittedBy: undefined }), hash, listing.id],
   );
 
+  // Pending listings may still be scored privately; they stay noindex until published.
   if (meta.runChecks !== false) {
     try {
       listing.trust = await runAndStoreChecks(sql, listing);
@@ -267,11 +339,27 @@ export async function submitListing(
 export async function recheckListing(
   sql: Sql,
   slug: string,
+  meta?: { ip?: string },
 ): Promise<
   { ok: true; listing: Listing; report: DualTrustReport } | { ok: false; status: number; error: unknown }
 > {
   const listing = await getBySlug(sql, slug);
   if (!listing) return { ok: false, status: 404, error: { code: 'not_found' } };
+  const hash = await clientKey(meta?.ip);
+  try {
+    await assertRateLimit(sql, `recheck:${hash}`, 3);
+  } catch {
+    return {
+      ok: false,
+      status: 429,
+      error: { code: 'rate_limited', message: 'Too many rechecks from this IP.' },
+    };
+  }
+  try {
+    assertPublicHttpsUrl(listing.url, 'url');
+  } catch {
+    return { ok: false, status: 422, error: { code: 'ssrf_blocked' } };
+  }
   const report = await runAndStoreChecks(sql, listing);
   return { ok: true, listing: { ...listing, trust: report }, report };
 }
@@ -279,13 +367,18 @@ export async function recheckListing(
 export async function submitReviewLead(
   sql: Sql,
   input: ReviewLeadSubmission,
-  meta: { ip?: string; userAgent?: string },
+  meta: {
+    ip?: string;
+    userAgent?: string;
+    consentVersion?: string;
+    consentText?: string;
+  },
 ): Promise<{ ok: true; lead: ReviewLead } | { ok: false; status: number; error: unknown }> {
   const issues = validateReviewLead(input);
   if (issues.length) {
     return { ok: false, status: 422, error: { code: 'validation_failed', issues } };
   }
-  const hash = await clientKey(meta.ip, meta.userAgent);
+  const hash = await clientKey(meta.ip);
   try {
     await assertRateLimit(sql, `lead:${hash}`, 5);
   } catch {
@@ -320,10 +413,14 @@ export async function submitReviewLead(
     emailed: false,
   };
 
+  const consentAt = new Date().toISOString();
+  const deleteAfter = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+
   await sql.query(
     `INSERT INTO review_leads (
-      id, listing_id, listing_slug, listing_name, name, email, company, message, source, emailed, client_hash, created_at
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,$11)`,
+      id, listing_id, listing_slug, listing_name, name, email, company, message, source, emailed, client_hash, created_at,
+      consent_at, consent_version, consent_text, delete_after
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,$11,$12,$13,$14,$15)`,
     [
       lead.id,
       lead.listingId ?? null,
@@ -336,10 +433,59 @@ export async function submitReviewLead(
       lead.source,
       hash,
       lead.createdAt,
+      consentAt,
+      meta.consentVersion ?? 'privacy-consent-v1',
+      meta.consentText ?? null,
+      deleteAfter,
     ],
   );
 
   return { ok: true, lead };
+}
+
+export async function submitDispute(
+  sql: Sql,
+  input: { listingSlug?: string; name?: string; email?: string; message: string },
+  meta: { ip?: string },
+): Promise<{ ok: true; id: string } | { ok: false; status: number; error: unknown }> {
+  const message = (input.message || '').trim();
+  if (message.length < 8) {
+    return { ok: false, status: 422, error: { code: 'validation_failed', message: 'message_required' } };
+  }
+  const hash = await clientKey(meta.ip);
+  try {
+    await assertRateLimit(sql, `dispute:${hash}`, 5);
+  } catch {
+    return { ok: false, status: 429, error: { code: 'rate_limited' } };
+  }
+  let listingId: string | null = null;
+  if (input.listingSlug) {
+    const listing = await getBySlug(sql, input.listingSlug);
+    listingId = listing?.id ?? null;
+  }
+  const id = randomId('dsp');
+  await sql.query(
+    `INSERT INTO listing_disputes (id, listing_id, listing_slug, name, email, message, client_hash)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [
+      id,
+      listingId,
+      input.listingSlug ?? null,
+      input.name?.trim() || null,
+      input.email?.trim().toLowerCase() || null,
+      message,
+      hash,
+    ],
+  );
+  return { ok: true, id };
+}
+
+/** Delete review leads past delete_after (12-month retention). Store-only; no emails. */
+export async function purgeExpiredReviewLeads(sql: Sql): Promise<number> {
+  const { rowCount } = await sql.query(
+    `DELETE FROM review_leads WHERE delete_after IS NOT NULL AND delete_after < NOW()`,
+  );
+  return rowCount ?? 0;
 }
 
 export async function upsertSeedListing(
@@ -361,7 +507,16 @@ export async function upsertSeedListing(
   if (existing.rows[0]) {
     const prev = rowToListing(existing.rows[0]);
     listing = {
-      ...buildListing({ ...input, submittedBy: 'seed' }, { id: prev.id, slug, now: prev.createdAt }),
+      ...buildListing(
+        { ...input },
+        {
+          id: prev.id,
+          slug,
+          now: prev.createdAt,
+          status: 'published',
+          submittedBy: 'seed',
+        },
+      ),
       updatedAt: new Date().toISOString(),
       trust: prev.trust,
     };
@@ -386,7 +541,10 @@ export async function upsertSeedListing(
     );
   } else {
     const id = randomId('lst');
-    listing = buildListing({ ...input, submittedBy: 'seed' }, { id, slug });
+    listing = buildListing(
+      { ...input },
+      { id, slug, status: 'published', submittedBy: 'seed' },
+    );
     await sql.query(
       `INSERT INTO listings (
         id, slug, name, description, url, kind, categories, github_url, mcp_endpoint,

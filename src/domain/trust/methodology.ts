@@ -22,16 +22,18 @@ export const METHODOLOGY = {
   intro:
     'Every listing receives two separate, explainable scores. Points come only from automated checks with stored evidence. There is no editorial boost, no paid ranking, and no black-box model.',
   scoringRules: [
-    'Each check has a fixed weight (max points).',
+    'Each check has a fixed weight (max points) — Security S1–S7 and Trust T1–T6 per docs/methodology.md.',
     'Pass awards full points; warn awards half; fail awards zero.',
-    'Skipped checks (not applicable, or data unavailable) are excluded from that pillar’s denominator so they neither help nor hurt.',
-    'Pillar score = round(points / maxPoints × 100). Bands: strong ≥ 75, moderate ≥ 45, otherwise weak.',
-    'Re-runs replace the previous report and stamp a new checkedAt time.',
+    'Unknown (fetch/check could not complete) is never Fail or half-credit Warn; it reduces coverage only.',
+    'Skipped checks (not applicable) are excluded from coverage and points.',
+    'Coverage = known applicable checks / all applicable checks. Below 60% → Insufficient evidence (no numeric score).',
+    'Combined labels (in order): Not checked, High concern, Insufficient evidence, Strong, Good, Caution; plus a Stale flag.',
+    'Re-runs stamp lastAttemptAt; a failed attempt keeps the last successful result and marks stale/failed.',
   ],
   securityIntro:
-    'Security Score measures technical signals we can observe from the outside: transport security, HTTP hardening, public-repo leak/vuln hints, MCP permission surface, and whether auth appears required for the product surface.',
+    'Security Score (S1–S7) measures technical signals we can observe from the outside: transport security, HTTP hardening, public-repo leak/vuln hints, MCP permission surface, auth signals, and security contact disclosure.',
   trustIntro:
-    'Trust Score measures privacy and transparency: policies, third-party trackers, whether a real company/identity is visible, public repository health, and domain age.',
+    'Trust Score (T1–T6) measures privacy and transparency: policies, third-party trackers, whether a real company/identity is visible, public repository health, and domain age.',
   checks: [
     {
       id: 'https_tls',
@@ -84,6 +86,14 @@ export const METHODOLOGY = {
       checks:
         'Homepage HTML heuristics for login / sign-in / SSO / API key requirements. Pass if auth appears required for product use; warn if the surface looks fully open with account-like actions.',
       doesNot: 'Verify that auth is correctly implemented or that sessions are safe.',
+    },
+    {
+      id: 'security_contact',
+      pillar: 'security',
+      title: 'Security contact',
+      weight: SECURITY_WEIGHTS.security_contact,
+      checks: 'Looks for /.well-known/security.txt, /security.txt, or disclosure contact mentions.',
+      doesNot: 'Verify that the contact mailbox is monitored.',
     },
     {
       id: 'privacy_policy',

@@ -149,7 +149,7 @@ export async function checkHttpsTls(target: TrustCheckTarget, deps: TrustCheckDe
   }
   const res = await safeFetch(deps, target.url, { method: 'GET' });
   if (!res) {
-    return sec('https_tls', 'fail', 'Could not reach the site over HTTPS.', {
+    return sec('https_tls', 'unknown', 'Could not reach the site over HTTPS.', {
       url: target.url,
       reachable: false,
     });
@@ -169,7 +169,7 @@ export async function checkSecurityHeaders(
 ): Promise<CheckResult> {
   const res = cached ?? (await safeFetch(deps, target.url, { method: 'GET' }));
   if (!res) {
-    return sec('security_headers', 'fail', 'Could not fetch headers.', { reachable: false });
+    return sec('security_headers', 'unknown', 'Could not fetch headers.', { reachable: false });
   }
 
   const present: string[] = [];
@@ -343,7 +343,7 @@ export async function checkMcpPermissions(
   const endpoint = target.mcpEndpoint || target.url;
   const res = await safeFetch(deps, endpoint);
   if (!res) {
-    return sec('mcp_permissions', 'warn', 'MCP endpoint was not reachable.', {
+    return sec('mcp_permissions', 'unknown', 'MCP endpoint was not reachable.', {
       endpoint,
       reachable: false,
     });
@@ -425,7 +425,9 @@ export async function checkAuthSignals(
     })());
 
   if (body == null) {
-    return sec('auth_signals', 'skip', 'Could not load page to inspect auth signals.', {});
+    return sec('auth_signals', 'unknown', 'Could not load page to inspect auth signals.', {
+      reachable: false,
+    });
   }
 
   const authPatterns = [
@@ -507,7 +509,7 @@ export async function checkPrivacyPolicy(
       return res ? await res.text() : null;
     })());
   if (body == null) {
-    return trust('privacy_policy', 'warn', 'Could not load page to look for a privacy policy.', {
+    return trust('privacy_policy', 'unknown', 'Could not load page to look for a privacy policy.', {
       reachable: false,
     });
   }
@@ -546,7 +548,7 @@ export async function checkTerms(
       return res ? await res.text() : null;
     })());
   if (body == null) {
-    return trust('terms', 'warn', 'Could not load page to look for terms.', { reachable: false });
+    return trust('terms', 'unknown', 'Could not load page to look for terms.', { reachable: false });
   }
   const result = await findPolicy(
     body,
@@ -585,7 +587,9 @@ export async function checkThirdParties(
       return res ? await res.text() : null;
     })());
   if (body == null) {
-    return trust('third_parties', 'skip', 'Could not load page to inspect third-party scripts.', {});
+    return trust('third_parties', 'unknown', 'Could not load page to inspect third-party scripts.', {
+      reachable: false,
+    });
   }
 
   const scriptSrcs = [...body.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map((m) => m[1]);
@@ -644,7 +648,9 @@ export async function checkCompanyIdentity(
       return res ? await res.text() : null;
     })());
   if (body == null) {
-    return trust('company_identity', 'skip', 'Could not load page to inspect identity signals.', {});
+    return trust('company_identity', 'unknown', 'Could not load page to inspect identity signals.', {
+      reachable: false,
+    });
   }
 
   const signals: string[] = [];
@@ -803,6 +809,49 @@ export async function checkDomainAge(
   );
 }
 
+export async function checkSecurityContact(
+  target: TrustCheckTarget,
+  deps: TrustCheckDeps,
+  html?: string | null,
+): Promise<CheckResult> {
+  const paths = ['/.well-known/security.txt', '/security.txt'];
+  for (const path of paths) {
+    try {
+      const u = new URL(path, target.url);
+      const res = await safeFetch(deps, u.toString());
+      if (res && res.ok) {
+        const text = await res.text();
+        if (/contact\s*:/i.test(text) || /mailto:/i.test(text) || text.length > 40) {
+          return sec('security_contact', 'pass', `Found security contact at ${path}.`, {
+            path,
+            status: res.status,
+            preview: text.slice(0, 200),
+          });
+        }
+      }
+    } catch {
+      /* try next */
+    }
+  }
+  const body = html ?? null;
+  if (body && /security@|responsible\s*disclosure|vulnerability\s*disclosure/i.test(body)) {
+    return sec(
+      'security_contact',
+      'pass',
+      'Homepage mentions security / disclosure contact.',
+      { homepageMention: true },
+    );
+  }
+  if (body == null) {
+    return sec('security_contact', 'unknown', 'Could not load page to look for security contact.', {
+      reachable: false,
+    });
+  }
+  return sec('security_contact', 'warn', 'No security.txt or obvious disclosure contact found.', {
+    pathsChecked: paths,
+  });
+}
+
 /** Run the full dual-score suite. */
 export async function runTrustChecks(
   target: TrustCheckTarget,
@@ -818,6 +867,7 @@ export async function runTrustChecks(
     checkKnownVulnerabilities(target, deps),
     checkMcpPermissions(target, deps),
     checkAuthSignals(target, deps, html),
+    checkSecurityContact(target, deps, html),
     checkPrivacyPolicy(target, deps, html),
     checkTerms(target, deps, html),
     checkThirdParties(target, deps, html),

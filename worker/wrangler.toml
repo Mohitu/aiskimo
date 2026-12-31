@@ -1,8 +1,8 @@
-# Aiskimo Trust Index — Cloudflare Worker + static assets + Hexdiv Postgres
+# AIskimo Trust Index — Cloudflare Worker + static assets + Hexdiv Postgres
 #
-# Why Workers + Assets (not Pages): one Worker owns SSR routing, Trust API, and
-# the Vite SPA (/agents, /admin), and can proxy legacy Firebase Functions until
-# cutover. Hexdiv Postgres is the data store (TLS via Hyperdrive).
+# Requires Wrangler 4+ (run_worker_first array support).
+#   npm --prefix worker install
+#   npx wrangler --version   # expect 4.x
 #
 # Docs: https://hexdiv.com/docs/databases
 #   DATABASE_URL=postgresql://hx_…:…@db.hexdiv.com:6432/hx_…?sslmode=require
@@ -16,19 +16,56 @@ workers_dev = true
 [assets]
 directory = "../dist"
 binding = "ASSETS"
-not_found_handling = "single-page-application"
-run_worker_first = ["/", "/l/*", "/category/*", "/alternatives/*", "/built-with/*", "/methodology", "/privacy", "/submit", "/sitemap.xml", "/llms.txt", "/badge/*", "/api/trust/*", "/robots.txt"]
+# Trust Index owns unknown HTML routes (real 404). SPA is only under /agents and /admin.
+not_found_handling = "404-page"
+run_worker_first = [
+  "/",
+  "/l/*",
+  "/tools/*",
+  "/category/*",
+  "/alternatives/*",
+  "/built-with/*",
+  "/methodology",
+  "/methodology/*",
+  "/privacy",
+  "/terms",
+  "/about",
+  "/submit",
+  "/archive",
+  "/archive/*",
+  "/agent-security",
+  "/security-skills",
+  "/checked",
+  "/threat-gauge",
+  "/check",
+  "/sitemap.xml",
+  "/sitemaps/*",
+  "/llms.txt",
+  "/llms-full.txt",
+  "/robots.txt",
+  "/badge/*",
+  "/api/*",
+  "/.well-known/*",
+  "/*.md",
+  "/*.json",
+]
+
+# Daily purge of review leads past 12-month retention
+[triggers]
+crons = ["0 4 * * *"]
 
 [vars]
 PUBLIC_ORIGIN = "https://aiskimo.com"
 # Optional until agent API moves off Firebase:
 # FUNCTIONS_ORIGIN = "https://us-central1-<project>.cloudfunctions.net/api"
+# RECHECK_TOKEN = set via wrangler secret for POST recheck auth
 
-# Production: create a Hyperdrive config pointing at the Hexdiv URL, then:
+# Analytics Engine dataset (optional)
+# [[analytics_engine_datasets]]
+# binding = "AISKIMO_AE"
+# dataset = "aiskimo_requests"
+
+# Production Hyperdrive:
 # [[hyperdrive]]
 # binding = "HYPERDRIVE"
 # id = "<hyperdrive-id>"
-#
-# Local: wrangler secret put DATABASE_URL
-# or .dev.vars (gitignored):
-# DATABASE_URL=postgresql://hx_…@db.hexdiv.com:6432/hx_…?sslmode=require

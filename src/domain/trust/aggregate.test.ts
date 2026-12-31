@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { bandForScore, buildDualReport, pointsForStatus, scorePillar } from './aggregate';
+import {
+  bandForScore,
+  buildDualReport,
+  combineLabel,
+  pointsForStatus,
+  scorePillar,
+} from './aggregate';
 import type { CheckResult } from './types';
 
 function check(
@@ -59,5 +65,29 @@ describe('dual score aggregate', () => {
     expect(report.methodologyPath).toBe('/methodology');
     expect(report.limitations.length).toBeGreaterThan(0);
     expect(report.version).toBeTruthy();
+  });
+
+  it('treats unknown as coverage loss, never as fail points', () => {
+    const pillar = scorePillar('security', [
+      check('https_tls', 'security', 'pass', 10),
+      check('security_headers', 'security', 'unknown', 20),
+    ]);
+    expect(pillar.points).toBe(10);
+    expect(pillar.maxPoints).toBe(10);
+    expect(pillar.score).toBe(null); // coverage 50% < 60
+    expect(pillar.coverage).toBe(50);
+  });
+
+  it('labels Strong only with high dual scores and coverage', () => {
+    const security = scorePillar('security', [check('https_tls', 'security', 'pass', 10)]);
+    const sec = { ...security, score: 90, rawScore: 90, coverage: 90 };
+    const tru = { ...security, pillar: 'trust' as const, score: 85, rawScore: 85, coverage: 90 };
+    expect(combineLabel(sec, tru)).toBe('strong');
+    expect(
+      combineLabel(
+        { ...sec, score: 70, rawScore: 70, coverage: 70 },
+        { ...tru, score: 70, rawScore: 70, coverage: 70 },
+      ),
+    ).toBe('good');
   });
 });

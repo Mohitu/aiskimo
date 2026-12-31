@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'cursor/**']
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aiskimo
+          POSTGRES_PASSWORD: aiskimo
+          POSTGRES_DB: aiskimo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aiskimo -d aiskimo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://aiskimo:aiskimo@127.0.0.1:5432/aiskimo?sslmode=disable
+      CI: 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install root
+        run: npm ci
+
+      - name: Install functions
+        run: npm ci --prefix functions
+
+      - name: Install worker (Wrangler 4+)
+        run: npm ci --prefix worker
+
+      - name: Migrate Postgres
+        run: npm run db:migrate
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Decode + Postgres smoke
+        run: node --import tsx -e "
+          import { createPgSql } from './src/db/pgClient.ts';
+          import { decodeTextArray, decodeJsonb, encodeJsonbParam } from './src/db/decode.ts';
+          import { listPublished } from './src/db/listingsRepo.ts';
+          if (JSON.stringify(decodeTextArray('{a,b}')) !== JSON.stringify(['a','b'])) throw new Error('array');
+          const obj = decodeJsonb(JSON.stringify(JSON.stringify({ ok: true })));
+          if (!obj || obj.ok !== true) throw new Error('jsonb');
+          const sql = createPgSql();
+          try {
+            await sql.query('SELECT 1');
+            await sql.query(
+              'SELECT \$1::jsonb as j',
+              [encodeJsonbParam({ hello: 'world' })],
+            );
+            await listPublished(sql, 1);
+          } finally {
+            await sql.end();
+          }
+          console.log('postgres smoke ok');
+        "
+
+      - name: Build SPA assets
+        run: npm run build
+
+      - name: Worker typecheck
+        run: npm --prefix worker run typecheck
+
+      - name: Worker SSR smoke (wrangler)
+        working-directory: worker
+        run: |
+          set -euo pipefail
+          npx wrangler --version | tee /tmp/wrangler-ver.txt
+          grep -E '^4\.' /tmp/wrangler-ver.txt
+          # Validate config parses under Wrangler 4 (run_worker_first array)
+          npx wrangler deploy --dry-run --outdir /tmp/aiskimo-worker-dry 2>&1 | tee /tmp/wrangler-dry.log
+
+      - name: Preview SSR smoke (Postgres)
+        run: |
+          set -euo pipefail
+          node scripts/preview-trust-ssr.mjs &
+          PREVIEW_PID=$!
+          trap 'kill $PREVIEW_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8787/methodology >/dev/null; then break; fi
+            sleep 0.5
+          done
+          code=$(curl -s -o /tmp/home.html -w '%{http_code}' http://127.0.0.1:8787/)
+          test "$code" = "200"
+          grep -q 'Trust Index' /tmp/home.html
+          code404=$(curl -s -o /tmp/missing.html -w '%{http_code}' http://127.0.0.1:8787/this-page-does-not-exist-xyz)
+          test "$code404" = "404"
+          echo 'preview smoke ok'

@@ -23,6 +23,8 @@ functions/.env.*
 **/*-firebase-adminsdk-*.json
 .firebase/
 .aiskimo/
+.wrangler/
+worker/.wrangler/
 
 # Editor and OS
 .DS_Store

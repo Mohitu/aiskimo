@@ -427,10 +427,8 @@ function TrustIndexFallback() {
           <a href="/" style={{ display: 'flex', alignItems: 'center', gap: 11, textDecoration: 'none', color: 'inherit' }}>
             <img
               src="/aiskimo-logo.png"
-              width={34}
-              height={34}
               alt="Aiskimo"
-              style={{ display: 'block', mixBlendMode: 'multiply' }}
+              style={{ display: 'block', height: 34, width: 'auto', mixBlendMode: 'multiply' }}
             />
             <span style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-.042em', color: color.navy }}>
               Aiskimo

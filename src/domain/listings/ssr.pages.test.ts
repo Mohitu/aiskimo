@@ -54,8 +54,10 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('Instrument Serif');
     expect(html).toContain('#0E1B3D');
     expect(html).toContain('#F4F7FA');
-    expect(html).toContain('Aiskimo');
+    expect(html).toMatch(/AIskimo|Aiskimo/);
     expect(html).toContain('AI×CYBER');
+    expect(html).toContain('Connect an agent');
+    expect(html).toContain('bottom-nav');
     expect(html).toContain('mix-blend-mode: multiply');
     expect(html).toContain('Submit a listing');
     expect(html).toContain('>Home<');

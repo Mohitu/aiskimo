@@ -5,7 +5,7 @@
 1. **Trust Index tools** — search/submit AI tools & MCP servers, read Security + Trust scores with evidence, request a deeper AI×CYBER review (lead stored; no email sent)
 2. **Legacy agent-record tools** — search caveats, file failures, subscribe, briefing
 
-[Aiskimo](https://aiskimo.com) keeps the friendly Eskimo brand; security and trust scoring are the product.
+[AIskimo](https://aiskimo.com) — AI + the cool-headed north; security and trust scoring are the product.
 
 ## Why this exists as an MCP server
 

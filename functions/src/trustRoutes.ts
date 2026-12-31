@@ -30,9 +30,14 @@ import {
   renderPrivacy,
   renderSubmit,
   renderBadgeSvg,
+  renderSuspendedBadgeSvg,
 } from './ssr/pages';
+import { qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
 
-/** Prefer Hexdiv/local Postgres when DATABASE_URL is set; else legacy Firestore. */
+/**
+ * Prefer Hexdiv/local Postgres when DATABASE_URL is set; else legacy Firestore.
+ * See docs/firebase-functions-path.md — Worker is the intended production path.
+ */
 function usePostgres(): boolean {
   return Boolean(process.env.DATABASE_URL);
 }
@@ -309,9 +314,11 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
     res.set('Content-Type', 'image/svg+xml; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300');
     // Soft link-back comment for humans reading source
+    const svg = qualifiesForSecurityCheckedBadge(listing.trust)
+      ? renderBadgeSvg(listing)
+      : renderSuspendedBadgeSvg(listing);
     res.status(200).send(
-      renderBadgeSvg(listing) +
-        `\n<!-- https://aiskimo.com/l/${listing.slug} · Security checked by AIskimo · AI×CYBER -->`,
+      svg + `\n<!-- https://aiskimo.com/l/${listing.slug} · Security checked by AIskimo · AI×CYBER -->`,
     );
     return true;
   }
@@ -320,10 +327,25 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   if (method !== 'GET' && method !== 'HEAD') return false;
 
   if (path === '/' || path === '/index.html') {
-    const listings = await publishedListings(500);
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    let listings = await publishedListings(500);
+    if (q) {
+      if (usePostgres()) {
+        listings = await withSql((sql) => pgListings.searchPublished(sql, q, 200));
+      } else {
+        const needle = q.toLowerCase();
+        listings = listings.filter(
+          (l) =>
+            l.name.toLowerCase().includes(needle) ||
+            l.description.toLowerCase().includes(needle) ||
+            l.categories.some((c) => c.toLowerCase().includes(needle)),
+        );
+      }
+    }
     res.set('Content-Type', 'text/html; charset=utf-8');
-    res.set('Cache-Control', 'public, max-age=60');
-    res.status(200).send(renderHome(origin, listings));
+    res.set('Cache-Control', q ? 'no-store' : 'public, max-age=60');
+    if (q) res.set('X-Robots-Tag', 'noindex, follow');
+    res.status(200).send(renderHome(origin, listings, { query: q, noindex: Boolean(q) }));
     return true;
   }
 

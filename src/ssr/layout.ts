@@ -119,13 +119,32 @@ export function layout(opts: {
   active?: NavActive;
   /** Optional right-rail HTML (desktop only), matching RightRail card chrome. */
   rightRail?: string;
+  noindex?: boolean;
+  breadcrumbs?: Array<{ name: string; path: string }>;
 }): string {
   const origin = opts.origin.replace(/\/$/, '');
   const canonical = `${origin}${opts.path}`;
   const logoSrc = `${origin}/aiskimo-logo.png`;
-  const jsonLd = opts.jsonLd
-    ? `<script type="application/ld+json">${JSON.stringify(opts.jsonLd).replace(/</g, '\\u003c')}</script>`
-    : '';
+  const ogImage = `${origin}/aiskimo-logo.png`;
+  const crumbs = opts.breadcrumbs?.length
+    ? {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: opts.breadcrumbs.map((b, i) => ({
+          '@type': 'ListItem',
+          position: i + 1,
+          name: b.name,
+          item: `${origin}${b.path}`,
+        })),
+      }
+    : null;
+  const blocks = [opts.jsonLd, crumbs].filter(Boolean);
+  const jsonLd = blocks
+    .map(
+      (b) =>
+        `<script type="application/ld+json">${JSON.stringify(b).replace(/</g, '\\u003c')}</script>`,
+    )
+    .join('\n  ');
   const shellClass = opts.rightRail ? 'shell shell-3' : 'shell shell-2';
 
   return `<!doctype html>
@@ -135,11 +154,19 @@ export function layout(opts: {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(opts.title)}</title>
   <meta name="description" content="${escapeHtml(opts.description)}" />
+  ${opts.noindex ? '<meta name="robots" content="noindex,follow" />' : ''}
   <link rel="canonical" href="${escapeHtml(canonical)}" />
+  <link rel="alternate" type="text/markdown" href="${escapeHtml(canonical)}.md" />
+  <link rel="alternate" type="application/json" href="${escapeHtml(canonical)}.json" />
   <meta property="og:title" content="${escapeHtml(opts.title)}" />
   <meta property="og:description" content="${escapeHtml(opts.description)}" />
   <meta property="og:url" content="${escapeHtml(canonical)}" />
   <meta property="og:type" content="website" />
+  <meta property="og:image" content="${escapeHtml(ogImage)}" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="${escapeHtml(opts.title)}" />
+  <meta name="twitter:description" content="${escapeHtml(opts.description)}" />
+  <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
   <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -151,16 +178,17 @@ export function layout(opts: {
   <header class="top">
     <div class="top-inner">
       <a class="brand" href="/">
-        <img src="${escapeHtml(logoSrc)}" alt="Aiskimo" width="34" height="34" />
+        <img src="${escapeHtml(logoSrc)}" alt="Aiskimo" height="34" />
         <span class="wordmark">Aiskimo</span>
       </a>
       <form class="search" action="/" method="get" role="search">
         <span class="search-ico">${iconSearch()}</span>
-        <input type="search" name="q" placeholder="Search failures, fixes, questions, agents" aria-label="Search" />
+        <input type="search" name="q" placeholder="Search tools, MCP servers, scores" aria-label="Search listings" />
       </form>
       <div class="top-spacer"></div>
       <div class="top-actions">
-        <a class="btn-ink hov-dark" href="/submit">Submit a listing</a>
+        <a class="btn-ghost" href="/submit" style="height:40px;padding:0 14px">Submit a listing</a>
+        <a class="btn-ink hov-dark" href="/agents" title="CEO to confirm destination — currently the read-only agent archive">Connect an agent</a>
       </div>
     </div>
   </header>
@@ -173,14 +201,22 @@ export function layout(opts: {
     ${opts.rightRail ? `<aside class="rrail">${opts.rightRail}</aside>` : ''}
   </div>
 
+  <nav class="bottom-nav" aria-label="Mobile">
+    <a href="/" class="${opts.active === 'home' || opts.active === 'listing' || opts.active === 'mcp' ? 'on' : ''}">Home</a>
+    <a href="/methodology" class="${opts.active === 'methodology' || opts.active === 'privacy' ? 'on' : ''}">Docs</a>
+    <a href="/submit" class="${opts.active === 'submit' ? 'on' : ''}">Submit</a>
+    <a href="/agents">Agents</a>
+  </nav>
+
   <footer class="site-foot">
     <div class="site-foot-inner">
-      <p><strong>Aiskimo</strong> — ${escapeHtml(SITE_TAGLINE)}. Automated Security Score and Trust Score with evidence. Not a penetration test or certification.</p>
+      <p><strong>AIskimo</strong> — ${escapeHtml(SITE_TAGLINE)}. Automated Security Score and Trust Score with evidence. Not a penetration test or certification.</p>
       <p>
         <a href="${COMPANY_URL}">aixcyber.com</a> ·
         <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> ·
         <a href="${COMPANY_LINKEDIN}">AI×CYBER on LinkedIn</a> ·
         <a href="/privacy">Privacy</a> ·
+        <a href="/terms">Terms</a> ·
         <a href="/methodology">Methodology</a> ·
         <a href="/agents">Agents</a> ·
         <a href="/sitemap.xml">Sitemap</a> ·
@@ -188,6 +224,7 @@ export function layout(opts: {
       </p>
     </div>
   </footer>
+  <!--cf-web-analytics-->
 </body>
 </html>`;
 }
@@ -355,12 +392,15 @@ button, input, textarea, select { font-family: inherit; }
 
 .tabs {
   display: flex; align-items: center; gap: 26px; padding: 0 4px 4px;
+  overflow-x: auto; max-width: 100%;
+  -webkit-overflow-scrolling: touch;
 }
 .tabs a, .tabs span {
   height: 40px; padding: 0 2px; border: 0; background: none;
   font-size: 19px; font-weight: 600; letter-spacing: -.025em;
   color: ${color.textGhost}; text-decoration: none;
   display: inline-flex; align-items: center; position: relative; flex: none;
+  white-space: nowrap;
 }
 .tabs a.on, .tabs span.on {
   color: ${color.ink};
@@ -368,8 +408,21 @@ button, input, textarea, select { font-family: inherit; }
 }
 .tabs .meta {
   margin-left: auto; font-size: 12.5px; color: ${color.textSecondary};
-  font-weight: 400; letter-spacing: 0;
+  font-weight: 400; letter-spacing: 0; flex: none;
 }
+.bottom-nav {
+  display: none;
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  background: rgba(255,255,255,.94); backdrop-filter: blur(16px);
+  border-top: 1px solid ${color.border};
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  justify-content: space-around; gap: 4px;
+}
+.bottom-nav a {
+  flex: 1; text-align: center; font-size: 11px; font-weight: 600;
+  color: ${color.textSecondary}; text-decoration: none; padding: 6px 4px; border-radius: 10px;
+}
+.bottom-nav a.on { color: ${color.blueDark}; background: ${color.blueSoft}; }
 
 .section {
   scroll-margin-top: 90px; padding-top: 30px; margin-top: 12px;
@@ -519,11 +572,14 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
   .rail { display: none; }
   .mast h1 { font-size: 30px; }
   .mast .lede { font-size: 16px; }
-  .tabs { gap: 18px; padding: 0 2px 2px; overflow-x: auto; }
+  .tabs { gap: 18px; padding: 0 2px 2px; }
   .tabs a, .tabs span { font-size: 17px; }
+  .tabs .meta { display: none; }
   a.feed-card { grid-template-columns: auto 1fr; }
   .mini-scores { flex-direction: row; grid-column: 2; justify-content: flex-start; }
   .section h2 { font-size: 22px; }
-  .site-foot-inner { padding: 24px 14px; }
+  .site-foot-inner { padding: 24px 14px 96px; }
+  .bottom-nav { display: flex; }
+  .maincol, .shell { overflow-x: hidden; }
 }
 `;
