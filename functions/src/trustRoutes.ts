@@ -401,6 +401,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
       res.status(404).send(renderNotFound(origin, path));
       return true;
     }
+    // Full catalogue so compare links match the allowed-pair gate.
     const pool = await publishedListings(50_000);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=120');
@@ -425,6 +426,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
 
   const permTag = parsePermissionTagPath(path);
   if (permTag) {
+    // No soft catalogue cap — Firebase path is legacy; prefer Cloudflare Worker.
     const pool = await publishedListings(50_000);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300');

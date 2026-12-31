@@ -182,11 +182,15 @@ const server = http.createServer(async (req, res) => {
             body = pages.renderComparePage(origin, left, right, pool);
           }
         } else if (permTag) {
-          const pool = await repo.listPublished(sql, 2000);
-          body = pages.renderPermissionTagPage(origin, permTag, pool);
+          const pool = await repo.listPublished(sql, null);
+          body = pages.renderPermissionTagPage(origin, permTag.tag, pool, {
+            page: permTag.page,
+          });
         } else if (catPerm) {
-          const pool = await repo.listPublished(sql, 2000);
-          body = pages.renderCategoryPermissionsPage(origin, catPerm, pool);
+          const pool = await repo.listPublished(sql, null);
+          body = pages.renderCategoryPermissionsPage(origin, catPerm.category, pool, {
+            page: catPerm.page,
+          });
         } else if (listingMatch) {
           const listing = await repo.getBySlug(sql, decodeURIComponent(listingMatch[1]));
           if (!listing || listing.status !== 'published') {

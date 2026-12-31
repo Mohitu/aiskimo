@@ -74,6 +74,7 @@ import {
   fetchPublicAiCves,
   gaugeArchiveIndexPath,
   gaugeChangeCount,
+  gaugeDayPath,
   listIndexableGaugeDayKeys,
   loadThreatGaugeSnapshot,
   parseGaugeDayPath,
@@ -175,8 +176,8 @@ import {
   renderSafetyPage,
   renderScaffoldPage,
   renderSubmit,
-  renderTerms,
   renderGaugeArchiveIndex,
+  renderTerms,
   renderThreatGaugePage,
   safetyAnswerSentence,
 } from '../../src/ssr/pages';
@@ -211,9 +212,12 @@ export interface Env {
   CF_BEACON_TOKEN?: string;
   /** Optional IndexNow key override (32 hex). Defaults to the committed constant. */
   INDEXNOW_KEY?: string;
-  /** Set to 1 to allow IndexNow outside production; 0 forces it off. */
+  /** Set to 1 to force IndexNow on non-production origins; 0 forces off. */
   INDEXNOW_ENABLED?: string;
-  /** Scheduled rescan batch size (default 10). */
+  /**
+   * Scheduled rescan batch size (default 10). Raise in steps via wrangler vars
+   * without a code change; clamped to 1..500.
+   */
   SCHEDULED_RESCAN_LIMIT?: string;
   /** Analytics Engine dataset binding : optional at runtime; missing/broken is a no-op. */
   AISKIMO_AE?: {
@@ -591,10 +595,14 @@ export default {
           const { cves: publicCves, failed: publicCvesFailed } = await fetchPublicAiCves({
             limit: 8,
           });
-          const snapshot = buildThreatGaugeSnapshot(listings, { publicCves, publicCvesFailed });
+          const snapshot = buildThreatGaugeSnapshot(listings, {
+            publicCves,
+            publicCvesFailed,
+          });
           const stored = await storeThreatGaugeSnapshot(kv, snapshot);
           const origin = (env.PUBLIC_ORIGIN || 'https://aiskimo.com').replace(/\/$/, '');
           const desired = [{ loc: `${origin}/threat-gauge`, hash: snapshot.hourKey }];
+          // Partial update: do not treat the rest of the sitemap queue as removed.
           const indexNow = await syncIndexNowQueue({
             kv,
             desired,
@@ -607,8 +615,8 @@ export default {
           return {
             ...stored,
             published: snapshot.totals.published,
-            newTools: snapshot.newTools.length,
-            advisories: snapshot.advisories.length,
+            newTools: snapshot.newToolsTotal ?? snapshot.newTools.length,
+            advisories: snapshot.advisoriesTotal ?? snapshot.advisories.length,
             publicCves: snapshot.publicCves.length,
             indexNow,
           };
@@ -771,6 +779,7 @@ export default {
         path === '/checked' ||
         path === '/threat-gauge' ||
         path === '/gauge' ||
+        Boolean(parseGaugeDayPath(path)) ||
         path.startsWith('/gauge/') ||
         path === '/check' ||
         (path.endsWith('.md') && !path.startsWith('/.well-known/')) ||
@@ -2519,8 +2528,8 @@ export default {
             const dayKeys = await listIndexableGaugeDayKeys(kv, { limit: 366 });
             const idx = dayKeys.indexOf(dayKey);
             if (idx >= 0) {
-              nextDay = dayKeys[idx - 1] ?? null;
-              prevDay = dayKeys[idx + 1] ?? null;
+              nextDay = dayKeys[idx - 1] ?? null; // newer
+              prevDay = dayKeys[idx + 1] ?? null; // older
             }
           }
           const body = renderThreatGaugePage(pub, snapshot, { dayKey, prevDay, nextDay });
