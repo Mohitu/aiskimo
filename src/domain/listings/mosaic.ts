@@ -78,7 +78,9 @@ export function mosaicLayoutForRank(rank: number, index: number): {
   const cols = mosaicColsAt(index);
   const rows: 1 | 2 = rank <= 3 ? 2 : 1;
   const size = mosaicSizeFromCols(cols, rows);
-  const compact = cols === 2 || (cols === 3 && rank > 12);
+  // Top-tier tiles keep their body copy even on a 2-col span; only lower
+  // ranks use the compact (no-description) chrome for small tracks.
+  const compact = (cols === 2 && rank > 3) || (cols === 3 && rank > 12);
   return { cols, rows, size, compact };
 }
 
