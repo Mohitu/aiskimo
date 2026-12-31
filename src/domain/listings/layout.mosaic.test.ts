@@ -67,11 +67,30 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toContain('score-badge');
     expect(html).toContain('band-green');
     expect(html).toContain('use-chips');
+    expect(html).toContain('use-chips-more');
     expect(html).toContain('hero-search-form');
     expect(html).toContain('grid-auto-flow: dense');
     expect(html).not.toContain('class="rrail"');
     expect(html).toContain('Top by security');
     expect(html).toMatch(/cols-\d/);
+    // Rich top tiles expose findings, coverage, dual scores, and a safety report link.
+    expect(html).toContain('mosaic-findings');
+    expect(html).toContain('mosaic-coverage');
+    expect(html).toContain('mosaic-subscores');
+    expect(html).toContain('View safety report');
+    expect(html).toContain('href="https://aiskimo.com/tools/alpha/safety"');
+    expect(html).toContain('Security &amp; Trust scores with evidence.');
+  });
+
+  it('compact empty-description tiles still show category + one use tag', () => {
+    const empty = scoredListing('blank', 'Blank Tool', 22, '', ['coding']);
+    const html = renderDirectory('https://aiskimo.com', [...listings, empty], {
+      page: 1,
+      total: listings.length + 1,
+    });
+    expect(html).toContain('Blank Tool');
+    expect(html).toMatch(/Blank Tool[\s\S]*?Coding tools/);
+    expect(html).toMatch(/Blank Tool[\s\S]*?Programming/);
   });
 
   it('home featured mosaic links to directory and exposes crawlable search', () => {

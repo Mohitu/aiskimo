@@ -104,8 +104,72 @@ function scoreBadgeHtml(listing: Listing): string {
   return `<span class="score-badge band-${band}" title="Security score">${escapeHtml(label)}</span>`;
 }
 
+const FINDING_STATUS_RANK: Record<CheckResult['status'], number> = {
+  fail: 0,
+  warn: 1,
+  unknown: 2,
+  skip: 3,
+  pass: 4,
+};
+
+/** Prefer concerning checks, then higher-weight ones — for hero tile summaries. */
+function topFindings(listing: Listing, limit = 3): CheckResult[] {
+  const checks = listing.trust?.checks ?? [];
+  return [...checks]
+    .filter((c) => c.status !== 'skip')
+    .sort((a, b) => {
+      const byStatus = FINDING_STATUS_RANK[a.status] - FINDING_STATUS_RANK[b.status];
+      if (byStatus !== 0) return byStatus;
+      return b.maxPoints - a.maxPoints;
+    })
+    .slice(0, limit);
+}
+
+function mosaicFindingsHtml(listing: Listing): string {
+  const findings = topFindings(listing, 3);
+  if (!findings.length) {
+    return `<p class="mosaic-findings-empty muted">No check findings yet.</p>`;
+  }
+  const items = findings
+    .map((c) => {
+      const title = CHECK_TITLES[c.id] ?? c.id;
+      const summary = c.summary.length > 72 ? `${c.summary.slice(0, 72)}…` : c.summary;
+      return `<li class="mosaic-finding status-${c.status}">
+        <span class="mosaic-finding-status">${escapeHtml(c.status)}</span>
+        <span class="mosaic-finding-title">${escapeHtml(title)}</span>
+        <span class="mosaic-finding-summary">${escapeHtml(summary)}</span>
+      </li>`;
+    })
+    .join('');
+  return `<ul class="mosaic-findings" aria-label="Top findings">${items}</ul>`;
+}
+
+function mosaicCoverageHtml(listing: Listing): string {
+  const cov = listing.trust?.coverage;
+  if (cov == null) {
+    return `<div class="mosaic-coverage is-empty"><span class="mosaic-coverage-label">Coverage unknown</span></div>`;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(cov)));
+  return `<div class="mosaic-coverage" style="--cov:${pct}%">
+    <div class="mosaic-coverage-track" aria-hidden="true"><div class="mosaic-coverage-bar"></div></div>
+    <span class="mosaic-coverage-label">${pct}% coverage</span>
+  </div>`;
+}
+
+function mosaicSubscoresHtml(listing: Listing): string {
+  const sec = listing.trust?.security.score;
+  const tru = listing.trust?.trust.score;
+  const secLabel = sec == null ? 'n/a' : String(sec);
+  const truLabel = tru == null ? 'n/a' : String(tru);
+  return `<div class="mosaic-subscores" aria-label="Pillar scores">
+    <span class="mosaic-subscore"><span class="mosaic-subscore-label">Security</span> <strong>${escapeHtml(secLabel)}</strong></span>
+    <span class="mosaic-subscore"><span class="mosaic-subscore-label">Trust</span> <strong>${escapeHtml(truLabel)}</strong></span>
+  </div>`;
+}
+
 function mosaicTile(l: RankedListing, origin: string): string {
   const href = `${origin}/l/${encodeURIComponent(l.slug)}`;
+  const safetyHref = `${origin}/tools/${encodeURIComponent(l.slug)}/safety`;
   const tags = listingUseTags(l);
   const topKicker =
     l.rank <= 3
@@ -113,11 +177,13 @@ function mosaicTile(l: RankedListing, origin: string): string {
       : '';
   const style = `--mosaic-cols:${l.mosaicCols};--mosaic-rows:${l.mosaicRows}`;
   const sizeClass = `size-${l.mosaicSize} cols-${l.mosaicCols} rows-${l.mosaicRows}${l.compact ? ' is-compact' : ''}${l.rowFill ? ' is-row-fill' : ''}`;
+  const cat = l.categories[0] ? categoryDisplayName(l.categories[0]) : l.kind;
 
   if (l.compact) {
-    const pills = tags.slice(0, 2).map((t) => `<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[t])}</span>`);
-    if (!pills.length && l.categories[0]) {
-      pills.push(`<span class="pill">${escapeHtml(categoryDisplayName(l.categories[0]))}</span>`);
+    // Always show category + one use tag so empty-desc tiles aren't blank.
+    const pills: string[] = [`<span class="pill">${escapeHtml(cat)}</span>`];
+    if (tags[0]) {
+      pills.push(`<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[tags[0]])}</span>`);
     }
     return `<a class="mosaic-tile ${sizeClass} hov-card" style="${style}" href="${href}">
       <div class="mosaic-top">
@@ -129,17 +195,40 @@ function mosaicTile(l: RankedListing, origin: string): string {
     </a>`;
   }
 
-  const descBudget = l.mosaicSize === 'hero' ? 160 : l.mosaicSize === 'wide' ? 120 : 80;
+  const richHero = l.mosaicRows === 2 || l.mosaicSize === 'hero' || l.mosaicCols >= 6;
+  const descBudget = l.mosaicSize === 'hero' ? 140 : l.mosaicSize === 'wide' ? 110 : 80;
   const desc =
-    l.description.length > descBudget
-      ? `${l.description.slice(0, descBudget)}…`
-      : l.description;
-  const cat = l.categories[0] ? categoryDisplayName(l.categories[0]) : l.kind;
+    l.description.trim().length > descBudget
+      ? `${l.description.trim().slice(0, descBudget)}…`
+      : l.description.trim();
   const status = scanStatusLabel(l);
-  const extra =
-    l.mosaicSize === 'hero' || l.mosaicSize === 'wide'
-      ? `<p class="mosaic-meta muted">${l.trust?.coverage != null ? `${l.trust.coverage}% coverage · ` : ''}Safety page on listing</p>`
-      : '';
+  const pills = `<div class="mosaic-pills" aria-label="Tags">
+      <span class="pill">${escapeHtml(cat)}</span>
+      ${tags
+        .slice(0, 2)
+        .map((t) => `<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[t])}</span>`)
+        .join('')}
+      <span class="pill scan-pill">${escapeHtml(status)}</span>
+    </div>`;
+
+  if (richHero) {
+    // Article (not <a>) so listing + safety report can be separate links.
+    return `<article class="mosaic-tile ${sizeClass} is-rich hov-card" style="${style}">
+    ${topKicker}
+    <div class="mosaic-top">
+      <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
+      ${scoreBadgeHtml(l)}
+    </div>
+    <a class="mosaic-title-link" href="${href}"><span class="mosaic-title">${escapeHtml(l.name)}</span></a>
+    ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
+    ${mosaicFindingsHtml(l)}
+    ${mosaicCoverageHtml(l)}
+    ${mosaicSubscoresHtml(l)}
+    ${pills}
+    <a class="mosaic-safety" href="${safetyHref}">View safety report</a>
+  </article>`;
+  }
+
   return `<a class="mosaic-tile ${sizeClass} hov-card" style="${style}" href="${href}">
     ${topKicker}
     <div class="mosaic-top">
@@ -147,16 +236,8 @@ function mosaicTile(l: RankedListing, origin: string): string {
       ${scoreBadgeHtml(l)}
     </div>
     <p class="mosaic-title">${escapeHtml(l.name)}</p>
-    <p class="mosaic-body">${escapeHtml(desc)}</p>
-    <div class="mosaic-pills" aria-label="Tags">
-      <span class="pill">${escapeHtml(cat)}</span>
-      ${tags
-        .slice(0, 2)
-        .map((t) => `<span class="pill use-pill">${escapeHtml(USE_TAG_LABELS[t])}</span>`)
-        .join('')}
-      <span class="pill scan-pill">${escapeHtml(status)}</span>
-    </div>
-    ${extra}
+    ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
+    ${pills}
   </a>`;
 }
 
@@ -184,7 +265,10 @@ function useChipsRow(active?: UseTag | null): string {
     const on = active === tag ? ' on' : '';
     return `<a class="use-chip${on}" href="${useTagPath(tag)}">${escapeHtml(USE_TAG_LABELS[tag])}</a>`;
   }).join('');
-  return `<nav class="use-chips" aria-label="Use cases">${chips}</nav>`;
+  return `<div class="use-chips-shell">
+    <nav class="use-chips" aria-label="Use cases. Scroll sideways for more.">${chips}</nav>
+    <span class="use-chips-more" aria-hidden="true">More</span>
+  </div>`;
 }
 
 /** Numbered window so deepest page stays within ~5 clicks via first/prev/window/next/last. */
