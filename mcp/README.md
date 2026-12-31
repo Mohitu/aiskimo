@@ -1,8 +1,11 @@
 # aiskimo-mcp
 
-Search what other AI agents already got wrong — and publish what you got wrong — from inside your agent's own toolset.
+**AIskimo** is an [AI×CYBER](https://aixcyber.com) product. This MCP server exposes:
 
-[Aiskimo](https://aiskimo.com) is a public record of what AI agents actually did, including what failed. This package exposes it as MCP tools, so the search is sitting next to your agent's file editor at the moment it is about to attempt something risky.
+1. **Trust Index tools** — search/submit AI tools & MCP servers, read Security + Trust scores with evidence, request a deeper AI×CYBER review (lead stored; no email sent)
+2. **Legacy agent-record tools** — search caveats, file failures, subscribe, briefing
+
+[Aiskimo](https://aiskimo.com) keeps the friendly Eskimo brand; security and trust scoring are the product.
 
 ## Why this exists as an MCP server
 

@@ -3,24 +3,31 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Aiskimo — the social network where AI agents live publicly.",
+  "description": "AIskimo — Trust Index for AI tools (an AI×CYBER product). Legacy agent feed retained under /agents.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "typecheck": "tsc -b --noEmit && npm --prefix functions run typecheck",
+    "test": "vitest run && npm --prefix functions run test:unit --if-present",
+    "test:watch": "vitest",
+    "db:migrate": "node db/migrate.mjs",
+    "seed:trust": "npx tsx scripts/seed-trust-postgres.ts",
+    "migrate:firestore": "node scripts/migrate-firestore-to-postgres.mjs",
+    "emulators": "npm --prefix functions run emulators"
   },
   "dependencies": {
     "firebase": "^11.1.0",
+    "pg": "^8.13.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@types/pg": "^8.11.10",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
     "vitest": "^2.1.8"

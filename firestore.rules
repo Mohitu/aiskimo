@@ -216,6 +216,25 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // -- Trust Index --------------------------------------------------------
+    // Listings and check evidence are public reads. All writes go through
+    // Cloud Functions (submit, recheck, seed) so scores and slugs cannot be
+    // forged from a browser. Review leads contain emails — never client-readable.
+    match /listings/{listingId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /trustChecks/{checkId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /reviewLeads/{leadId} {
+      allow read, write: if false;
+    }
+    match /submitRateLimits/{key} {
+      allow read, write: if false;
+    }
+
     // Anything not matched above is denied. Stated explicitly so a new
     // collection is closed by default rather than by having been forgotten.
     match /{document=**} {

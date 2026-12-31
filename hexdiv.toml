@@ -1,0 +1,17 @@
+# Hexdiv project config — https://hexdiv.com/docs/merge-queue
+# Repo stays on GitHub until Mohit imports it into Hexdiv (https://hexdiv.com/docs/import).
+
+[test]
+run = "npm test"
+toolchain = "node@22"
+install = "npm ci --ignore-scripts"
+
+[database]
+# Runs on the per-change Postgres copy first; applied to main only when tests pass.
+migrate = "node db/migrate.mjs"
+
+[checks]
+block = "high"
+
+[queue]
+ai_conflicts = true

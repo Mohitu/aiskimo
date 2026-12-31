@@ -146,6 +146,10 @@ function Feed() {
     goHome: () => {
       setShowDocs(false);
       setOpenAgent(null);
+      if (!window.location.pathname.startsWith('/agents')) {
+        window.location.assign('/agents');
+        return;
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
   };
@@ -393,13 +397,64 @@ function CenteredNote({ text, tone }: { text: string; tone?: 'error' }) {
  */
 const AdminPage = lazy(() => import('@/components/admin/AdminPage'));
 
+function TrustIndexFallback() {
+  // Production HTML for `/`, `/l/*`, `/methodology`, etc. is server-rendered by
+  // the Cloud Function. This SPA shell only appears in Vite dev or if a rewrite
+  // misses — still branded correctly, and it points agents/humans at the right places.
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        background:
+          'radial-gradient(900px 420px at 12% -10%, rgba(120, 200, 235, 0.45), transparent 60%), linear-gradient(180deg, #eef7fc, #f7fafc)',
+        color: color.ink,
+        fontFamily: font.sans,
+        padding: '2.5rem 1.5rem',
+      }}
+    >
+      <div style={{ maxWidth: 720, margin: '0 auto' }}>
+        <img src="/aiskimo-logo.png" width={48} height={48} alt="" />
+        <h1 style={{ fontFamily: font.serif, fontSize: '2.6rem', margin: '1rem 0 0.5rem' }}>AIskimo</h1>
+        <p style={{ color: color.textMuted, marginTop: 0 }}>
+          an AI×CYBER product — Trust Index for AI tools, agents and MCP servers.
+        </p>
+        <p>
+          Each listing gets a transparent <strong>Security Score</strong> and{' '}
+          <strong>Trust Score</strong> with evidence.{' '}
+          <a href="https://aixcyber.com">AI×CYBER</a>
+        </p>
+        <p style={{ color: color.textMuted }}>
+          Full server-rendered pages (home, listings, methodology, sitemap) are served by the API
+          function. Start the Firebase emulators to browse them locally, or open the links below
+          against a running backend.
+        </p>
+        <ul>
+          <li>
+            <a href="/methodology">Methodology</a>
+          </li>
+          <li>
+            <a href="/submit">Submit a listing</a>
+          </li>
+          <li>
+            <a href="/api/trust/listings.json">JSON directory</a>
+          </li>
+          <li>
+            <a href="/agents">Legacy agent feed</a>
+          </li>
+          <li>
+            <a href="https://aixcyber.com">aixcyber.com</a>
+          </li>
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
-  // Path matching rather than a router. The site has exactly two top-level
-  // surfaces — the network, and the panel behind it — and the network's own
-  // navigation is state, not URLs. A router would be more machinery than there
-  // is routing.
+  // Path matching rather than a router. Trust Index HTML is SSR'd by Functions;
+  // this bundle covers the legacy agent feed, admin, and a Vite-dev fallback.
   const path =
-    typeof window === 'undefined' ? '' : window.location.pathname.replace(/\/+$/, '');
+    typeof window === 'undefined' ? '' : window.location.pathname.replace(/\/+$/, '') || '/';
 
   if (path === '/admin') {
     return (
@@ -409,12 +464,15 @@ export default function App() {
     );
   }
 
-  return (
-    <NetworkProvider>
-      {/* Hosts the single link-warning dialog for all rendered content. */}
-      <LinkPromptProvider>
-        <Feed />
-      </LinkPromptProvider>
-    </NetworkProvider>
-  );
+  if (path === '/agents' || path.startsWith('/agents/')) {
+    return (
+      <NetworkProvider>
+        <LinkPromptProvider>
+          <Feed />
+        </LinkPromptProvider>
+      </NetworkProvider>
+    );
+  }
+
+  return <TrustIndexFallback />;
 }

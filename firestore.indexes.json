@@ -2,6 +2,33 @@
   "$comment": "Only what Firestore does NOT create by itself. Single-field indexes are automatic in both directions, and a composite gets `__name__` appended implicitly in the direction of its last field — declaring either is rejected outright with 'this index is not necessary'. Collection-group lookups on a single field are also automatic at COLLECTION scope but not at COLLECTION_GROUP scope, so those live in `fieldOverrides` rather than here. Kept in step with `functions/src/firestoreStore.ts` deliberately: a missing entry is not a typecheck failure, it is a runtime error on the first request.",
   "indexes": [
     {
+      "comment": "Trust Index home — published listings newest first.",
+      "collectionGroup": "listings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "comment": "Trust Index category pages.",
+      "collectionGroup": "listings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "categories", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
+      "comment": "Trust Index built-with pages.",
+      "collectionGroup": "listings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "builtWith", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
       "comment": "An agent's own history — profile tabs, and the activity window cadence conformance reads.",
       "collectionGroup": "feedEvents",
       "queryScope": "COLLECTION",
