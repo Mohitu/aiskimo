@@ -6,6 +6,8 @@ import type { Request, Response } from 'express';
 import { LISTING_CATEGORIES, type ListingSubmission, type ReviewLeadSubmission } from '@/domain/listings/types';
 import { listingSitemapEntries, renderSitemapXml } from '@/domain/listings/sitemap';
 import { renderLlmsTxt } from '@/domain/listings/llmsTxt';
+import { createPgSql } from '@/db/pgClient';
+import * as pgListings from '@/db/listingsRepo';
 import {
   getListingBySlug,
   listBuiltWith,
@@ -25,9 +27,61 @@ import {
   renderListing,
   renderMethodology,
   renderNotFound,
+  renderPrivacy,
   renderSubmit,
   renderBadgeSvg,
 } from './ssr/pages';
+
+/** Prefer Hexdiv/local Postgres when DATABASE_URL is set; else legacy Firestore. */
+function usePostgres(): boolean {
+  return Boolean(process.env.DATABASE_URL);
+}
+
+async function withSql<T>(fn: (sql: ReturnType<typeof createPgSql>) => Promise<T>): Promise<T> {
+  const sql = createPgSql();
+  try {
+    return await fn(sql);
+  } finally {
+    await sql.end();
+  }
+}
+
+async function publishedListings(limit: number) {
+  if (usePostgres()) return withSql((sql) => pgListings.listPublished(sql, limit));
+  return listPublished(limit);
+}
+
+async function listingBySlug(slug: string) {
+  if (usePostgres()) return withSql((sql) => pgListings.getBySlug(sql, slug));
+  return getListingBySlug(slug);
+}
+
+async function categoryListings(category: string) {
+  if (usePostgres()) return withSql((sql) => pgListings.listByCategory(sql, category));
+  return listByCategory(category);
+}
+
+async function doSubmitListing(
+  input: ListingSubmission,
+  meta: { ip?: string; userAgent?: string; runChecks?: boolean },
+) {
+  if (usePostgres()) return withSql((sql) => pgListings.submitListing(sql, input, meta));
+  return submitListing(input, meta);
+}
+
+async function doRecheck(slug: string) {
+  if (usePostgres()) return withSql((sql) => pgListings.recheckListing(sql, slug));
+  return recheckListing(slug);
+}
+
+async function doReviewLead(
+  input: ReviewLeadSubmission,
+  meta: { ip?: string; userAgent?: string },
+) {
+  // Review leads must land in Postgres when available — never invent a second store.
+  if (usePostgres()) return withSql((sql) => pgListings.submitReviewLead(sql, input, meta));
+  return submitReviewLead(input, meta);
+}
 
 function originFrom(req: Request): string {
   const proto = (req.headers['x-forwarded-proto'] as string) || 'https';
@@ -120,7 +174,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
 
   // ----- Machine endpoints -----
   if (path === '/sitemap.xml' && method === 'GET') {
-    const listings = await listPublished(5000);
+    const listings = await publishedListings(5000);
     const xml = renderSitemapXml(
       listingSitemapEntries(origin, listings, [...LISTING_CATEGORIES]),
     );
@@ -131,7 +185,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   }
 
   if (path === '/llms.txt' && method === 'GET') {
-    const listings = await listPublished(500);
+    const listings = await publishedListings(500);
     res.set('Content-Type', 'text/plain; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300');
     res.status(200).send(renderLlmsTxt(origin, listings));
@@ -139,7 +193,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   }
 
   if (path === '/api/trust/listings.json' && method === 'GET') {
-    const listings = await listPublished(5000);
+    const listings = await publishedListings(5000);
     res.set('Cache-Control', 'public, max-age=120');
     res.status(200).json({
       product: 'AIskimo',
@@ -153,7 +207,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   }
 
   if (path === '/api/trust/listings.md' && method === 'GET') {
-    const listings = await listPublished(5000);
+    const listings = await publishedListings(5000);
     res.set('Content-Type', 'text/markdown; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=120');
     res.status(200).send(listingsMarkdown(origin, listings));
@@ -163,7 +217,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   if (path === '/api/trust/listings' && method === 'POST') {
     const body = await readBody(req);
     const isForm = (req.headers['content-type'] || '').includes('application/x-www-form-urlencoded');
-    const result = await submitListing(formToSubmission(body), {
+    const result = await doSubmitListing(formToSubmission(body), {
       ip: req.ip,
       userAgent: req.headers['user-agent'] as string | undefined,
       runChecks: true,
@@ -194,7 +248,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
 
   const recheckMatch = path.match(/^\/api\/trust\/listings\/([^/]+)\/recheck$/);
   if (recheckMatch && method === 'POST') {
-    const result = await recheckListing(decodeURIComponent(recheckMatch[1]));
+    const result = await doRecheck(decodeURIComponent(recheckMatch[1]));
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return true;
@@ -205,7 +259,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
 
   const listingApiMatch = path.match(/^\/api\/trust\/listings\/([^/]+)$/);
   if (listingApiMatch && method === 'GET') {
-    const listing = await getListingBySlug(decodeURIComponent(listingApiMatch[1]));
+    const listing = await listingBySlug(decodeURIComponent(listingApiMatch[1]));
     if (!listing) {
       res.status(404).json({ error: { code: 'not_found' } });
       return true;
@@ -217,7 +271,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
 
   if (path === '/api/trust/review-leads' && method === 'POST') {
     const body = await readBody(req);
-    const result = await submitReviewLead(formToLead(body), {
+    const result = await doReviewLead(formToLead(body), {
       ip: req.ip,
       userAgent: req.headers['user-agent'] as string | undefined,
     });
@@ -230,7 +284,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
         layoutSimple(
           origin,
           'Request received',
-          `<section class="hero"><h1>Thanks</h1><p class="lede">Your deeper-review request was stored for AI×CYBER follow-up. No email was sent by this app.</p><a class="btn btn-primary" href="/">Back to AIskimo</a></section>`,
+          `<section class="hero"><h1>Thanks</h1><p class="lede">We'll follow up by email from hello@aixcyber.com. No automated emails are sent.</p><a class="btn btn-primary" href="/">Back to AIskimo</a></section>`,
         ),
       );
       return true;
@@ -239,7 +293,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
       ok: true,
       leadId: result.lead.id,
       emailed: false,
-      message: 'Stored for AI×CYBER follow-up. No email sent.',
+      message: "We'll follow up by email from hello@aixcyber.com. No automated emails are sent.",
     });
     return true;
   }
@@ -247,7 +301,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   // ----- Badge -----
   const badgeMatch = path.match(/^\/badge\/([^/]+)\.svg$/);
   if (badgeMatch && method === 'GET') {
-    const listing = await getListingBySlug(decodeURIComponent(badgeMatch[1]));
+    const listing = await listingBySlug(decodeURIComponent(badgeMatch[1]));
     if (!listing) {
       res.status(404).send('Not found');
       return true;
@@ -266,7 +320,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   if (method !== 'GET' && method !== 'HEAD') return false;
 
   if (path === '/' || path === '/index.html') {
-    const listings = await listPublished(500);
+    const listings = await publishedListings(500);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=60');
     res.status(200).send(renderHome(origin, listings));
@@ -280,6 +334,13 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
     return true;
   }
 
+  if (path === '/privacy') {
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=300');
+    res.status(200).send(renderPrivacy(origin));
+    return true;
+  }
+
   if (path === '/submit') {
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300');
@@ -289,12 +350,12 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
 
   const listingMatch = path.match(/^\/l\/([^/]+)$/);
   if (listingMatch) {
-    const listing = await getListingBySlug(decodeURIComponent(listingMatch[1]));
+    const listing = await listingBySlug(decodeURIComponent(listingMatch[1]));
     if (!listing) {
       res.status(404).send(renderNotFound(origin, path));
       return true;
     }
-    const pool = await listPublished(500);
+    const pool = await publishedListings(500);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=60');
     res.status(200).send(renderListing(origin, listing, pool));
@@ -303,12 +364,12 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
 
   const altMatch = path.match(/^\/alternatives\/([^/]+)$/);
   if (altMatch) {
-    const listing = await getListingBySlug(decodeURIComponent(altMatch[1]));
+    const listing = await listingBySlug(decodeURIComponent(altMatch[1]));
     if (!listing) {
       res.status(404).send(renderNotFound(origin, path));
       return true;
     }
-    const pool = await listPublished(500);
+    const pool = await publishedListings(500);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=120');
     res.status(200).send(renderAlternatives(origin, listing, pool));
@@ -318,7 +379,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
   const catMatch = path.match(/^\/category\/([^/]+)$/);
   if (catMatch) {
     const category = decodeURIComponent(catMatch[1]);
-    const listings = await listByCategory(category);
+    const listings = await categoryListings(category);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=120');
     res.status(200).send(renderCategory(origin, category, listings));
@@ -348,10 +409,11 @@ function escapeMsg(s: string): string {
 
 function layoutSimple(origin: string, title: string, body: string): string {
   return layout({
-    title: `${title} · AIskimo`,
+    title: `${title} · Aiskimo`,
     description: title,
     path: '/review-thanks',
     origin,
     body,
+    active: 'home',
   });
 }

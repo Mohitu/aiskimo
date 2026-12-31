@@ -33,7 +33,7 @@ function sampleListing(): Listing {
     id: 'lst_1',
     slug: 'demo-tool',
     name: 'Demo Tool',
-    description: 'A demonstration listing used in SSR unit tests for AIskimo.',
+    description: 'A demonstration listing used in SSR unit tests for Aiskimo.',
     url: 'https://demo.example',
     kind: 'tool',
     categories: ['saas', 'security'],
@@ -48,7 +48,7 @@ function sampleListing(): Listing {
 }
 
 describe('SSR pages (existing Aiskimo look)', () => {
-  it('uses Instrument stack and existing navy/surface language', () => {
+  it('reuses SPA chrome: Instrument stack, AppHeader, left rail, tokens', () => {
     const html = renderHome('https://aiskimo.com', [sampleListing()]);
     expect(html).toContain('Instrument Sans');
     expect(html).toContain('Instrument Serif');
@@ -56,8 +56,15 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('#F4F7FA');
     expect(html).toContain('Aiskimo');
     expect(html).toContain('AI×CYBER');
+    expect(html).toContain('mix-blend-mode: multiply');
+    expect(html).toContain('Submit a listing');
+    expect(html).toContain('>Home<');
+    expect(html).toContain('>Docs<');
+    expect(html).toContain('class="feed-card');
+    expect(html).toContain('class="mast"');
     expect(html).not.toContain('Fraunces');
     expect(html).not.toContain('IBM Plex');
+    expect(html).not.toContain('radial-gradient');
   });
 
   it('listing page shows dual scores and deeper-review CTA', () => {
@@ -67,12 +74,24 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('Trust breakdown');
     expect(html).toContain('Request a deeper security review');
     expect(html).toContain('/methodology');
+    expect(html).toContain('hello@aixcyber.com');
   });
 
   it('methodology and badge keep product credit', () => {
     expect(renderMethodology('https://aiskimo.com')).toContain('aixcyber.com');
+    expect(renderMethodology('https://aiskimo.com')).toContain('hello@aixcyber.com');
     const svg = renderBadgeSvg(sampleListing());
     expect(svg).toContain('Security checked by');
     expect(svg).toContain('AI×CYBER');
+  });
+
+  it('SSR paints scores fully visible without fade-in animation', () => {
+    const html = renderHome('https://aiskimo.com', [sampleListing()]);
+    expect(html).toContain('aiskimo-logo.png');
+    expect(html).not.toContain('fadeInCard');
+    expect(html).not.toMatch(/animation\s*:\s*fadeInCard/);
+    expect(html).toContain('hello@aixcyber.com');
+    expect(html).not.toContain('Firestore');
+    expect(html).toContain("We'll follow up by email from");
   });
 });

@@ -143,5 +143,6 @@ export const METHODOLOGY = {
     'Guarantees — a high score is not insurance',
   ],
   deeperReview:
-    'Need more than automation? AI×CYBER offers deeper security reviews for vendors and buyers. Request one from any listing page — we store the lead for follow-up (no automated emails from this app).',
+    'Need more than automation? AI×CYBER offers deeper security reviews for vendors and buyers. Request one from any listing page — we follow up by email from hello@aixcyber.com. No automated emails are sent.',
+  contactEmail: 'hello@aixcyber.com',
 };

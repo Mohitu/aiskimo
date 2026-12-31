@@ -17,7 +17,7 @@ workers_dev = true
 directory = "../dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/", "/l/*", "/category/*", "/alternatives/*", "/built-with/*", "/methodology", "/submit", "/sitemap.xml", "/llms.txt", "/badge/*", "/api/trust/*", "/robots.txt"]
+run_worker_first = ["/", "/l/*", "/category/*", "/alternatives/*", "/built-with/*", "/methodology", "/privacy", "/submit", "/sitemap.xml", "/llms.txt", "/badge/*", "/api/trust/*", "/robots.txt"]
 
 [vars]
 PUBLIC_ORIGIN = "https://aiskimo.com"

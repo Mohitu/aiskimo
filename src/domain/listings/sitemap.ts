@@ -19,6 +19,8 @@ export function listingSitemapEntries(
   const base = origin.replace(/\/$/, '');
   const urls: SitemapUrl[] = [
     { loc: `${base}/`, changefreq: 'daily', priority: '1.0' },
+    { loc: `${base}/methodology`, changefreq: 'monthly', priority: '0.8' },
+    { loc: `${base}/privacy`, changefreq: 'yearly', priority: '0.3' },
     { loc: `${base}/submit`, changefreq: 'monthly', priority: '0.6' },
     { loc: `${base}/agents`, changefreq: 'daily', priority: '0.4' },
   ];

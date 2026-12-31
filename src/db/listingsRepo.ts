@@ -347,10 +347,15 @@ export async function upsertSeedListing(
   input: ListingSubmission & { slug?: string },
   opts: { runChecks: boolean },
 ): Promise<Listing> {
-  const slug = input.slug || nextSlug(input.name, await takenSlugs(sql));
-  const existing = await sql.query<ListingRow>('SELECT * FROM listings WHERE slug = $1 LIMIT 1', [
-    slug,
+  // Prefer match by URL so re-seeds and registry duplicates don't trip listings_url_unique.
+  const byUrl = await sql.query<ListingRow>('SELECT * FROM listings WHERE url = $1 LIMIT 1', [
+    input.url,
   ]);
+  const slug =
+    byUrl.rows[0]?.slug || input.slug || nextSlug(input.name, await takenSlugs(sql));
+  const existing = byUrl.rows[0]
+    ? byUrl
+    : await sql.query<ListingRow>('SELECT * FROM listings WHERE slug = $1 LIMIT 1', [slug]);
 
   let listing: Listing;
   if (existing.rows[0]) {

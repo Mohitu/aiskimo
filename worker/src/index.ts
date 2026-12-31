@@ -32,6 +32,7 @@ import {
   renderListing,
   renderMethodology,
   renderNotFound,
+  renderPrivacy,
   renderSubmit,
 } from '../../src/ssr/pages';
 
@@ -171,6 +172,7 @@ export default {
         path.startsWith('/api/trust') ||
         path === '/' ||
         path === '/methodology' ||
+        path === '/privacy' ||
         path === '/submit' ||
         path === '/sitemap.xml' ||
         path === '/llms.txt' ||
@@ -299,6 +301,7 @@ export default {
       if (method === 'GET' || method === 'HEAD') {
         if (path === '/') return html(renderHome(pub, await listPublished(sql!, 500)));
         if (path === '/methodology') return html(renderMethodology(pub), 200, 300);
+        if (path === '/privacy') return html(renderPrivacy(pub), 200, 300);
         if (path === '/submit') return html(renderSubmit(pub), 200, 300);
 
         const listingMatch = path.match(/^\/l\/([^/]+)$/);

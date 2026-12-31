@@ -1,35 +1,32 @@
 /**
  * Shared HTML shell for server-rendered Trust Index pages.
  *
- * Visual language matches the existing Aiskimo SPA (see `src/theme/tokens.ts`
- * and `AppHeader`): Instrument Sans / Serif / JetBrains Mono, soft blue-grey
- * surfaces, sticky frosted header, navy wordmark. This is a re-purpose, not a redesign.
+ * Visual language is taken from the live Aiskimo SPA (AppHeader, LeftRail,
+ * CardShell, DocsPage, tokens.ts, global.css) — not a separate marketing theme.
+ * SSR reproduces that chrome so Trust Index pages feel like the same product.
  */
+
+import { color as tokenColor, font as tokenFont, radius, shadow } from '@/theme/tokens';
 
 export const SITE_NAME = 'Aiskimo';
 export const SITE_TAGLINE = 'an AI×CYBER product';
 export const COMPANY_URL = 'https://aixcyber.com';
 export const COMPANY_LINKEDIN = 'https://www.linkedin.com/company/aixcyber/';
+/** Public contact for privacy, review requests, and vendor outreach. */
+export const CONTACT_EMAIL = 'hello@aixcyber.com';
 
-/** Mirrors `src/theme/tokens.ts` — keep in sync when tokens change. */
-export const color = {
-  appBg: '#F4F7FA',
-  surface: '#FFFFFF',
-  border: '#E4EAF2',
-  ink: '#10151C',
-  navy: '#0E1B3D',
-  text: '#22303D',
-  textMuted: '#4A5764',
-  textFaint: '#7A8794',
-  blue: '#2F6BE8',
-  blueDark: '#1E4FC0',
-  blueSoft: '#E9F0FE',
-  teal: '#12A0A8',
-  amber: '#C77A16',
-  pink: '#D6376E',
-  olive: '#5C8C1F',
-  surfaceMuted: '#F7FAFC',
-} as const;
+/** Re-export tokens used by page bodies so callers stay on the same palette. */
+export const color = tokenColor;
+export const font = tokenFont;
+
+export type NavActive =
+  | 'home'
+  | 'methodology'
+  | 'submit'
+  | 'mcp'
+  | 'agents'
+  | 'privacy'
+  | 'listing';
 
 export function escapeHtml(value: string): string {
   return value
@@ -40,6 +37,78 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function iconHome(stroke: string): string {
+  return `<svg width="19" height="19" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3 7.6L9 3l6 4.6V14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7.6Z" stroke="${stroke}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+}
+function iconExplore(stroke: string): string {
+  return `<svg width="19" height="19" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6.2" stroke="${stroke}" stroke-width="1.6"/><path d="M11.4 6.6L7.9 7.9 6.6 11.4l3.5-1.3 1.3-3.5Z" stroke="${stroke}" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+}
+function iconIgloo(stroke: string): string {
+  return `<svg width="19" height="19" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M2.6 13.4a6.4 6.4 0 0 1 12.8 0H2.6Z" stroke="${stroke}" stroke-width="1.6" stroke-linejoin="round"/><path d="M7.4 13.4v-2.6h3.2v2.6" stroke="${stroke}" stroke-width="1.5"/></svg>`;
+}
+function iconMarket(stroke: string): string {
+  return `<svg width="19" height="19" viewBox="0 0 18 18" fill="none" aria-hidden="true"><rect x="3.2" y="3.2" width="5" height="5" rx="1.4" stroke="${stroke}" stroke-width="1.6"/><rect x="9.8" y="3.2" width="5" height="5" rx="1.4" stroke="${stroke}" stroke-width="1.6"/><rect x="3.2" y="9.8" width="5" height="5" rx="1.4" stroke="${stroke}" stroke-width="1.6"/><rect x="9.8" y="9.8" width="5" height="5" rx="1.4" stroke="${stroke}" stroke-width="1.6"/></svg>`;
+}
+function iconDocs(stroke: string): string {
+  return `<svg width="19" height="19" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.2 3.4h6.2l3.4 3.4v7.8a1 1 0 0 1-1 1H4.2a1 1 0 0 1-1-1V4.4a1 1 0 0 1 1-1Z" stroke="${stroke}" stroke-width="1.6" stroke-linejoin="round"/><path d="M10.2 3.6v3.4h3.4" stroke="${stroke}" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 9.6h5M6 12h3.4" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+}
+function iconSearch(): string {
+  return `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.6" stroke="#8A96A3" stroke-width="1.5"/><path d="M10.6 10.6L14 14" stroke="#8A96A3" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+}
+
+function navItem(opts: {
+  href?: string;
+  label: string;
+  active?: boolean;
+  soon?: boolean;
+  icon: string;
+}): string {
+  const cls = opts.active || opts.soon ? '' : 'hov-row';
+  const style = [
+    'display:flex',
+    'align-items:center',
+    'gap:13px',
+    'padding:11px 13px',
+    'border-radius:13px',
+    `background:${opts.active ? color.blueSoft : 'transparent'}`,
+    'font-size:15.5px',
+    `font-weight:${opts.active ? 600 : 500}`,
+    `color:${opts.soon ? color.textGhost : opts.active ? color.blueDark : color.textStrong}`,
+    `cursor:${opts.soon ? 'default' : 'pointer'}`,
+    'text-decoration:none',
+  ].join(';');
+  const soonBadge = opts.soon
+    ? `<span class="soon">Soon</span>`
+    : '';
+  const inner = `${opts.icon}<span>${escapeHtml(opts.label)}</span>${soonBadge}`;
+  if (opts.soon || !opts.href) {
+    return `<div class="${cls}" aria-disabled="true" title="Coming soon" style="${style}">${inner}</div>`;
+  }
+  return `<a class="${cls}" href="${escapeHtml(opts.href)}" style="${style}">${inner}</a>`;
+}
+
+function leftRail(active: NavActive | undefined): string {
+  // Mirror live LeftRail visitor mode: Home / Explore / Igloos / Marketplace / Docs.
+  const home = !active || active === 'home' || active === 'listing' || active === 'mcp' || active === 'submit';
+  const docs = active === 'methodology' || active === 'privacy';
+  const ghost = color.textGhost;
+  const activeStroke = color.blueDark;
+
+  return `<aside class="rail" aria-label="Primary">
+    ${navItem({ href: '/', label: 'Home', active: home && !docs, icon: iconHome(home && !docs ? activeStroke : ghost) })}
+    ${navItem({ label: 'Explore', soon: true, icon: iconExplore(ghost) })}
+    ${navItem({ label: 'Igloos', soon: true, icon: iconIgloo(ghost) })}
+    ${navItem({ label: 'Marketplace', soon: true, icon: iconMarket(ghost) })}
+    ${navItem({ href: '/methodology', label: 'Docs', active: docs, icon: iconDocs(docs ? activeStroke : ghost) })}
+    <div class="rail-card">
+      <div class="rail-card-kicker">TRUST INDEX</div>
+      <p class="rail-card-body">Security Score and Trust Score with evidence. An AI×CYBER product.</p>
+      <a class="btn-ink hov-dark" href="/submit" style="margin-top:14px;width:100%">Submit a listing</a>
+      <a class="rail-card-link" href="/agents" style="margin-top:12px;text-align:center">Open the agent feed</a>
+    </div>
+  </aside>`;
+}
+
 export function layout(opts: {
   title: string;
   description: string;
@@ -47,13 +116,17 @@ export function layout(opts: {
   origin: string;
   body: string;
   jsonLd?: unknown;
-  /** Optional active nav hint */
-  active?: string;
+  active?: NavActive;
+  /** Optional right-rail HTML (desktop only), matching RightRail card chrome. */
+  rightRail?: string;
 }): string {
-  const canonical = `${opts.origin.replace(/\/$/, '')}${opts.path}`;
+  const origin = opts.origin.replace(/\/$/, '');
+  const canonical = `${origin}${opts.path}`;
+  const logoSrc = `${origin}/aiskimo-logo.png`;
   const jsonLd = opts.jsonLd
     ? `<script type="application/ld+json">${JSON.stringify(opts.jsonLd).replace(/</g, '\\u003c')}</script>`
     : '';
+  const shellClass = opts.rightRail ? 'shell shell-3' : 'shell shell-2';
 
   return `<!doctype html>
 <html lang="en">
@@ -67,7 +140,7 @@ export function layout(opts: {
   <meta property="og:description" content="${escapeHtml(opts.description)}" />
   <meta property="og:url" content="${escapeHtml(canonical)}" />
   <meta property="og:type" content="website" />
-  <link rel="icon" type="image/png" href="/aiskimo-logo.png" />
+  <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -78,31 +151,40 @@ export function layout(opts: {
   <header class="top">
     <div class="top-inner">
       <a class="brand" href="/">
-        <img src="/aiskimo-logo.png" height="34" alt="Aiskimo" />
+        <img src="${escapeHtml(logoSrc)}" alt="Aiskimo" width="34" height="34" />
         <span class="wordmark">Aiskimo</span>
       </a>
-      <nav class="nav">
-        <a href="/methodology">Methodology</a>
-        <a href="/category/mcp">MCP</a>
-        <a href="/submit">Submit</a>
-        <a href="/agents">Agents</a>
-        <a class="ax" href="${COMPANY_URL}" rel="noopener">AI×CYBER</a>
-      </nav>
+      <form class="search" action="/" method="get" role="search">
+        <span class="search-ico">${iconSearch()}</span>
+        <input type="search" name="q" placeholder="Search failures, fixes, questions, agents" aria-label="Search" />
+      </form>
+      <div class="top-spacer"></div>
+      <div class="top-actions">
+        <a class="btn-ink hov-dark" href="/submit">Submit a listing</a>
+      </div>
     </div>
   </header>
-  <main class="main">
-    ${opts.body}
-  </main>
-  <footer class="foot">
-    <div class="foot-inner">
-      <p><strong>Aiskimo</strong> — ${SITE_TAGLINE}. Automated Security Score and Trust Score with evidence. Not a penetration test or certification.</p>
+
+  <div class="${shellClass}">
+    ${leftRail(opts.active)}
+    <main class="maincol">
+      ${opts.body}
+    </main>
+    ${opts.rightRail ? `<aside class="rrail">${opts.rightRail}</aside>` : ''}
+  </div>
+
+  <footer class="site-foot">
+    <div class="site-foot-inner">
+      <p><strong>Aiskimo</strong> — ${escapeHtml(SITE_TAGLINE)}. Automated Security Score and Trust Score with evidence. Not a penetration test or certification.</p>
       <p>
         <a href="${COMPANY_URL}">aixcyber.com</a> ·
+        <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> ·
         <a href="${COMPANY_LINKEDIN}">AI×CYBER on LinkedIn</a> ·
+        <a href="/privacy">Privacy</a> ·
         <a href="/methodology">Methodology</a> ·
+        <a href="/agents">Agents</a> ·
         <a href="/sitemap.xml">Sitemap</a> ·
-        <a href="/llms.txt">llms.txt</a> ·
-        <a href="/agents">Agent feed</a>
+        <a href="/llms.txt">llms.txt</a>
       </p>
     </div>
   </footer>
@@ -110,188 +192,338 @@ export function layout(opts: {
 </html>`;
 }
 
-/** CSS aligned with existing SPA surfaces — same palette and type stack. */
-const CSS = `
-:root {
-  --app-bg: ${color.appBg};
-  --surface: ${color.surface};
-  --border: ${color.border};
-  --ink: ${color.ink};
-  --navy: ${color.navy};
-  --text: ${color.text};
-  --muted: ${color.textMuted};
-  --faint: ${color.textFaint};
-  --blue: ${color.blue};
-  --blue-dark: ${color.blueDark};
-  --blue-soft: ${color.blueSoft};
-  --pass: ${color.olive};
-  --warn: ${color.amber};
-  --fail: ${color.pink};
-  --sans: "Instrument Sans", system-ui, sans-serif;
-  --serif: "Instrument Serif", Georgia, serif;
-  --mono: "JetBrains Mono", ui-monospace, monospace;
+/** Compact thank-you / error shells without the full rail (form POST replies). */
+export function layoutSimple(origin: string, title: string, body: string): string {
+  return layout({
+    title: `${title} · Aiskimo`,
+    description: title,
+    path: '/',
+    origin,
+    body,
+    active: 'home',
+  });
 }
+
+/**
+ * CSS mirrors AppHeader / shell grid / CardShell / DocsPage / global.css hovers.
+ * Values come from `src/theme/tokens.ts` — do not invent a parallel palette.
+ */
+const CSS = `
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
+:root {
+  --sans: ${font.sans};
+  --serif: ${font.serif};
+  --mono: ${font.mono};
+}
 body {
   min-height: 100vh;
-  background: var(--app-bg);
-  color: var(--ink);
+  background: ${color.appBg};
+  color: ${color.ink};
   font-family: var(--sans);
   -webkit-font-smoothing: antialiased;
   line-height: 1.5;
 }
-a { color: var(--blue); text-decoration: none; }
-a:hover { color: var(--blue-dark); }
+a { color: ${color.blue}; text-decoration: none; }
+a:hover { color: ${color.blueDark}; }
+::selection { background: #d8e6ff; }
+button, input, textarea, select { font-family: inherit; }
+
 .top {
   position: sticky; top: 0; z-index: 50;
   backdrop-filter: blur(20px);
   background: rgba(255,255,255,.86);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid ${color.border};
 }
 .top-inner {
   max-width: 1400px; margin: 0 auto; padding: 0 28px; height: 72px;
   display: flex; align-items: center; gap: 20px;
 }
 .brand {
-  display: flex; align-items: center; gap: 11px; width: 220px; flex: none;
+  display: flex; align-items: center; gap: 11px; width: 200px; flex: none;
   color: inherit; text-decoration: none;
 }
-.brand img { display: block; mix-blend-mode: multiply; }
+.brand img {
+  display: block; height: 34px; width: auto;
+  mix-blend-mode: multiply;
+}
 .wordmark {
-  font-size: 23px; font-weight: 600; letter-spacing: -.042em; color: var(--navy);
+  font-size: 23px; font-weight: 600; letter-spacing: -.042em; color: ${color.navy};
 }
-.nav { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-left: auto; font-size: 14px; }
-.nav a { color: var(--muted); }
-.nav a:hover { color: var(--ink); }
-.nav .ax { color: var(--navy); font-weight: 600; }
-.main { max-width: 1100px; margin: 0 auto; padding: 28px 28px 64px; }
-.hero { padding: 12px 0 8px; }
-.hero h1 {
-  font-family: var(--serif);
-  font-size: clamp(2.2rem, 4vw, 3.2rem);
-  line-height: 1.08;
-  letter-spacing: -.02em;
-  margin: 0 0 12px;
-  color: var(--navy);
-  max-width: 16ch;
+.search {
+  flex: 1; min-width: 0; max-width: 420px;
+  height: 42px; display: flex; align-items: center; gap: 10px;
+  padding: 0 14px; border-radius: 12px;
+  background: ${color.surfaceSunken};
+  border: 1px solid ${color.borderInput};
 }
-.lede { font-size: 1.05rem; color: var(--muted); max-width: 40rem; margin: 0 0 18px; }
-.eyebrow {
-  font-family: var(--mono); font-size: 10px; letter-spacing: .07em;
-  text-transform: uppercase; color: var(--faint); margin: 0 0 10px;
+.search-ico { display: grid; place-items: center; flex: none; }
+.search input {
+  flex: 1; min-width: 0; border: 0; background: transparent; outline: none;
+  font-size: 14px; color: ${color.ink};
 }
-.cta-row { display: flex; flex-wrap: wrap; gap: 10px; }
-.btn {
+.search input::placeholder { color: ${color.textDim}; }
+.top-spacer { flex: 1; }
+.top-actions { display: flex; align-items: center; gap: 7px; flex: none; }
+.btn-ink {
   display: inline-flex; align-items: center; justify-content: center;
-  height: 40px; padding: 0 16px; border-radius: 12px; font-weight: 600; font-size: 14px;
-  border: 0; cursor: pointer; text-decoration: none; font-family: inherit;
+  height: 40px; padding: 0 16px; border: 0; border-radius: 12px;
+  background: ${color.ink}; color: #fff;
+  font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap;
 }
-.btn-primary { background: var(--ink); color: #fff; }
-.btn-primary:hover { background: #000; color: #fff; text-decoration: none; }
+.btn-ink:hover { color: #fff; }
+.hov-dark:hover { background: #22303d; }
+
+.shell {
+  max-width: 1400px; margin: 0 auto; padding: 28px 28px 64px;
+  display: grid; gap: 32px; align-items: start;
+}
+.shell-2 { grid-template-columns: 200px minmax(0,1fr); }
+.shell-3 { grid-template-columns: 200px minmax(0,1fr) 288px; }
+
+.rail {
+  position: sticky; top: 100px;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.rail .soon {
+  margin-left: auto; padding: 2px 7px; border-radius: 6px;
+  background: ${color.surfaceSunken}; border: 1px solid ${color.borderInput};
+  font-family: ${font.mono}; font-size: 8.5px; letter-spacing: .06em;
+  text-transform: uppercase; color: ${color.textDim};
+}
+.rail-card {
+  margin-top: 22px; padding: 15px; border-radius: 18px;
+  background: ${color.surface}; border: 1px solid ${color.border};
+}
+.rail-card-kicker {
+  font-family: ${font.mono}; font-size: 10px; letter-spacing: .07em; color: ${color.textDim};
+}
+.rail-card-body {
+  margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: ${color.textSecondary};
+}
+.rail-card-link {
+  display: block; margin-top: 10px; font-size: 13px; font-weight: 600; color: ${color.inkDeep};
+}
+.rail-card-link:hover { color: ${color.blueDark}; }
+
+.maincol { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.rrail {
+  position: sticky; top: 100px;
+  display: flex; flex-direction: column; gap: 16px;
+}
+
+.hov-row:hover { background: #f6f9fc; }
+.hov-card:hover {
+  border-color: #cfdcec;
+  box-shadow: 0 12px 28px -16px rgba(16, 38, 72, 0.24);
+}
+.hov-ghost:hover { background: #f6f9fc; border-color: #c7d5e6; }
+
+/* DocsPage masthead — Instrument Sans, not a marketing serif hero */
+.mast {
+  margin-bottom: 8px;
+}
+.mast-kicker {
+  font-family: ${font.mono}; font-size: 9.5px; letter-spacing: .09em;
+  color: ${color.textFaint}; text-transform: uppercase; margin: 0;
+}
+.mast h1 {
+  margin: 10px 0 0;
+  font-family: ${font.sans};
+  font-size: 40px; font-weight: 600; letter-spacing: -.035em; line-height: 1.1;
+  color: ${color.inkDeep}; max-width: 18ch;
+}
+.mast .lede {
+  margin: 14px 0 0; font-size: 17.5px; line-height: 1.6;
+  color: ${color.textSecondary}; max-width: 620px;
+}
+.cta-row { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+.btn-primary {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 11px 20px; border: 0; border-radius: 12px;
+  background: ${color.inkDeep}; color: #fff;
+  font-size: 14.5px; font-weight: 600; text-decoration: none; cursor: pointer;
+}
+.btn-primary:hover { color: #fff; background: #22303d; }
 .btn-ghost {
-  background: var(--surface); color: var(--ink);
-  border: 1px solid var(--border);
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 11px 18px; border-radius: 12px;
+  border: 1px solid ${color.borderCard}; background: ${color.surface};
+  color: ${color.textStrong}; font-size: 14.5px; font-weight: 600; text-decoration: none;
 }
-.btn-ghost:hover { text-decoration: none; color: var(--ink); }
-.scores {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px; margin: 20px 0 8px;
+.btn-ghost:hover { color: ${color.ink}; text-decoration: none; }
+
+.tabs {
+  display: flex; align-items: center; gap: 26px; padding: 0 4px 4px;
 }
-.score {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 22px;
-  padding: 18px 18px 16px;
-  box-shadow: 0 1px 2px rgba(16,38,72,.04);
+.tabs a, .tabs span {
+  height: 40px; padding: 0 2px; border: 0; background: none;
+  font-size: 19px; font-weight: 600; letter-spacing: -.025em;
+  color: ${color.textGhost}; text-decoration: none;
+  display: inline-flex; align-items: center; position: relative; flex: none;
 }
-.score .label {
-  font-family: var(--mono); font-size: 10px; letter-spacing: .07em;
-  text-transform: uppercase; color: var(--faint);
+.tabs a.on, .tabs span.on {
+  color: ${color.ink};
+  box-shadow: inset 0 -3px 0 ${color.blue};
 }
-.score .num {
-  font-family: var(--serif); font-size: 2.6rem; line-height: 1; margin: 8px 0 6px; color: var(--navy);
+.tabs .meta {
+  margin-left: auto; font-size: 12.5px; color: ${color.textSecondary};
+  font-weight: 400; letter-spacing: 0;
 }
-.score.strong .num { color: var(--pass); }
-.score.moderate .num { color: var(--warn); }
-.score.weak .num { color: var(--fail); }
-.band {
-  display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px;
-  background: var(--blue-soft); color: var(--blue-dark); font-weight: 600;
+
+.section {
+  scroll-margin-top: 90px; padding-top: 30px; margin-top: 12px;
+  border-top: 1px solid ${color.borderSoft};
 }
-.list { display: grid; gap: 10px; }
-.row {
-  display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center;
-  padding: 16px 18px; border: 1px solid var(--border); border-radius: 22px;
-  background: var(--surface); box-shadow: 0 1px 2px rgba(16,38,72,.04);
-  color: inherit; text-decoration: none;
+.section:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+.section h2 {
+  margin: 0; font-family: ${font.sans};
+  font-size: 25px; font-weight: 600; letter-spacing: -.03em; color: ${color.inkDeep};
 }
-.row:hover { border-color: #D7E1EE; }
-.row h3 {
-  margin: 0 0 4px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: var(--navy);
-  font-family: var(--sans);
+.section .lead {
+  margin: 8px 0 0; font-size: 15.5px; line-height: 1.55;
+  color: ${color.textSecondary}; font-style: italic;
 }
-.row p { margin: 0; color: var(--muted); font-size: 14px; }
-.pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.muted { color: ${color.textSecondary}; }
+.faint { color: ${color.textFaint}; }
+
+/* CardShell */
+.list { display: grid; gap: 12px; }
+.feed-card, .score, .check, .form, .rail-panel {
+  border-radius: ${radius.card}px;
+  background: ${color.surface};
+  border: 1px solid ${color.border};
+  box-shadow: ${shadow.card};
+  /* Fully opaque on first paint — no entrance fade (SSR must not capture mid-animation). */
+  opacity: 1;
+}
+a.feed-card {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 16px; align-items: start;
+  padding: 16px 26px; color: inherit; text-decoration: none; transition: border-color .16s ease, box-shadow .16s ease;
+}
+a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28px -16px rgba(16,38,72,.24); }
+.avatar-tile {
+  width: 58px; height: 58px; border-radius: 19px; flex: none;
+  color: #fff;
+  display: grid; place-items: center;
+  font-size: 22px; font-weight: 600; letter-spacing: -.02em;
+  box-shadow: 0 0 0 4px rgba(47,107,232,.13);
+}
+.avatar-tile.teal { background: linear-gradient(145deg,#A8F0DC,#12A0A8); box-shadow: 0 0 0 4px rgba(18,160,168,.13); }
+.avatar-tile.blue { background: linear-gradient(145deg,#8FD3F4,#2F6BE8); }
+.avatar-tile.purple { background: linear-gradient(145deg,#D9C4FF,#6B48D8); box-shadow: 0 0 0 4px rgba(107,72,216,.13); }
+.avatar-tile.amber { background: linear-gradient(145deg,#FFE1A8,#C77A16); box-shadow: 0 0 0 4px rgba(199,122,22,.13); }
+.avatar-tile.pink { background: linear-gradient(145deg,#FFC9D9,#D6376E); box-shadow: 0 0 0 4px rgba(214,55,110,.12); }
+.avatar-tile.olive { background: linear-gradient(145deg,#CFE0A8,#5C8C1F); box-shadow: 0 0 0 4px rgba(92,140,31,.13); }
+.avatar-tile.slate { background: linear-gradient(145deg,#D9DEE6,#7C8896); box-shadow: 0 0 0 4px rgba(124,136,150,.12); }
+.avatar-tile.navy { background: ${color.navy}; box-shadow: 0 0 0 4px rgba(14,27,61,.08); }
+.feed-card h3 {
+  margin: 0 0 4px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: ${color.inkDeep};
+}
+.feed-card .body { margin: 0; color: ${color.textSecondary}; font-size: 14.5px; line-height: 1.45; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .pill {
   font-size: 11px; padding: 3px 8px; border-radius: 999px;
-  background: ${color.surfaceMuted}; color: var(--muted); border: 1px solid var(--border);
+  background: ${color.surfaceMuted}; color: ${color.textMuted}; border: 1px solid ${color.border};
 }
-.mini-scores { display: flex; gap: 6px; font-family: var(--mono); font-size: 11px; }
+.mini-scores {
+  display: flex; flex-direction: column; gap: 6px; font-family: ${font.mono}; font-size: 11px; align-items: flex-end;
+}
 .mini-scores span {
-  padding: 4px 7px; border-radius: 9px; background: ${color.surfaceMuted};
-  border: 1px solid var(--border); color: var(--text);
+  padding: 4px 8px; border-radius: 9px; background: ${color.surfaceMuted};
+  border: 1px solid ${color.border}; color: ${color.text}; white-space: nowrap;
 }
-.check {
-  border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px;
-  background: var(--surface); margin-bottom: 10px;
+
+.scores {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px; margin: 8px 0;
 }
+.score { padding: 18px 18px 16px; }
+.score .label {
+  font-family: ${font.mono}; font-size: 10px; letter-spacing: .07em;
+  text-transform: uppercase; color: ${color.textFaint};
+}
+.score .num {
+  font-family: ${font.sans}; font-size: 2.4rem; font-weight: 600; letter-spacing: -.04em;
+  line-height: 1; margin: 8px 0 6px; color: ${color.navy};
+}
+.score.strong .num { color: ${color.olive}; }
+.score.moderate .num { color: ${color.amber}; }
+.score.weak .num { color: ${color.pink}; }
+.band {
+  display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px;
+  background: ${color.blueSoft}; color: ${color.blueDark}; font-weight: 600;
+}
+
+.check { padding: 14px 16px; margin-bottom: 10px; }
 .check header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
-.status { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-.status.pass { color: var(--pass); }
-.status.warn { color: var(--warn); }
-.status.fail { color: var(--fail); }
-.status.skip { color: var(--faint); }
+.status { font-family: ${font.mono}; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.status.pass { color: ${color.olive}; }
+.status.warn { color: ${color.amber}; }
+.status.fail { color: ${color.pink}; }
+.status.skip { color: ${color.textFaint}; }
 .evidence {
   margin: 10px 0 0; padding: 10px 12px; background: ${color.surfaceMuted};
-  border-radius: 12px; border: 1px solid var(--border);
-  font-family: var(--mono); font-size: 11px; overflow: auto; white-space: pre-wrap; color: var(--text);
+  border-radius: 12px; border: 1px solid ${color.border};
+  font-family: ${font.mono}; font-size: 11px; overflow: auto; white-space: pre-wrap; color: ${color.text};
 }
-.section { margin: 36px 0; }
-.section h2 {
-  font-family: var(--serif); font-size: 1.65rem; margin: 0 0 8px;
-  color: var(--navy); letter-spacing: -.02em;
-}
-.muted { color: var(--muted); }
-.foot {
-  border-top: 1px solid var(--border); color: var(--muted); font-size: 14px;
-  background: rgba(255,255,255,.5);
-}
-.foot-inner { max-width: 1100px; margin: 0 auto; padding: 28px; }
+
 .form {
-  display: grid; gap: 12px; max-width: 560px;
-  padding: 18px; border-radius: 22px; border: 1px solid var(--border);
-  background: var(--surface); box-shadow: 0 1px 2px rgba(16,38,72,.04);
+  display: grid; gap: 12px; max-width: 560px; padding: 18px;
 }
-.form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text); }
+.form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: ${color.text}; }
 .form input, .form textarea, .form select {
   font: inherit; font-weight: 400; padding: 10px 12px; border-radius: 12px;
-  border: 1px solid #E2E9F1; background: #fff; color: var(--ink);
+  border: 1px solid ${color.borderInput}; background: #fff; color: ${color.ink};
 }
 .hp { position: absolute; left: -9999px; opacity: 0; height: 0; overflow: hidden; }
-.limitations { font-size: 14px; color: var(--muted); padding-left: 1.1rem; }
+.limitations { font-size: 14.5px; color: ${color.textSecondary}; padding-left: 1.1rem; }
 .limitations li { margin-bottom: 6px; }
-@keyframes fadeInCard {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
+
+.rail-panel { padding: 18px; }
+.rail-panel .kicker {
+  font-family: ${font.mono}; font-size: 9.5px; letter-spacing: .07em; color: ${color.textFaint};
 }
-.row, .score, .check { animation: fadeInCard .45s ease both; }
+.rail-panel h3 {
+  margin: 10px 0 0; font-size: 15.5px; font-weight: 600; color: ${color.inkDeep}; letter-spacing: -.02em;
+}
+.rail-panel p { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: ${color.textSecondary}; }
+.rail-panel .links { margin-top: 12px; display: grid; gap: 8px; }
+.rail-panel .links a { font-size: 13px; font-weight: 600; color: ${color.inkDeep}; }
+
+.site-foot {
+  border-top: 1px solid ${color.borderSoft}; color: ${color.textDim}; font-size: 13.5px;
+  background: transparent;
+}
+.site-foot-inner { max-width: 1400px; margin: 0 auto; padding: 28px; line-height: 1.6; }
+.site-foot a { color: ${color.textSecondary}; }
+.site-foot a:hover { color: ${color.blueDark}; }
+
+@media (max-width: 1140px) {
+  .shell-3 { grid-template-columns: 200px minmax(0,1fr); }
+  .rrail { display: none; }
+  .top-inner { max-width: 1100px; padding: 0 20px; height: 68px; gap: 16px; }
+  .shell { max-width: 1100px; padding: 24px 20px 100px; gap: 28px; }
+}
 @media (max-width: 760px) {
-  .top-inner { padding: 0 14px; height: 60px; }
-  .brand { width: auto; }
+  .top-inner { padding: 0 14px; height: 60px; gap: 10px; }
+  .brand { width: auto; flex: 1; min-width: 0; gap: 8px; }
+  .brand img { height: 28px; }
   .wordmark { font-size: 19px; }
-  .main { padding: 18px 14px 48px; }
-  .row { grid-template-columns: 1fr; }
-  .nav { gap: 10px; font-size: 13px; }
+  .search { display: none; }
+  .btn-ink { padding: 0 12px; font-size: 13px; }
+  .shell, .shell-2, .shell-3 {
+    display: flex; flex-direction: column; gap: 16px;
+    padding: 14px 12px 104px; max-width: 100%;
+  }
+  .rail { display: none; }
+  .mast h1 { font-size: 30px; }
+  .mast .lede { font-size: 16px; }
+  .tabs { gap: 18px; padding: 0 2px 2px; overflow-x: auto; }
+  .tabs a, .tabs span { font-size: 17px; }
+  a.feed-card { grid-template-columns: auto 1fr; }
+  .mini-scores { flex-direction: row; grid-column: 2; justify-content: flex-start; }
+  .section h2 { font-size: 22px; }
+  .site-foot-inner { padding: 24px 14px; }
 }
 `;

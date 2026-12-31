@@ -398,54 +398,127 @@ function CenteredNote({ text, tone }: { text: string; tone?: 'error' }) {
 const AdminPage = lazy(() => import('@/components/admin/AdminPage'));
 
 function TrustIndexFallback() {
-  // Production HTML for `/`, `/l/*`, `/methodology`, etc. is server-rendered by
-  // the Cloud Function. This SPA shell only appears in Vite dev or if a rewrite
-  // misses — still branded correctly, and it points agents/humans at the right places.
+  // Production HTML for `/`, `/l/*`, `/methodology`, etc. is server-rendered.
+  // This SPA shell only appears in Vite dev or if a rewrite misses — same tokens
+  // and header chrome as the live Aiskimo app (no alternate marketing theme).
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        background:
-          'radial-gradient(900px 420px at 12% -10%, rgba(120, 200, 235, 0.45), transparent 60%), linear-gradient(180deg, #eef7fc, #f7fafc)',
-        color: color.ink,
-        fontFamily: font.sans,
-        padding: '2.5rem 1.5rem',
-      }}
-    >
-      <div style={{ maxWidth: 720, margin: '0 auto' }}>
-        <img src="/aiskimo-logo.png" width={48} height={48} alt="" />
-        <h1 style={{ fontFamily: font.serif, fontSize: '2.6rem', margin: '1rem 0 0.5rem' }}>AIskimo</h1>
-        <p style={{ color: color.textMuted, marginTop: 0 }}>
-          an AI×CYBER product — Trust Index for AI tools, agents and MCP servers.
+    <div style={{ minHeight: '100vh', background: color.appBg, color: color.ink, fontFamily: font.sans }}>
+      <header
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 50,
+          backdropFilter: 'blur(20px)',
+          background: 'rgba(255,255,255,.86)',
+          borderBottom: `1px solid ${color.border}`,
+        }}
+      >
+        <div
+          style={{
+            maxWidth: 1400,
+            margin: '0 auto',
+            padding: '0 28px',
+            height: 72,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 20,
+          }}
+        >
+          <a href="/" style={{ display: 'flex', alignItems: 'center', gap: 11, textDecoration: 'none', color: 'inherit' }}>
+            <img
+              src="/aiskimo-logo.png"
+              width={34}
+              height={34}
+              alt="Aiskimo"
+              style={{ display: 'block', mixBlendMode: 'multiply' }}
+            />
+            <span style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-.042em', color: color.navy }}>
+              Aiskimo
+            </span>
+          </a>
+          <div style={{ flex: 1 }} />
+          <a
+            href="/submit"
+            style={{
+              height: 40,
+              padding: '0 16px',
+              borderRadius: 12,
+              background: color.ink,
+              color: '#fff',
+              fontSize: 14,
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              textDecoration: 'none',
+            }}
+          >
+            Submit a listing
+          </a>
+        </div>
+      </header>
+      <main style={{ maxWidth: 760, margin: '0 auto', padding: '40px 28px 64px' }}>
+        <div
+          style={{
+            fontFamily: font.mono,
+            fontSize: 9.5,
+            letterSpacing: '.09em',
+            color: color.textFaint,
+            textTransform: 'uppercase',
+          }}
+        >
+          Trust Index · AI×CYBER
+        </div>
+        <h1
+          style={{
+            margin: '10px 0 0',
+            fontSize: 40,
+            fontWeight: 600,
+            letterSpacing: '-.035em',
+            lineHeight: 1.1,
+            color: color.inkDeep,
+          }}
+        >
+          Security and Trust scores for AI tools
+        </h1>
+        <p style={{ margin: '14px 0 0', fontSize: 17.5, lineHeight: 1.6, color: color.textSecondary, maxWidth: 620 }}>
+          Full server-rendered Trust Index pages are served by the Worker / API. This shell appears when SSR is
+          unavailable locally.
         </p>
-        <p>
-          Each listing gets a transparent <strong>Security Score</strong> and{' '}
-          <strong>Trust Score</strong> with evidence.{' '}
-          <a href="https://aixcyber.com">AI×CYBER</a>
-        </p>
-        <p style={{ color: color.textMuted }}>
-          Full server-rendered pages (home, listings, methodology, sitemap) are served by the API
-          function. Start the Firebase emulators to browse them locally, or open the links below
-          against a running backend.
-        </p>
-        <ul>
-          <li>
-            <a href="/methodology">Methodology</a>
-          </li>
-          <li>
-            <a href="/submit">Submit a listing</a>
-          </li>
-          <li>
-            <a href="/api/trust/listings.json">JSON directory</a>
-          </li>
-          <li>
-            <a href="/agents">Legacy agent feed</a>
-          </li>
-          <li>
-            <a href="https://aixcyber.com">aixcyber.com</a>
-          </li>
-        </ul>
-      </div>
+        <div style={{ display: 'flex', gap: 10, marginTop: 22, flexWrap: 'wrap' }}>
+          <a
+            href="/methodology"
+            style={{
+              padding: '11px 20px',
+              borderRadius: 12,
+              background: color.inkDeep,
+              color: '#fff',
+              fontSize: 14.5,
+              fontWeight: 600,
+              textDecoration: 'none',
+            }}
+          >
+            Methodology
+          </a>
+          <a
+            href="/agents"
+            style={{
+              padding: '11px 18px',
+              borderRadius: 12,
+              border: `1px solid ${color.borderCard}`,
+              background: color.surface,
+              color: color.textStrong,
+              fontSize: 14.5,
+              fontWeight: 600,
+              textDecoration: 'none',
+            }}
+          >
+            Agent feed
+          </a>
+          <a href="mailto:hello@aixcyber.com" style={{ padding: '11px 18px', fontSize: 14.5, fontWeight: 600 }}>
+            hello@aixcyber.com
+          </a>
+        </div>
+      </main>
     </div>
   );
 }

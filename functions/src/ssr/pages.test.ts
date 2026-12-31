@@ -51,12 +51,13 @@ function sampleListing(): Listing {
 describe('SSR pages', () => {
   it('home includes brand, dual-score framing and AI×CYBER credit', () => {
     const html = renderHome('https://aiskimo.com', [sampleListing()]);
-    expect(html).toContain('AIskimo');
+    expect(html).toContain('Aiskimo');
     expect(html).toContain('AI×CYBER');
     expect(html).toContain('Security Score');
     expect(html).toContain('Trust Score');
     expect(html).toContain('Demo Tool');
     expect(html).toContain('<h1');
+    expect(html).toContain('mix-blend-mode: multiply');
   });
 
   it('listing page separates security and trust breakdowns with evidence', () => {
@@ -83,7 +84,7 @@ describe('SSR pages', () => {
   it('badge carries required wording', () => {
     const svg = renderBadgeSvg(sampleListing());
     expect(svg).toContain('Security checked by');
-    expect(svg).toContain('AIskimo');
+    expect(svg).toContain('Aiskimo');
     expect(svg).toContain('AI×CYBER');
     expect(svg).toContain('SEC');
     expect(svg).toContain('TRU');
