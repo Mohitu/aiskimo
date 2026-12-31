@@ -84,12 +84,12 @@ export function mosaicLayoutForRank(rank: number, index: number): {
   return { cols, rows, size, compact };
 }
 
-/** Security score preferred; falls back to trust score. */
+/** Trust score preferred; falls back to security score. */
 export function listingRankScore(listing: Listing): number {
-  const sec = listing.trust?.security.score;
-  if (sec != null) return sec;
   const tru = listing.trust?.trust.score;
   if (tru != null) return tru;
+  const sec = listing.trust?.security.score;
+  if (sec != null) return sec;
   return -1;
 }
 

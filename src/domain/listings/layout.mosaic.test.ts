@@ -71,7 +71,9 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toContain('hero-search-form');
     expect(html).toContain('grid-auto-flow: dense');
     expect(html).not.toContain('class="rrail"');
-    expect(html).toContain('Top by security');
+    expect(html).toContain('Top by trust');
+    expect(html).not.toContain('Top by security');
+    expect(html).toMatch(/use-chips-more[^>]*aria-expanded="false"/);
     expect(html).toMatch(/cols-\d/);
     // Rich top tiles expose findings, coverage, dual scores, and a safety report link.
     expect(html).toContain('mosaic-findings');

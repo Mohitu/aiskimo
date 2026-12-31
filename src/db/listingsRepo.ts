@@ -72,14 +72,16 @@ const CATALOGUE_COLUMNS = `
   l.status, l.host, l.created_at, l.updated_at,
   l.security_score, l.trust_score, l.last_checked_at, l.last_changed_at,
   l.latest_scan_id, l.coverage, l.combined_label, l.stale,
-  s.version AS scan_version`;
+  s.version AS scan_version,
+  s.report`;
 
 function rowsToCatalogue(rows: ListingRow[]): Listing[] {
+  // row.report is joined from the latest scan so mosaic tiles can show real findings.
   return rows.map((row) => rowToListing(row));
 }
 
 /**
- * Published listings ranked by Security Score.
+ * Published listings ranked by Trust Score.
  * Pass `null` (or omit via listAllPublished) for an uncapped catalogue used by
  * alternatives / built-with / sitemap-adjacent pages.
  * Always a single set-based query (no per-listing report lookups).
@@ -91,13 +93,13 @@ export async function listPublished(sql: Sql, limit: number | null = 500): Promi
           `SELECT ${CATALOGUE_COLUMNS}
            ${CATALOGUE_FROM}
            WHERE l.status = 'published'
-           ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC`,
+           ORDER BY l.trust_score DESC NULLS LAST, l.updated_at DESC`,
         )
       : await sql.query<ListingRow>(
           `SELECT ${CATALOGUE_COLUMNS}
            ${CATALOGUE_FROM}
            WHERE l.status = 'published'
-           ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
+           ORDER BY l.trust_score DESC NULLS LAST, l.updated_at DESC
            LIMIT $1`,
           [limit],
         );
@@ -129,7 +131,7 @@ export async function countPublished(sql: Sql): Promise<number> {
   return Number(rows[0]?.n ?? 0);
 }
 
-/** 1-based page of published listings ranked by Security Score. */
+/** 1-based page of published listings ranked by Trust Score. */
 export async function listPublishedPage(
   sql: Sql,
   page: number,
@@ -141,7 +143,7 @@ export async function listPublishedPage(
             count(*) OVER()::text AS total_count
      ${CATALOGUE_FROM}
      WHERE l.status = 'published'
-     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
+     ORDER BY l.trust_score DESC NULLS LAST, l.updated_at DESC
      LIMIT $1 OFFSET $2`,
     [pageSize, offset],
   );
@@ -166,7 +168,7 @@ export async function searchPublished(
          OR lower(l.host) LIKE $1
          OR EXISTS (SELECT 1 FROM unnest(l.categories) c WHERE lower(c) LIKE $1)
        )
-     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
+     ORDER BY l.trust_score DESC NULLS LAST, l.updated_at DESC
      LIMIT $2`,
     [`%${q}%`, limit],
   );
@@ -192,7 +194,7 @@ export async function listByCategory(sql: Sql, category: string, limit = 200): P
     `SELECT ${CATALOGUE_COLUMNS}
      ${CATALOGUE_FROM}
      WHERE l.status = 'published' AND $1 = ANY(l.categories)
-     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
+     ORDER BY l.trust_score DESC NULLS LAST, l.updated_at DESC
      LIMIT $2`,
     [category, limit],
   );
@@ -220,7 +222,7 @@ export async function listByCategoryPage(
             count(*) OVER()::text AS total_count
      ${CATALOGUE_FROM}
      WHERE l.status = 'published' AND $1 = ANY(l.categories)
-     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
+     ORDER BY l.trust_score DESC NULLS LAST, l.updated_at DESC
      LIMIT $2 OFFSET $3`,
     [category, pageSize, offset],
   );
@@ -246,7 +248,7 @@ export async function listByBuiltWithPage(
          SELECT 1 FROM unnest(l.built_with) AS bw(val)
          WHERE lower(bw.val) = $1
        )
-     ORDER BY l.security_score DESC NULLS LAST, l.updated_at DESC
+     ORDER BY l.trust_score DESC NULLS LAST, l.updated_at DESC
      LIMIT $2 OFFSET $3`,
     [key, pageSize, offset],
   );

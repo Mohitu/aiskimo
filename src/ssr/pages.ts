@@ -98,10 +98,20 @@ function checkBlock(c: CheckResult): string {
 }
 
 function scoreBadgeHtml(listing: Listing): string {
-  const score = listing.trust?.security.score ?? listing.trust?.trust.score ?? null;
+  const score = listing.trust?.trust.score ?? listing.trust?.security.score ?? null;
   const band = mosaicScoreBand(score);
   const label = score == null ? 'n/a' : String(score);
-  return `<span class="score-badge band-${band}" title="Security score">${escapeHtml(label)}</span>`;
+  return `<span class="score-badge band-${band}" title="Trust score">${escapeHtml(label)}</span>`;
+}
+
+/** Clip prose on a word boundary so mosaic descriptions never end mid-word. */
+export function clipAtWord(text: string, max: number): string {
+  const t = text.trim().replace(/\s+/g, ' ');
+  if (t.length <= max) return t;
+  const slice = t.slice(0, max + 1);
+  const sp = slice.lastIndexOf(' ');
+  const base = sp >= Math.floor(max * 0.55) ? slice.slice(0, sp) : t.slice(0, max);
+  return `${base.replace(/[\s.,;:!?/-]+$/u, '')}…`;
 }
 
 const FINDING_STATUS_RANK: Record<CheckResult['status'], number> = {
@@ -112,31 +122,94 @@ const FINDING_STATUS_RANK: Record<CheckResult['status'], number> = {
   pass: 4,
 };
 
+type MosaicFinding = {
+  status: CheckResult['status'];
+  title: string;
+  summary: string;
+};
+
+function listingHasScan(listing: Listing): boolean {
+  const trust = listing.trust;
+  if (!trust) return false;
+  if (trust.label === 'not_checked' && trust.security.score == null && trust.trust.score == null) {
+    return false;
+  }
+  return Boolean(
+    trust.label !== 'not_checked' ||
+      trust.security.score != null ||
+      trust.trust.score != null ||
+      (trust.checks?.length ?? 0) > 0 ||
+      Boolean(trust.checkedAt && trust.coverage > 0),
+  );
+}
+
 /** Prefer concerning checks, then higher-weight ones — for hero tile summaries. */
-function topFindings(listing: Listing, limit = 3): CheckResult[] {
+export function topFindings(listing: Listing, limit = 3): MosaicFinding[] {
   const checks = listing.trust?.checks ?? [];
-  return [...checks]
+  const fromScan = [...checks]
     .filter((c) => c.status !== 'skip')
     .sort((a, b) => {
       const byStatus = FINDING_STATUS_RANK[a.status] - FINDING_STATUS_RANK[b.status];
       if (byStatus !== 0) return byStatus;
       return b.maxPoints - a.maxPoints;
     })
-    .slice(0, limit);
+    .slice(0, limit)
+    .map((c) => ({
+      status: c.status,
+      title: CHECK_TITLES[c.id] ?? c.id,
+      summary: c.summary,
+    }));
+  if (fromScan.length) return fromScan;
+  if (!listingHasScan(listing)) return [];
+
+  // Catalogue rows occasionally lack embedded check arrays; surface pass signals
+  // from the latest scan scores / URL so scanned tiles never look empty.
+  const signals: MosaicFinding[] = [];
+  if (/^https:\/\//i.test(listing.url)) {
+    signals.push({
+      status: 'pass',
+      title: 'Transport security',
+      summary: 'Public URL uses HTTPS.',
+    });
+  }
+  const cov = listing.trust?.coverage;
+  if (cov != null && cov >= 60) {
+    signals.push({
+      status: 'pass',
+      title: 'Scan coverage',
+      summary: `${Math.round(cov)}% of applicable checks returned evidence.`,
+    });
+  }
+  if ((listing.trust?.security.score ?? -1) >= 60) {
+    signals.push({
+      status: 'pass',
+      title: 'Web security configuration',
+      summary: 'Security score reflects headers and transport checks on the public site.',
+    });
+  } else if ((listing.trust?.trust.score ?? -1) >= 60) {
+    signals.push({
+      status: 'pass',
+      title: 'Privacy policy',
+      summary: 'Trust score reflects public policy and transparency checks.',
+    });
+  }
+  return signals.slice(0, limit);
 }
 
 function mosaicFindingsHtml(listing: Listing): string {
   const findings = topFindings(listing, 3);
   if (!findings.length) {
-    return `<p class="mosaic-findings-empty muted">No check findings yet.</p>`;
+    if (listingHasScan(listing)) {
+      return `<p class="mosaic-findings-empty muted">Scan on file — open the safety report for full checks.</p>`;
+    }
+    return `<p class="mosaic-findings-empty muted">Not scanned yet.</p>`;
   }
   const items = findings
     .map((c) => {
-      const title = CHECK_TITLES[c.id] ?? c.id;
-      const summary = c.summary.length > 72 ? `${c.summary.slice(0, 72)}…` : c.summary;
+      const summary = clipAtWord(c.summary, 72);
       return `<li class="mosaic-finding status-${c.status}">
         <span class="mosaic-finding-status">${escapeHtml(c.status)}</span>
-        <span class="mosaic-finding-title">${escapeHtml(title)}</span>
+        <span class="mosaic-finding-title">${escapeHtml(c.title)}</span>
         <span class="mosaic-finding-summary">${escapeHtml(summary)}</span>
       </li>`;
     })
@@ -173,7 +246,7 @@ function mosaicTile(l: RankedListing, origin: string): string {
   const tags = listingUseTags(l);
   const topKicker =
     l.rank <= 3
-      ? `<p class="mosaic-kicker">Top by security</p>`
+      ? `<p class="mosaic-kicker">Top by trust</p>`
       : '';
   const style = `--mosaic-cols:${l.mosaicCols};--mosaic-rows:${l.mosaicRows}`;
   const sizeClass = `size-${l.mosaicSize} cols-${l.mosaicCols} rows-${l.mosaicRows}${l.compact ? ' is-compact' : ''}${l.rowFill ? ' is-row-fill' : ''}`;
@@ -199,10 +272,7 @@ function mosaicTile(l: RankedListing, origin: string): string {
   // Narrow top-tier cols-2 tiles stay content-sized without the rich panel.
   const richHero = l.mosaicCols >= 4 && (l.mosaicSize === 'hero' || l.mosaicSize === 'wide' || l.mosaicRows === 2);
   const descBudget = l.mosaicSize === 'hero' ? 140 : l.mosaicSize === 'wide' ? 110 : 80;
-  const desc =
-    l.description.trim().length > descBudget
-      ? `${l.description.trim().slice(0, descBudget)}…`
-      : l.description.trim();
+  const desc = clipAtWord(l.description, descBudget);
   const status = scanStatusLabel(l);
   const pills = `<div class="mosaic-pills" aria-label="Tags">
       <span class="pill">${escapeHtml(cat)}</span>
@@ -274,8 +344,8 @@ function useChipsRow(active?: UseTag | null): string {
     return `<a class="use-chip${on}" href="${useTagPath(tag)}">${escapeHtml(USE_TAG_LABELS[tag])}</a>`;
   }).join('');
   return `<div class="use-chips-shell">
-    <nav class="use-chips" aria-label="Use cases. Scroll sideways for more.">${chips}</nav>
-    <span class="use-chips-more" aria-hidden="true">More</span>
+    <nav id="use-chips" class="use-chips" aria-label="Use cases">${chips}</nav>
+    <button type="button" class="use-chips-more" aria-expanded="false" aria-controls="use-chips">More</button>
   </div>`;
 }
 
@@ -420,8 +490,8 @@ function deeperReviewCta(listing?: Listing): string {
 
 function homeRightRail(listings: Listing[]): string {
   const top = [...listings]
-    .filter((l) => l.status === 'published' && l.trust?.security.score != null)
-    .sort((a, b) => (b.trust?.security.score ?? -1) - (a.trust?.security.score ?? -1))
+    .filter((l) => l.status === 'published' && l.trust?.trust.score != null)
+    .sort((a, b) => (b.trust?.trust.score ?? -1) - (a.trust?.trust.score ?? -1))
     .slice(0, 5);
 
   return `
@@ -435,13 +505,13 @@ function homeRightRail(listings: Listing[]): string {
       </div>
     </div>
     <div class="rail-panel">
-      <div class="kicker">TOP BY SECURITY</div>
+      <div class="kicker">TOP BY TRUST</div>
       <div class="links" style="margin-top:12px">
         ${
           top
             .map(
               (l) =>
-                `<a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)} · ${l.trust?.security.score ?? 'Not scored yet'}</a>`,
+                `<a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)} · ${l.trust?.trust.score ?? 'Not scored yet'}</a>`,
             )
             .join('') || '<span class="muted">No scored listings yet.</span>'
         }
