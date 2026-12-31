@@ -4,6 +4,7 @@
 
 import type { Request, Response } from 'express';
 import { LISTING_CATEGORIES, type ListingSubmission, type ReviewLeadSubmission } from '@/domain/listings/types';
+import { sortByTrustScore } from '@/domain/listings/mosaic';
 import { listingSitemapEntries, renderSitemapXml } from '@/domain/listings/sitemap';
 import { renderLlmsTxt } from '@/domain/listings/llmsTxt';
 import { createPgSql } from '@/db/pgClient';
@@ -63,8 +64,10 @@ async function listingBySlug(slug: string) {
 }
 
 async function categoryListings(category: string) {
-  if (usePostgres()) return withSql((sql) => pgListings.listByCategory(sql, category));
-  return listByCategory(category);
+  const listings = usePostgres()
+    ? await withSql((sql) => pgListings.listByCategory(sql, category))
+    : await listByCategory(category);
+  return sortByTrustScore(listings);
 }
 
 async function doSubmitListing(

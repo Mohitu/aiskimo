@@ -69,6 +69,98 @@ import { SAFETY_REPORT_CSS } from '@/ssr/safetyReportCss';
 import { renderSafetyReportBody } from '@/ssr/safetyReportPage';
 import { CHECK_TITLES } from '@/domain/trust/types';
 
+/** Listing hero `.sub` budget: ~2 lines at 20px / 30px. */
+const LISTING_HERO_DESCRIPTION_MAX = 160;
+
+function normLabel(value: string): string {
+  return value.trim().toLowerCase().replace(/s$/, '');
+}
+
+/** Type plus a distinct second label (Open source when a public repo exists). */
+export function listingEyebrow(listing: Listing): string {
+  const typeLabel = toolTypeLabel(toolTypeForListing(listing));
+  const typeNorm = normLabel(typeLabel);
+  let second = '';
+  if (listing.githubUrl || listing.categories.includes('open-source')) {
+    second = 'Open source';
+  } else {
+    for (const c of listing.categories) {
+      const label = categoryDisplayName(c);
+      if (normLabel(label) === typeNorm) continue;
+      second = label;
+      break;
+    }
+    if (!second) {
+      for (const tag of listingUseTags(listing)) {
+        const label = USE_TAG_LABELS[tag];
+        if (normLabel(label) === typeNorm) continue;
+        second = label;
+        break;
+      }
+    }
+  }
+  return second
+    ? `${typeLabel.toUpperCase()} · ${second.toUpperCase()}`
+    : typeLabel.toUpperCase();
+}
+
+/** Prefer the fuller scanned/imported description, clipped to design two-line density. */
+export function listingHeroDescription(listing: Listing): string {
+  return clipAtWord(stripEmDashes(listing.description || ''), LISTING_HERO_DESCRIPTION_MAX);
+}
+
+/** Up to 3 category / use-case chips (deduped). */
+export function listingCatChipsHtml(listing: Listing): string {
+  const chips: Array<{ href: string; label: string }> = [];
+  const seen = new Set<string>();
+  const push = (href: string, label: string) => {
+    const key = label.trim().toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    chips.push({ href, label });
+  };
+  for (const c of listing.categories) {
+    push(`/category/${encodeURIComponent(c)}`, categoryDisplayName(c));
+    if (chips.length >= 3) break;
+  }
+  if (chips.length < 3) {
+    for (const tag of listingUseTags(listing)) {
+      push(useTagPath(tag), USE_TAG_LABELS[tag]);
+      if (chips.length >= 3) break;
+    }
+  }
+  if (chips.length < 3 && listing.githubUrl && !seen.has('open source')) {
+    push('/category/open-source', 'Open source');
+  }
+  return chips
+    .map(
+      (c) =>
+        `<a href="${escapeHtml(c.href)}">${escapeHtml(c.label)}</a>`,
+    )
+    .join('');
+}
+
+/** GitHub `pushed_at` from the maintenance check when present. */
+export function listingLastCodePush(listing: Listing): string | null {
+  const maint = listing.trust?.checks?.find((c) => c.id === 'maintenance');
+  const evidence = maint?.evidence ?? {};
+  const pushedAt = evidence.pushedAt;
+  if (typeof pushedAt === 'string' && pushedAt.trim()) {
+    return formatHumanDate(pushedAt);
+  }
+  const lastPush = evidence.lastPush;
+  if (typeof lastPush === 'string' && lastPush.trim()) return lastPush.trim();
+  return null;
+}
+
+function pageRangeCount(page: number, pageSize: number, shown: number, total: number): string {
+  if (total <= 0 || shown <= 0) return '0 tools';
+  const from = (page - 1) * pageSize + 1;
+  const to = Math.min(from + shown - 1, total);
+  if (from === to && total === 1) return '1 tool';
+  return `${from.toLocaleString('en-US')} to ${to.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} tools`;
+}
+
 function isRateLimitEvidence(key: string, value: unknown): boolean {
   if (/429|rate.?limit/i.test(key)) return true;
   if (value === 429 || value === '429') return true;
@@ -771,7 +863,8 @@ export function renderUseTag(
   const rankOffset = (opts.page - 1) * pageSize;
   const title = useTagTitle(tag);
   const label = USE_TAG_LABELS[tag];
-  const tiles = listings
+  const ranked = sortByTrustScore(listings);
+  const tiles = ranked
     .map((l, i) => {
       const rank = rankOffset + i + 1;
       const ty = toolTypeForListing(l);
@@ -781,11 +874,12 @@ export function renderUseTag(
       return `<article class="tile me tt ${ty}${top3}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">#${rank}</span><h3><a class="open" href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
     })
     .join('');
+  const range = pageRangeCount(opts.page, pageSize, ranked.length, opts.total);
   const body = `
 <a class="bk" href="/"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Home</a>
 <header class="tp"><div><p class="eye">USE CASE</p><h1>${escapeHtml(title)}</h1><p class="sub">${escapeHtml(label)} tools, agents and MCP servers, ranked by Trust Score, then Security Score. Tools with limited evidence come last.${pages > 1 ? ` Page ${opts.page} of ${pages}.` : ''}</p></div></header>
 ${typeFilterPills()}
-<p class="cnt" data-cnt>${opts.total.toLocaleString('en-US')} tools</p>
+<p class="cnt" data-cnt aria-live="polite">${escapeHtml(range)}</p>
 <div class="ug">${tiles || '<p class="nt2">No tools in this use case yet.</p>'}</div>
 ${paginationNav({
   page: opts.page,
@@ -818,7 +912,7 @@ ${paginationNav({
       { name: label, path: useTagPath(tag) },
       ...(opts.page > 1 ? [{ name: `Page ${opts.page}`, path }] : []),
     ],
-    jsonLd: itemListJsonLd(origin, title, path, listings),
+    jsonLd: itemListJsonLd(origin, title, path, ranked),
   });
 }
 
@@ -900,13 +994,9 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
   ]
     .filter(Boolean)
     .join('');
-  const catLinks = listing.categories
-    .slice(0, 4)
-    .map(
-      (c) =>
-        `<a href="/category/${encodeURIComponent(c)}">${escapeHtml(categoryDisplayName(c))}</a>`,
-    )
-    .join('');
+  const catLinks = listingCatChipsHtml(listing);
+  const lastPush = listingLastCodePush(listing);
+  const heroDesc = listingHeroDescription(listing);
   const similar = alts
     .map((l) => {
       const ty = toolTypeForListing(l);
@@ -920,13 +1010,16 @@ export function renderListing(origin: string, listing: Listing, pool: Listing[])
   const base = origin.replace(/\/$/, '');
   const listingUrl = `${base}/l/${listing.slug}`;
   const extIcon = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V12.5H12.5V10M9 3H13V7M13 3 7.5 8.5"></path></svg>`;
+  const pushStrip = lastPush
+    ? `<div><dt>Last code push</dt><dd>${escapeHtml(lastPush)}</dd></div>`
+    : '';
 
   const body = `
 <a class="bk" href="/directory"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Directory</a>
-<section class="lh"><div class="ld"><div class="ib ${type}" aria-hidden="true">${letter}</div><div class="lt"><p class="eye">${escapeHtml(typeLabel.toUpperCase())}${listing.categories[0] ? ` · ${escapeHtml(categoryDisplayName(listing.categories[0]).toUpperCase())}` : ''}</p><h1>${escapeHtml(listing.name)}</h1><p class="sub">${escapeHtml(stripEmDashes(listing.description))}</p>
+<section class="lh"><div class="ld"><div class="ib ${type}" aria-hidden="true">${letter}</div><div class="lt"><p class="eye">${escapeHtml(listingEyebrow(listing))}</p><h1>${escapeHtml(listing.name)}</h1><p class="sub">${escapeHtml(heroDesc)}</p>
 <div class="tb2"><a class="btn bl" href="${escapeHtml(listing.url)}" target="_blank" rel="noopener">Visit website ${extIcon}</a>${listing.githubUrl ? `<a class="btn" href="${escapeHtml(listing.githubUrl)}" target="_blank" rel="noopener">GitHub repo ${extIcon}</a>` : ''}</div>
 <nav class="cats" aria-label="Categories">${catLinks}</nav></div></div>
-<dl class="strip"><div><dt>Type</dt><dd>${escapeHtml(typeLabel)}</dd></div><div><dt>Coverage</dt><dd>${covPct}%</dd></div><div><dt>Last checked</dt><dd>${escapeHtml(checked)}</dd></div><div><dt>Address scanned</dt><dd>${escapeHtml(scannedHost)}</dd></div></dl></section>
+<dl class="strip"><div><dt>Type</dt><dd>${escapeHtml(typeLabel)}</dd></div><div><dt>Coverage</dt><dd>${covPct}%</dd></div><div><dt>Last checked</dt><dd>${escapeHtml(checked)}</dd></div>${pushStrip}<div><dt>Address scanned</dt><dd>${escapeHtml(scannedHost)}</dd></div></dl></section>
 <div class="l2"><section class="wd2 ws" aria-label="Scores"><div class="rgs"><div class="rb"><div class="slab ${type}" style="--v:${trustV}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div>${statusPillHtml(listing)}</div><div class="rb"><div class="slab sc${sec == null ? ' none' : ''}" style="--v:${secV}"><span>Security</span><b>${escapeHtml(secDisp)}</b></div>${statusPillHtml(listing)}</div></div><div class="cov "><div class="covh"><span>Evidence</span><b>${covPct}% coverage</b></div><div class="bar" role="img" aria-label="Evidence coverage ${covPct} percent. Below 60 percent is limited evidence."><i style="width:${covPct}%"></i><u></u></div></div></section>
 <section class="wd2 wf"><div class="wh"><h2>What we found</h2><p>${(report?.checks ?? []).length || 13} checks</p></div><ul class="ls f3">${findings || '<li class="unknown"><i></i><div><strong>Not checked yet</strong><span>Scores appear after the first scan.</span></div></li>'}</ul><a class="btn bl big" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a></section></div>
 <section class="alts"><div class="sh"><div><h2>Similar tools</h2><p>Ranked by Security Score, then Trust Score</p></div><a class="lk" href="/alternatives/${encodeURIComponent(listing.slug)}">See alternatives <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a></div><div class="g3t">${similar || '<p class="nt2">No similar tools yet.</p>'}</div></section>
@@ -1183,7 +1276,8 @@ export function renderCategory(
   const pages = totalPages(total, pageSize);
   const active: NavActive = category === 'mcp' ? 'mcp' : 'home';
   const rankOffset = (page - 1) * pageSize;
-  const tiles = listings
+  const ranked = sortByTrustScore(listings);
+  const tiles = ranked
     .map((l, i) => {
       const rank = rankOffset + i + 1;
       const ty = toolTypeForListing(l);
@@ -1193,11 +1287,12 @@ export function renderCategory(
       return `<article class="tile me tt ${ty}${top3}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">#${rank}</span><h3><a class="open" href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
     })
     .join('');
+  const range = pageRangeCount(page, pageSize, ranked.length, total);
   const body = `
 <a class="bk" href="/directory"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Directory</a>
-<header class="tp"><div><p class="eye">CATEGORY</p><h1>${escapeHtml(display)}</h1><p class="sub">${total.toLocaleString('en-US')} listings in this category, ranked by Trust Score.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}</p></div></header>
+<header class="tp"><div><p class="eye">CATEGORY</p><h1>${escapeHtml(display)}</h1><p class="sub">${total.toLocaleString('en-US')} listings in this category, ranked by Trust Score, then Security Score. Tools with limited evidence come last.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}</p></div></header>
 ${typeFilterPills()}
-<p class="cnt" data-cnt>${total.toLocaleString('en-US')} tools</p>
+<p class="cnt" data-cnt aria-live="polite">${escapeHtml(range)}</p>
 <div class="ug">${tiles || '<p class="nt2">No tools in this category yet.</p>'}</div>
 ${paginationNav({
   page,
@@ -1228,7 +1323,7 @@ ${paginationNav({
       { name: display, path: categoryPath(category, 1) },
       ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
     ],
-    jsonLd: itemListJsonLd(origin, display, path, listings),
+    jsonLd: itemListJsonLd(origin, display, path, ranked),
   });
 }
 

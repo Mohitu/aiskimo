@@ -92,13 +92,15 @@ const KEYWORD_RULES: ReadonlyArray<{ tag: UseTag; words: readonly string[] }> = 
   { tag: 'education', words: ['education', 'learning', 'tutor', 'course', 'classroom', 'student', 'teach', 'edtech', 'school'] },
 ];
 
+/** One compiled whole-word matcher for gaming keywords (sitemap / tag scans). */
+const GAMING_WHOLE_WORD_RE = new RegExp(
+  `(^|[^a-z0-9])(${GAMING_WHOLE_WORDS.join('|')})([^a-z0-9]|$)`,
+  'i',
+);
+
 /** Whole-word match (ASCII word boundaries) for gaming keywords. */
 export function haystackHasGamingWholeWord(hay: string): boolean {
-  for (const word of GAMING_WHOLE_WORDS) {
-    const re = new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`, 'i');
-    if (re.test(hay)) return true;
-  }
-  return false;
+  return GAMING_WHOLE_WORD_RE.test(hay);
 }
 
 export function isUseTag(value: string): value is UseTag {

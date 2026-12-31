@@ -14,8 +14,9 @@ import {
 import { indexableAlternativesSlugs, isSafetyIndexable } from './seoIndexability';
 import {
   USE_TAGS,
-  filterByUseTag,
   isUseTagPageIndexable,
+  listingUseTags,
+  type UseTag,
   useTagPath,
 } from './useTags';
 import { sortByTrustScore } from './mosaic';
@@ -121,9 +122,19 @@ export function listingSitemapEntries(
   }
 
   // /use pages: emit only pages that show ≥3 scanned listings with sufficient evidence.
+  // One listingUseTags pass per listing, then sort each tag bucket once.
+  const byUseTag = new Map<UseTag, Listing[]>();
+  for (const listing of published) {
+    for (const tag of listingUseTags(listing)) {
+      const bucket = byUseTag.get(tag);
+      if (bucket) bucket.push(listing);
+      else byUseTag.set(tag, [listing]);
+    }
+  }
   for (const tag of USE_TAGS) {
-    const inTag = sortByTrustScore(filterByUseTag(published, tag));
-    if (inTag.length === 0) continue;
+    const matched = byUseTag.get(tag);
+    if (!matched?.length) continue;
+    const inTag = sortByTrustScore(matched);
     const lastmod = newestLastmod(inTag);
     const pages = totalPages(inTag.length, DIRECTORY_PAGE_SIZE);
     for (let page = 1; page <= pages; page++) {

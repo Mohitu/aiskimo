@@ -120,9 +120,11 @@ function listingCoverage(listing: Listing): number {
 
 /**
  * Featured / top-rank eligibility: numeric Security score and enough coverage.
- * Unqualified listings still appear, but after every qualified one.
+ * Limited-evidence / unscored listings still appear, but after every qualified one.
  */
 export function isRankQualified(listing: Listing): boolean {
+  const label = listing.trust?.label;
+  if (label === 'insufficient_evidence' || label === 'not_checked') return false;
   const sec = listing.trust?.security.score;
   if (sec == null || !Number.isFinite(sec)) return false;
   const coverage = listingCoverage(listing);

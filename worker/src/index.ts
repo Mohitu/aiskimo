@@ -68,6 +68,7 @@ import {
 import { isWorkerStaticAssetPath } from '../../src/domain/listings/workerStaticPaths';
 import { agentsHtmlRedirect } from '../../src/domain/archive/agentsRoutes';
 import { archiveRedirectFor, canonicalRedirect } from '../../src/domain/archive/redirects';
+import { apexHttpsRedirectUrl } from '../../src/domain/listings/hostRedirects';
 import { robotsNoindexForHost } from '../../src/ssr/requestHost';
 import { qualifiesForSecurityCheckedBadge } from '../../src/domain/trust/types';
 import { METHODOLOGY } from '../../src/domain/trust/methodology';
@@ -550,6 +551,13 @@ export default {
     const pub = publicOrigin(req, env);
     const requestHost = url.hostname;
     const secure = (res: Response) => withSecurity(res, requestHost);
+
+    // www → apex and http → https (leave *.workers.dev preview hosts alone)
+    const hostCanon = apexHttpsRedirectUrl(req);
+    if (hostCanon && (method === 'GET' || method === 'HEAD')) {
+      await logRequest(env, req, path, 301, 'host_redirect');
+      return secure(Response.redirect(hostCanon, 301));
+    }
 
     // Canonical trailing-slash / uppercase
     const canon = canonicalRedirect(pub, path, url.search);

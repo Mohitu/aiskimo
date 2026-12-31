@@ -9,18 +9,24 @@ function init(r,q0){
   }));
   // tabs
   $$('[data-tabs]',r).forEach(w=>{ const bs=$$('[data-tab]',w); bs.forEach(b=>b.addEventListener('click',()=>{ press(bs,b); $$('[data-pane]',w).forEach(p=>tg(p,'hide',p.dataset.pane!==b.dataset.tab)); })); });
-  // use case: filter and pages
+  // use / category grids: type filter only on SSR pages (server owns pagination)
   const ug=$('.ug',r);
-  if(ug){ const PER=27, tiles=$$('.tt',ug), fs=$$('[data-f]',r), ps=$$('.pgn [data-p]',r); let f='all', p=1;
-    const draw=()=>{ const m=tiles.filter(t=>f==='all'||t.dataset.ty===f), far=p>3, on=far?[]:m.slice((p-1)*PER,p*PER), last=f==='all'?40:Math.ceil(m.length/PER);
-      tiles.forEach(t=>{ tg(t,'hide',!on.includes(t)); tg(t,'t3',p===1&&on.indexOf(t)>-1&&on.indexOf(t)<3); }); tg($('[data-far]',r),'hide',!far);
-      $('[data-cnt]',r).textContent=f==='all'?((p-1)*PER+1).toLocaleString('en-AU')+' to '+Math.min(p*PER,1064).toLocaleString('en-AU')+' of 1,064 tools':on.length+' shown in '+fs.find(b=>b.dataset.f===f).textContent.trim();
-      ps.forEach(b=>{ const n=+b.dataset.p; if(n===p) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); tg(b,'hide',n>last); });
-      tg($('.pgn span',r),'hide',last<40); tg($('.pgn',r),'hide',last<2); $('[data-go=prev]',r).disabled=p===1; $('[data-go=next]',r).disabled=p>=last; };
-    const go=n=>{ p=n; draw(); $('.key',r).scrollIntoView({block:'center'}); };
-    fs.forEach(b=>b.addEventListener('click',()=>{ f=b.dataset.f; p=1; press(fs,b); draw(); }));
-    ps.forEach(b=>b.addEventListener('click',()=>go(+b.dataset.p)));
-    $('[data-go=prev]',r).addEventListener('click',()=>go(p===40?3:p-1)); $('[data-go=next]',r).addEventListener('click',()=>go(p===3?40:p+1)); }
+  if(ug){
+    const tiles=$$('.tt',ug), fs=$$('[data-f]',r), cnt=$('[data-cnt]',r), baseCnt=cnt?cnt.textContent:'';
+    let f='all';
+    const draw=()=>{
+      const m=tiles.filter(t=>f==='all'||t.dataset.ty===f);
+      tiles.forEach((t,i)=>{ tg(t,'hide',!m.includes(t)); tg(t,'t3',f==='all'&&i<3&&m.includes(t)); });
+      if(cnt){
+        if(f==='all') cnt.textContent=baseCnt;
+        else{
+          const label=(fs.find(b=>b.dataset.f===f)?.textContent||f).replace(/\s+/g,' ').trim();
+          cnt.textContent=m.length+' shown in '+label;
+        }
+      }
+    };
+    fs.forEach(b=>b.addEventListener('click',()=>{ f=b.dataset.f; press(fs,b); draw(); }));
+  }
   // scoring: weights and label picker
   const wb=$$('[data-w]',r), wd=$$('[data-d]',r); wb.forEach(b=>b.addEventListener('click',()=>{ $$('.q',r).forEach(x=>x.setAttribute('aria-pressed',x.dataset.w===b.dataset.w)); wd.forEach(d=>tg(d,'hide',d.dataset.d!==b.dataset.w));
     if(b.matches('.wb button')){ const li=b.parentElement, was=$('.wdi',li); $$('.wdi',r).forEach(x=>x.remove()); $$('.wb button',r).forEach(x=>x.setAttribute('aria-expanded',false)); if(!was){ const c=document.createElement('div'); c.className='wdi'; c.innerHTML=wd.find(d=>d.dataset.d===b.dataset.w).innerHTML; li.append(c); b.setAttribute('aria-expanded',true); } } }));

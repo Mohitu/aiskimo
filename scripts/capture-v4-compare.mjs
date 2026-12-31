@@ -15,6 +15,7 @@ const storeCompare = '/cursor/stores/self/design/v4-compare';
 const designDir = '/cursor/stores/self/design/v4';
 const designGrok = '/cursor/stores/self/design/v4-grok';
 const toolsJson = resolve(designGrok, 'tools.json');
+const listingsJson = resolve(designGrok, 'listings.json');
 
 mkdirSync(storeCompare, { recursive: true });
 mkdirSync(resolve(root, 'public/design-v4-compare'), { recursive: true });
@@ -57,7 +58,7 @@ function typeToCategories(ty) {
   return ['productivity'];
 }
 
-function toolToListing(t) {
+function toolToListing(t, longByName = new Map()) {
   const slug = String(t.name || t.n)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -74,27 +75,40 @@ function toolToListing(t) {
     const status = st === 'pass' || st === 'warn' || st === 'fail' ? st : 'unknown';
     const maxPoints = meta.max;
     const points = status === 'pass' ? maxPoints : status === 'warn' ? Math.round(maxPoints / 2) : 0;
+    const evidence =
+      status === 'unknown'
+        ? { incomplete: true }
+        : meta.id === 'maintenance'
+          ? { ok: true, pushedAt: '2026-12-29T12:00:00.000Z', source: 'github' }
+          : { ok: true };
     checks.push({
       id: meta.id,
       pillar: meta.pillar,
       status: status === 'unknown' ? 'skip' : status,
       summary: reason,
-      evidence: status === 'unknown' ? { incomplete: true } : { ok: true },
+      evidence,
       points: status === 'unknown' ? 0 : points,
       maxPoints,
       scoringNote: '',
     });
   }
   const isBotpress = slug === 'botpress';
+  const shortDesc = t.description || t.d || '';
+  const longDesc = longByName.get(t.name || t.n) || '';
+  const description =
+    longDesc.length > shortDesc.length ? longDesc : shortDesc || longDesc;
+  const categories = isBotpress ? ['agent', 'coding', 'open-source'] : cat;
+  const cov = t.coverage ?? t.cov ?? 80;
+  const limited = cov < 60 || t.security == null || t.security === 'n/a';
   return {
     id: slug,
     slug,
     name: t.name || t.n,
-    description: t.description || t.d || '',
+    description,
     url: isBotpress ? 'https://botpress.com' : `https://example.com/${slug}`,
     githubUrl: isBotpress ? 'https://github.com/botpress/botpress' : undefined,
     kind: cat[0] === 'mcp' ? 'mcp_server' : cat[0] === 'agent' ? 'agent' : 'tool',
-    categories: cat,
+    categories,
     builtWith: [],
     submittedBy: 'preview',
     status: 'published',
@@ -102,10 +116,10 @@ function toolToListing(t) {
     updatedAt: '2026-12-31T00:00:00Z',
     host: isBotpress ? 'botpress.com' : 'example.com',
     trust: {
-      label: (t.coverage ?? t.cov ?? 100) < 60 ? 'limited_evidence' : 'strong',
-      labelText: (t.coverage ?? t.cov ?? 100) < 60 ? 'Limited evidence' : 'Strong',
+      label: limited ? 'insufficient_evidence' : 'strong',
+      labelText: limited ? 'Limited evidence' : 'Strong',
       checkedAt: '2026-12-31T00:00:00.000Z',
-      coverage: t.coverage ?? t.cov ?? 80,
+      coverage: cov,
       security: {
         score:
           t.security === 'n/a' || t.security == null
@@ -125,7 +139,7 @@ function toolToListing(t) {
         summary: '',
         points: 0,
         maxPoints: 0,
-        coverage: t.coverage ?? t.cov ?? 0,
+        coverage: cov,
       },
       checks,
       limitations: [],
@@ -134,7 +148,13 @@ function toolToListing(t) {
 }
 
 const tools = JSON.parse(readFileSync(toolsJson, 'utf8'));
-const listings = tools.map((t) => toolToListing(t));
+const longByName = new Map();
+if (existsSync(listingsJson)) {
+  for (const row of JSON.parse(readFileSync(listingsJson, 'utf8'))) {
+    if (row?.name && row?.description) longByName.set(row.name, row.description);
+  }
+}
+const listings = tools.map((t) => toolToListing(t, longByName));
 const botpress = listings.find((l) => l.slug === 'botpress') || listings[0];
 if (!botpress) throw new Error('No listings in tools.json');
 

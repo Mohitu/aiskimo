@@ -80,7 +80,10 @@ const CATALOGUE_COLUMNS = `
  * Security, coverage. Matches `sortByTrustScore` / isRankQualified.
  */
 const RANK_ORDER_BY = `CASE
-         WHEN l.security_score IS NOT NULL AND COALESCE(l.coverage, 0) >= 60 THEN 0
+         WHEN l.security_score IS NOT NULL
+          AND COALESCE(l.coverage, 0) >= 60
+          AND COALESCE(l.combined_label, '') NOT IN ('insufficient_evidence', 'not_checked')
+         THEN 0
          ELSE 1
        END,
        l.trust_score DESC NULLS LAST,
