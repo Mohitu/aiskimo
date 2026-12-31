@@ -59,29 +59,28 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html.indexOf('Alpha')).toBeLessThan(html.indexOf('Beta'));
     expect(html.indexOf('Beta')).toBeLessThan(html.indexOf('Gamma'));
     for (const l of listings) {
-      expect(html).toContain(`href="https://aiskimo.com/l/${l.slug}"`);
+      expect(html).toContain(`href="https://aiskimo.com/tools/${l.slug}/safety"`);
+      expect(html).toContain(`data-report-modal`);
+      expect(html).toContain(`data-slug="${l.slug}"`);
     }
-    const ranked = assignMosaicRanks(sortByTrustScore(listings));
+    const ranked = assignMosaicRanks(sortByTrustScore(listings), 0, 'list');
     expect(ranked[0].slug).toBe('alpha');
     expect(ranked[0].rank).toBe(1);
-    expect(html).toContain('score-badge');
-    expect(html).toContain('band-green');
+    expect(ranked.every((t) => t.mosaicSize !== 'large')).toBe(true);
     expect(html).toContain('use-chips');
     expect(html).toContain('use-chips-more');
     expect(html).toContain('hero-search-form');
     expect(html).toContain('grid-auto-flow: dense');
     expect(html).not.toContain('class="rrail"');
-    expect(html).toContain('Top by trust');
-    expect(html).not.toContain('Top by security');
     expect(html).toMatch(/use-chips-more[^>]*aria-expanded="false"/);
-    expect(html).toMatch(/size-(large|wide|tall|small)/);
-    // Rich top tiles expose findings, coverage, dual scores, and a safety report link.
+    expect(html).toMatch(/size-(wide|small)/);
+    expect(html).not.toMatch(/mosaic-tile size-large/);
+    // Medium tiles expose findings, coverage, dual scores, and a safety report link.
     expect(html).toContain('mosaic-findings');
     expect(html).toContain('mosaic-coverage');
     expect(html).toContain('mosaic-subscores');
     expect(html).toContain('View safety report');
-    expect(html).toContain('href="https://aiskimo.com/tools/alpha/safety"');
-    expect(html).toContain('Scored with public evidence.');
+    expect(html).toContain('trust-block');
   });
 
   it('compact empty-description tiles still show category + one use tag', () => {
@@ -105,6 +104,8 @@ describe('Round 11 mosaic layout SSR', () => {
     expect(html).toContain('min(100%, 720px)');
     expect(html).toContain('repeat(4, minmax(0, 1fr))');
     expect(html).toContain('align-items: stretch');
+    expect(html).toContain('Featured tools');
+    expect(html).toContain('shell-home');
   });
 
   it('use/gaming follows noindex when fewer than 3 scanned tagged listings', () => {
@@ -117,7 +118,7 @@ describe('Round 11 mosaic layout SSR', () => {
     });
     expect(thin).toContain('noindex');
     expect(thin).toContain('AI tools for gaming');
-    expect(thin).toContain(`href="https://aiskimo.com/l/${gaming[0].slug}"`);
+    expect(thin).toContain(`href="https://aiskimo.com/tools/${gaming[0].slug}/safety"`);
 
     const richPool = [1, 2, 3].map((i) =>
       scoredListing(`game-${i}`, `Game ${i}`, 80 - i, 'AI for gaming quests.', ['llm']),

@@ -89,10 +89,11 @@ describe('mosaic', () => {
   it('uses a mixed fixed-size pack pattern', () => {
     expect(mosaicPatternsFillRows()).toBe(true);
     expect(mosaicPatternsAreMixed()).toBe(true);
-    expect(new Set(MOSAIC_SIZE_PATTERN)).toEqual(new Set(['large', 'wide', 'tall', 'small']));
+    // Round 21 featured pattern: large / wide / small (tall only via hole-fill).
+    expect(new Set(MOSAIC_SIZE_PATTERN)).toEqual(new Set(['large', 'wide', 'small']));
   });
 
-  it('assigns large/wide/tall for top ranks', () => {
+  it('assigns large/wide for top ranks', () => {
     expect(mosaicSizeForScore(90, 1)).toBe('large');
     const ranked = assignMosaicRanks([
       withScore('z', 50),
@@ -105,7 +106,7 @@ describe('mosaic', () => {
     expect(ranked.map((r) => r.slug)).toEqual(['a', 'm', 'z', 'n', 'o', 'p']);
     expect(ranked[0]).toMatchObject({ rank: 1, mosaicSize: 'large', mosaicCols: 2, mosaicRows: 2 });
     expect(ranked[1]).toMatchObject({ mosaicSize: 'wide', mosaicCols: 2, mosaicRows: 1 });
-    expect(ranked[2]).toMatchObject({ mosaicSize: 'tall', mosaicCols: 1, mosaicRows: 2 });
+    expect(ranked[2]).toMatchObject({ mosaicSize: 'wide', mosaicCols: 2, mosaicRows: 1 });
     expect(mosaicLayoutForRank(1, 0)).toMatchObject({ size: 'large', cols: 2, rows: 2 });
   });
 

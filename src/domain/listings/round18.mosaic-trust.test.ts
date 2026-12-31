@@ -238,7 +238,8 @@ describe('Round 18 mosaic CSS-only', () => {
   it('assigns large/wide/tall/small sizes deterministically', () => {
     expect(mosaicLayoutForRank(1, 0)).toMatchObject({ size: 'large', cols: 2, rows: 2 });
     expect(mosaicLayoutForRank(2, 1)).toMatchObject({ size: 'wide', cols: 2, rows: 1 });
-    expect(mosaicLayoutForRank(3, 2)).toMatchObject({ size: 'tall', cols: 1, rows: 2 });
+    // Round 21 featured pattern: ranks 2–3 are medium (wide); tall is hole-fill only.
+    expect(mosaicLayoutForRank(3, 2)).toMatchObject({ size: 'wide', cols: 2, rows: 1 });
     const listings = Array.from({ length: 12 }, (_, i) =>
       listingFromChecks(`t${i}`, [...fullSecurityPass, ...fullTrustPass]),
     );

@@ -2,9 +2,9 @@ import { findAlternatives } from '@/domain/listings/alternatives';
 import { categoryDisplayName } from '@/domain/listings/categoryLabels';
 import {
   assignMosaicRanks,
-  mosaicScoreBand,
   scanStatusLabel,
   sortByTrustScore,
+  type MosaicMode,
   type RankedListing,
 } from '@/domain/listings/mosaic';
 import {
@@ -21,6 +21,13 @@ import {
   isAlternativesIndexable,
   isSafetyIndexable,
 } from '@/domain/listings/seoIndexability';
+import {
+  TOOL_TYPES,
+  toolTypeForListing,
+  toolTypeLabel,
+  toolTypeSurface,
+  TOOL_TYPE_COLORS,
+} from '@/domain/listings/toolTypes';
 import type { Listing } from '@/domain/listings/types';
 import {
   USE_TAGS,
@@ -41,6 +48,7 @@ import {
   layout,
   type NavActive,
 } from '@/ssr/layout';
+import { evidenceMapCompactHtml, evidenceMapHtml } from '@/ssr/evidenceMap';
 import { CHECK_TITLES, qualifiesForSecurityCheckedBadge } from '@/domain/trust/types';
 
 function scoreCard(title: string, pillar: PillarScore | undefined): string {
@@ -137,13 +145,6 @@ function checkBlock(c: CheckResult): string {
     <p class="muted" style="margin:.35rem 0 0;font-size:.85rem">${escapeHtml(c.scoringNote)}</p>
     ${formatEvidence(c.evidence)}
   </article>`;
-}
-
-function scoreBadgeHtml(listing: Listing): string {
-  const score = listing.trust?.trust.score ?? listing.trust?.security.score ?? null;
-  const band = mosaicScoreBand(score);
-  const label = score == null ? 'n/a' : String(score);
-  return `<span class="score-badge band-${band}" title="Trust score">${escapeHtml(label)}</span>`;
 }
 
 /** Weak trailing words that look broken when an ellipsis follows (e.g. "to…"). */
@@ -288,6 +289,11 @@ export function topFindings(listing: Listing, limit = 2): MosaicFinding[] {
   return signals.slice(0, limit);
 }
 
+function findingStatusLabel(status: CheckResult['status']): string {
+  if (status === 'unknown' || status === 'skip') return 'UNKNOWN';
+  return status.toUpperCase();
+}
+
 function mosaicFindingsHtml(listing: Listing, limit = 2): string {
   const findings = topFindings(listing, limit);
   if (!findings.length) {
@@ -299,8 +305,9 @@ function mosaicFindingsHtml(listing: Listing, limit = 2): string {
   const items = findings
     .map((c) => {
       const summary = clipAtWord(c.summary, 72);
+      const st = findingStatusLabel(c.status);
       return `<li class="mosaic-finding status-${c.status}">
-        <span class="mosaic-finding-status">${escapeHtml(c.status)}</span>
+        <span class="mosaic-finding-status">${escapeHtml(st)}</span>
         <span class="mosaic-finding-title">${escapeHtml(c.title)}</span>
         <span class="mosaic-finding-summary">${escapeHtml(summary)}</span>
       </li>`;
@@ -309,26 +316,53 @@ function mosaicFindingsHtml(listing: Listing, limit = 2): string {
   return `<ul class="mosaic-findings" aria-label="Top findings">${items}</ul>`;
 }
 
-function mosaicCoverageHtml(listing: Listing): string {
+/** Evidence coverage bar with 60% threshold tick and hatched unchecked portion. */
+export function mosaicCoverageHtml(listing: Listing): string {
   const cov = listing.trust?.coverage;
   if (cov == null) {
-    return `<div class="mosaic-coverage is-empty"><span class="mosaic-coverage-label">Coverage unknown</span></div>`;
+    return `<div class="mosaic-coverage is-empty" aria-label="Evidence coverage">
+      <span class="mosaic-coverage-label">Evidence</span>
+      <div class="mosaic-coverage-track is-unknown" aria-hidden="true"><div class="mosaic-coverage-hatch"></div></div>
+      <span class="mosaic-coverage-value">n/a</span>
+    </div>`;
   }
   const pct = Math.max(0, Math.min(100, Math.round(cov)));
-  return `<div class="mosaic-coverage" style="--cov:${pct}%">
-    <div class="mosaic-coverage-track" aria-hidden="true"><div class="mosaic-coverage-bar"></div></div>
-    <span class="mosaic-coverage-label">${pct}% coverage</span>
+  const unchecked = Math.max(0, 100 - pct);
+  return `<div class="mosaic-coverage" style="--cov:${pct}%;--unc:${unchecked}%" aria-label="Evidence coverage ${pct}%">
+    <span class="mosaic-coverage-label">Evidence</span>
+    <div class="mosaic-coverage-track" aria-hidden="true">
+      <div class="mosaic-coverage-bar"></div>
+      <div class="mosaic-coverage-hatch"></div>
+      <span class="mosaic-coverage-tick" title="60% threshold"></span>
+    </div>
+    <span class="mosaic-coverage-value">${pct}%</span>
   </div>`;
 }
 
 function mosaicSubscoresHtml(listing: Listing): string {
   const sec = listing.trust?.security.score;
   const tru = listing.trust?.trust.score;
-  const secLabel = sec == null ? 'n/a' : String(sec);
-  const truLabel = tru == null ? 'n/a' : String(tru);
+  const secLabel = sec == null ? 'Not scored' : String(sec);
+  const truLabel = tru == null ? 'Not scored' : String(tru);
   return `<div class="mosaic-subscores" aria-label="Pillar scores">
     <span class="mosaic-subscore"><span class="mosaic-subscore-label">Security</span> <strong>${escapeHtml(secLabel)}</strong></span>
     <span class="mosaic-subscore"><span class="mosaic-subscore-label">Trust</span> <strong>${escapeHtml(truLabel)}</strong></span>
+  </div>`;
+}
+
+/** Type-coloured Trust score square used on large / medium tiles and the report modal. */
+export function trustScoreBlockHtml(
+  listing: Listing,
+  opts?: { size?: 'lg' | 'md' | 'sm' },
+): string {
+  const type = toolTypeForListing(listing);
+  const score = listing.trust?.trust.score;
+  const fill = TOOL_TYPE_COLORS[type];
+  const size = opts?.size ?? 'md';
+  const display = score == null ? 'n/a' : String(Math.round(score));
+  return `<div class="trust-block size-${size}" style="background:${fill}" aria-label="Trust score ${display}">
+    <span class="trust-block-label">TRUST</span>
+    <span class="trust-block-num">${escapeHtml(display)}</span>
   </div>`;
 }
 
@@ -352,38 +386,38 @@ export function mosaicTagLabels(listing: Listing, maxUse = 2): { category: strin
 }
 
 function mosaicTile(l: RankedListing, origin: string): string {
-  const href = `${origin}/l/${encodeURIComponent(l.slug)}`;
   const safetyHref = `${origin}/tools/${encodeURIComponent(l.slug)}/safety`;
-  const topKicker =
-    l.rank <= 3
-      ? `<p class="mosaic-kicker">Top by trust</p>`
-      : '';
-  const sizeClass = `size-${l.mosaicSize}${l.compact ? ' is-compact' : ''}`;
+  const type = toolTypeForListing(l);
+  const typeLabel = toolTypeLabel(type);
+  const trustScore = l.trust?.trust.score;
+  const surface = toolTypeSurface(type, trustScore);
+  const sizeClass = `size-${l.mosaicSize}${l.compact ? ' is-compact' : ''} type-${type}`;
   const { category: cat, useLabels } = mosaicTagLabels(l, l.mosaicSize === 'tall' ? 1 : 2);
+  const status = scanStatusLabel(l);
+  const openAttrs = `href="${safetyHref}" data-report-modal data-slug="${escapeHtml(l.slug)}" data-tool-type="${type}"`;
 
   if (l.compact || l.mosaicSize === 'small') {
-    const pills: string[] = [`<span class="pill">${escapeHtml(cat)}</span>`];
-    if (useLabels[0]) {
-      pills.push(`<span class="pill use-pill">${escapeHtml(useLabels[0])}</span>`);
-    }
-    return `<a class="mosaic-tile ${sizeClass} hov-card" href="${href}">
+    const chip1 = escapeHtml(cat);
+    const chip2 = escapeHtml(useLabels[0] ?? typeLabel);
+    return `<a class="mosaic-tile ${sizeClass} is-solid hov-card" ${openAttrs} style="background:${surface.background};color:${surface.color}">
       <div class="mosaic-top">
         <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
-        ${scoreBadgeHtml(l)}
+        <span class="mosaic-trust-inline">${trustScore == null ? 'n/a' : Math.round(trustScore)}</span>
       </div>
       <p class="mosaic-title">${escapeHtml(l.name)}</p>
-      <div class="mosaic-pills" aria-label="Tags">${pills.join('')}</div>
+      <div class="mosaic-pills mosaic-pills-dark" aria-label="Tags">
+        <span class="pill">${chip1}</span>
+        <span class="pill">${chip2}</span>
+      </div>
     </a>`;
   }
 
   const showFindings = l.mosaicSize === 'large' || l.mosaicSize === 'wide';
   const richHero = l.mosaicSize === 'large';
-  // Clip budgets leave CSS line-clamp as the visual limit (fill the tile).
   const descBudget =
-    l.mosaicSize === 'large' ? 280 : l.mosaicSize === 'wide' ? 180 : l.mosaicSize === 'tall' ? 220 : 96;
+    l.mosaicSize === 'large' ? 220 : l.mosaicSize === 'wide' ? 140 : l.mosaicSize === 'tall' ? 180 : 96;
   const desc = clipAtWord(l.description, descBudget);
-  const status = scanStatusLabel(l);
-  const findingsLimit = l.mosaicSize === 'wide' ? 1 : 2;
+  const findingsLimit = l.mosaicSize === 'wide' ? 2 : 2;
   const findingsHtml = showFindings ? mosaicFindingsHtml(l, findingsLimit) : '';
   const pills = `<div class="mosaic-pills" aria-label="Tags">
       <span class="pill">${escapeHtml(cat)}</span>
@@ -392,44 +426,61 @@ function mosaicTile(l: RankedListing, origin: string): string {
     </div>`;
 
   if (richHero) {
-    return `<article class="mosaic-tile ${sizeClass} is-rich hov-card">
-    ${topKicker}
-    <div class="mosaic-top">
-      <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
-      ${scoreBadgeHtml(l)}
-    </div>
-    <a class="mosaic-title-link" href="${href}"><span class="mosaic-title">${escapeHtml(l.name)}</span></a>
-    <div class="mosaic-rich-grid">
-      <div class="mosaic-rich-main">
+    return `<a class="mosaic-tile ${sizeClass} is-rich is-white hov-card" ${openAttrs}>
+    <div class="mosaic-rich-head">
+      <div class="mosaic-rich-copy">
+        <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
+        <span class="mosaic-title">${escapeHtml(l.name)}</span>
         ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
-        ${findingsHtml}
       </div>
-      <div class="mosaic-rich-side">
-        ${mosaicCoverageHtml(l)}
-        ${mosaicSubscoresHtml(l)}
-        ${pills}
-        <a class="mosaic-safety" href="${safetyHref}">View safety report</a>
-      </div>
+      ${trustScoreBlockHtml(l, { size: 'lg' })}
     </div>
-  </article>`;
+    <div class="mosaic-score-row">
+      ${mosaicSubscoresHtml(l)}
+      ${mosaicCoverageHtml(l)}
+    </div>
+    ${evidenceMapCompactHtml(l)}
+    ${findingsHtml}
+    <div class="mosaic-rich-foot">
+      ${pills}
+      <span class="mosaic-safety">View safety report →</span>
+    </div>
+  </a>`;
   }
 
-  return `<a class="mosaic-tile ${sizeClass} hov-card" href="${href}">
-    ${topKicker}
-    <div class="mosaic-top">
-      <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
-      ${scoreBadgeHtml(l)}
+  const tinted = l.mosaicSize === 'wide' && (trustScore ?? 0) >= 70;
+  const wideStyle = tinted
+    ? `style="background:${TOOL_TYPE_COLORS[type]}14"`
+    : '';
+  return `<a class="mosaic-tile ${sizeClass} is-medium is-white hov-card" ${openAttrs} ${wideStyle}>
+    <div class="mosaic-rich-head">
+      <div class="mosaic-rich-copy">
+        <span class="mosaic-rank" aria-label="Rank ${l.rank}">#${l.rank}</span>
+        <span class="mosaic-title">${escapeHtml(l.name)}</span>
+      </div>
+      ${trustScoreBlockHtml(l, { size: 'sm' })}
     </div>
-    <p class="mosaic-title">${escapeHtml(l.name)}</p>
     ${desc ? `<p class="mosaic-body">${escapeHtml(desc)}</p>` : ''}
+    <div class="mosaic-score-row">
+      ${mosaicSubscoresHtml(l)}
+      ${mosaicCoverageHtml(l)}
+    </div>
     ${findingsHtml}
-    ${pills}
+    <div class="mosaic-rich-foot">
+      ${pills}
+      <span class="mosaic-safety">View safety report →</span>
+    </div>
   </a>`;
 }
 
 /** Exported for edge Cache API fragment caching (home / directory). */
-export function mosaicGrid(listings: Listing[], origin: string, rankOffset = 0): string {
-  const ranked = assignMosaicRanks(listings, rankOffset);
+export function mosaicGrid(
+  listings: Listing[],
+  origin: string,
+  rankOffset = 0,
+  mode: MosaicMode = 'featured',
+): string {
+  const ranked = assignMosaicRanks(listings, rankOffset, mode);
   if (!ranked.length) return '<p class="muted">No listings are published yet.</p>';
   return `<div class="mosaic" role="list">${ranked.map((l) => mosaicTile(l, origin)).join('')}</div>`;
 }
@@ -438,24 +489,54 @@ function heroSearch(opts?: { query?: string; action?: string; inputId?: string }
   const q = opts?.query ?? '';
   const action = opts?.action ?? '/search';
   const id = opts?.inputId ?? 'hero-q';
-  return `<div class="hero-search">
+  return `<div class="hero-search" data-typeahead>
     <form class="hero-search-form" action="${escapeHtml(action)}" method="get" role="search">
       <label class="sr-only" for="${escapeHtml(id)}">Search AI tools</label>
-      <input id="${escapeHtml(id)}" type="search" name="q" value="${escapeHtml(q)}" placeholder="Search name, description, category, or tags" autocomplete="off" />
+      <input id="${escapeHtml(id)}" type="search" name="q" value="${escapeHtml(q)}" placeholder="Search name, description, category, or tags" autocomplete="off" aria-autocomplete="list" aria-controls="${escapeHtml(id)}-suggest" />
       <button class="btn-primary" type="submit">Search</button>
     </form>
+    <ul id="${escapeHtml(id)}-suggest" class="hero-suggest" role="listbox" hidden></ul>
   </div>`;
 }
 
 function useChipsRow(active?: UseTag | null): string {
-  const chips = USE_TAGS.map((tag) => {
+  const chips = USE_TAGS.map((tag, i) => {
     const on = active === tag ? ' on' : '';
-    return `<a class="use-chip${on}" href="${useTagPath(tag)}">${escapeHtml(USE_TAG_LABELS[tag])}</a>`;
+    const priority = i < 5 ? ' is-priority' : '';
+    return `<a class="use-chip${on}${priority}" href="${useTagPath(tag)}">${escapeHtml(USE_TAG_LABELS[tag])}</a>`;
   }).join('');
   return `<div class="use-chips-shell">
     <nav id="use-chips" class="use-chips" aria-label="Use cases">${chips}</nav>
     <button type="button" class="use-chips-more" aria-expanded="false" aria-controls="use-chips">More</button>
   </div>`;
+}
+
+function typeFilterPills(): string {
+  const all = `<button type="button" class="type-filter on" data-type="all"><span class="type-dot" style="background:${color.ink}"></span>All types</button>`;
+  const rest = TOOL_TYPES.map(
+    (t) =>
+      `<button type="button" class="type-filter" data-type="${t}"><span class="type-dot" style="background:${TOOL_TYPE_COLORS[t]}"></span>${escapeHtml(toolTypeLabel(t))}</button>`,
+  ).join('');
+  return `<div class="type-filters" role="toolbar" aria-label="Filter by tool type">${all}${rest}</div>`;
+}
+
+/** Dense compact pills for the "More from the directory" strip. */
+export function directoryPillsHtml(listings: Listing[], origin: string): string {
+  if (!listings.length) return '';
+  const items = listings
+    .map((l) => {
+      const type = toolTypeForListing(l);
+      const score = l.trust?.trust.score;
+      const surface = toolTypeSurface(type, score);
+      const href = `${origin}/tools/${encodeURIComponent(l.slug)}/safety`;
+      const scoreText = score == null ? 'n/a' : String(Math.round(score));
+      return `<a class="dir-pill" href="${href}" data-report-modal data-slug="${escapeHtml(l.slug)}" data-tool-type="${type}" style="background:${surface.background};color:${surface.color}">
+        <span class="dir-pill-name">${escapeHtml(l.name)}</span>
+        <span class="dir-pill-score">${scoreText}</span>
+      </a>`;
+    })
+    .join('');
+  return `<div class="dir-pills" data-type-grid>${items}</div>`;
 }
 
 /** Numbered window so deepest page stays within ~5 clicks via first/prev/window/next/last. */
@@ -575,25 +656,28 @@ function deeperReviewCta(listing?: Listing): string {
   const slug = listing?.slug
     ? `<input type="hidden" name="listingSlug" value="${escapeHtml(listing.slug)}" />`
     : '';
-  return `<section class="section" id="deeper-review">
-    <h2>Request a deeper security review</h2>
-    <p class="lead">Automated scores are a starting point. AI×CYBER can run a deeper review for buyers or vendors.</p>
-    <p class="muted" style="margin:12px 0 0;font-size:15px;font-style:normal;max-width:620px">We'll follow up by email from <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. No automated emails are sent. No price is shown here: use Contact us and we'll reply.</p>
-    <form class="form" method="post" action="/api/trust/review-leads" style="margin-top:18px">
-      ${slug}
-      <input type="hidden" name="source" value="${listing ? 'listing' : 'vendor'}" />
-      <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
-      <label>Name<input name="name" required minlength="2" /></label>
-      <label>Email<input name="email" type="email" required /></label>
-      <label>Company<input name="company" /></label>
-      <label>What do you need?<textarea name="message" rows="4" placeholder="Scope, timeline, buyer vs vendor…"></textarea></label>
-      <label style="font-weight:500;display:flex;gap:8px;align-items:flex-start">
-        <input type="checkbox" name="consent" value="yes" required style="margin-top:3px" />
-        <span>I agree that AIskimo / AI×CYBER may store my contact details and message to follow up about this review request. We’ll follow up from ${CONTACT_EMAIL}. No automated emails are sent. Leads are retained for up to 12 months, then deleted.</span>
-      </label>
-      <button class="btn-primary" type="submit">Contact us</button>
-      <p class="muted" style="margin:0;font-size:.8rem">Operated by <a href="${COMPANY_URL}">AI×CYBER</a>. Contact <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
-    </form>
+  return `<section class="review-band" id="deeper-review">
+    <div class="review-band-inner">
+      <div class="review-copy">
+        <h2>Request a deeper security review</h2>
+        <p>Automated scores are a starting point. AI×CYBER can run a deeper review for buyers or vendors.</p>
+        <p class="review-email"><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
+      </div>
+      <form class="form review-form" method="post" action="/api/trust/review-leads">
+        ${slug}
+        <input type="hidden" name="source" value="${listing ? 'listing' : 'vendor'}" />
+        <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
+        <label>Name<input name="name" required minlength="2" autocomplete="name" /></label>
+        <label>Email<input name="email" type="email" required autocomplete="email" /></label>
+        <label>Tool URL<input name="company" type="url" placeholder="https://" /></label>
+        <label>Message<textarea name="message" rows="3" placeholder="Scope, timeline, buyer or vendor context"></textarea></label>
+        <label class="consent">
+          <input type="checkbox" name="consent" value="yes" required />
+          <span>I agree that AIskimo / AI×CYBER may store my contact details and message to follow up about this review request. Follow-up is from ${CONTACT_EMAIL}. No automated emails. Leads are kept up to 12 months, then deleted.</span>
+        </label>
+        <button class="btn-primary" type="submit">Contact us</button>
+      </form>
+    </div>
   </section>`;
 }
 
@@ -650,8 +734,10 @@ function directoryTabs(active: 'directory' | 'mcp' | 'methodology' | 'submit'): 
   </nav>`;
 }
 
-/** Home shows a ranked teaser; full crawlable catalogue lives at /directory. */
-const HOME_DIRECTORY_TEASER = 24;
+/** Home featured mosaic size (Round 21 bento). */
+const HOME_DIRECTORY_TEASER = 23;
+/** Compact pills after featured. */
+const HOME_MORE_PILLS = 80;
 
 export function renderHome(
   origin: string,
@@ -669,30 +755,54 @@ export function renderHome(
   const q = opts?.query?.trim();
   const totalPublished = opts?.totalPublished ?? published.length;
   const teaser = q ? top : top.slice(0, HOME_DIRECTORY_TEASER);
+  const more = q ? [] : top.slice(HOME_DIRECTORY_TEASER, HOME_DIRECTORY_TEASER + HOME_MORE_PILLS);
   const mosaicHtml = opts?.mosaicHtml ?? mosaicGrid(teaser, origin);
 
-  const body = `
-    ${directoryTabs('directory')}
+  const body = q
+    ? `
     ${masthead({
-      kicker: 'Trust Index · AI×CYBER',
-      title: q ? `Results for “${q}”` : 'Security and Trust scores for AI tools',
-      lede: q
-        ? `${published.length} matching published listing(s).`
-        : 'A public directory of AI tools, agents and MCP servers. Every listing gets a transparent <strong>Security Score</strong> and <strong>Trust Score</strong>, with evidence.',
+      kicker: 'TRUST INDEX · AI×CYBER',
+      title: `Results for "${q}"`,
+      lede: `${published.length} matching published listing(s).`,
     })}
     ${heroSearch({ query: q, inputId: 'hero-q-home' })}
     ${useChipsRow()}
     <section class="section mosaic-section">
-      <h2>${q ? 'Search results' : 'Featured tools'}</h2>
-      <p class="lead">${totalPublished} published listings, ranked by trust score${q ? ` · search “${escapeHtml(q)}”` : ''}. Top results appear as larger tiles. <a href="/directory">View full directory</a>.</p>
-      <div style="margin-top:16px">${mosaicHtml}</div>
-      ${
-        !q && totalPublished > HOME_DIRECTORY_TEASER
-          ? `<p class="muted" style="margin-top:14px"><a href="/directory">See all ${totalPublished} listings</a> · <a href="${directoryPath(2)}">Page 2</a></p>`
-          : !q
-            ? `<p class="muted" style="margin-top:14px"><a href="/directory">Full directory</a></p>`
-            : `<p class="muted" style="margin-top:14px"><a href="/search?q=${encodeURIComponent(q)}">Open search page</a></p>`
-      }
+      <div class="section-head">
+        <div>
+          <h2>Search results</h2>
+          <p class="lead">${published.length} matches, ranked by Trust Score.</p>
+        </div>
+        <a class="section-link" href="/directory">View full directory →</a>
+      </div>
+      <div class="mosaic-wrap">${mosaicHtml}</div>
+    </section>`
+    : `
+    <section class="home-hero">
+      <p class="hero-eyebrow">TRUST INDEX · AI×CYBER</p>
+      <h1>Security and Trust scores<br />for AI tools</h1>
+      <p class="hero-sub">A public directory of AI tools, agents and MCP servers. Every listing gets explainable Security and Trust scores with evidence.</p>
+      ${heroSearch({ inputId: 'hero-q-home' })}
+      ${useChipsRow()}
+    </section>
+    <section class="section mosaic-section">
+      <div class="section-head">
+        <div>
+          <h2>Featured tools</h2>
+          <p class="lead">${totalPublished.toLocaleString('en-US')} published listings, ranked by Trust Score</p>
+        </div>
+        <a class="section-link" href="/directory">View full directory →</a>
+      </div>
+      <div class="mosaic-wrap">${mosaicHtml}</div>
+    </section>
+    <section class="section more-section">
+      <h2>More from the directory</h2>
+      <p class="lead">Colour shows the type of tool. Deeper colour means a higher Trust Score. Select any tile for its evidence.</p>
+      ${typeFilterPills()}
+      ${directoryPillsHtml(more, origin)}
+      <div class="more-cta">
+        <a class="btn-ink" href="/directory">View full directory</a>
+      </div>
     </section>
     ${deeperReviewCta()}
   `;
@@ -707,6 +817,7 @@ export function renderHome(
     body,
     active: 'home',
     noindex: opts?.noindex,
+    shell: 'home',
     jsonLd: [
       {
         '@context': 'https://schema.org',
@@ -735,7 +846,7 @@ export function renderDirectory(
   const pages = totalPages(opts.total, pageSize);
   const path = directoryPath(opts.page);
   const rankOffset = (opts.page - 1) * pageSize;
-  const mosaicHtml = opts.mosaicHtml ?? mosaicGrid(listings, origin, rankOffset);
+  const mosaicHtml = opts.mosaicHtml ?? mosaicGrid(listings, origin, rankOffset, 'list');
   const body = `
     ${directoryTabs('directory')}
     ${masthead({
@@ -796,7 +907,7 @@ export function renderSearch(
     ${useChipsRow()}
     <section class="section mosaic-section">
       <h2>${q ? 'Matches' : 'Browse'}</h2>
-      <div style="margin-top:16px">${mosaicGrid(ranked, origin)}</div>
+      <div style="margin-top:16px">${mosaicGrid(ranked, origin, 0, 'list')}</div>
     </section>
   `;
   return layout({
@@ -841,7 +952,7 @@ export function renderUseTag(
     ${useChipsRow(tag)}
     <section class="section mosaic-section">
       <h2>${escapeHtml(label)}</h2>
-      <div style="margin-top:16px">${mosaicGrid(listings, origin, rankOffset)}</div>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, rankOffset, 'list')}</div>
       ${paginationNav({
         page: opts.page,
         total: opts.total,
@@ -1040,6 +1151,55 @@ function checksSection(
 }
 
 /** Distinct "Is X safe?" answer page (not a near-duplicate of the listing). */
+/** Lightweight HTML fragment for the report modal (cached with the safety page). */
+export function renderSafetyFragment(listing: Listing, opts?: { rank?: number }): string {
+  const report = listing.trust;
+  const type = toolTypeForListing(listing);
+  const typeLabel = toolTypeLabel(type);
+  const rank = opts?.rank;
+  const label = report?.labelText ?? 'Not checked';
+  const sec = report?.security.score;
+  const tru = report?.trust.score;
+  const checked = report?.checkedAt ? report.checkedAt.slice(0, 10) : 'Unknown';
+  const findings = topFindings(listing, 8);
+  const findingsHtml = findings.length
+    ? `<div class="report-findings">${findings
+        .map((f) => {
+          const st = findingStatusLabel(f.status);
+          return `<div class="mosaic-finding status-${f.status}">
+            <span class="mosaic-finding-status">${escapeHtml(st)}</span>
+            <span class="mosaic-finding-title">${escapeHtml(f.title)}</span>
+            <span class="mosaic-finding-summary">${escapeHtml(clipAtWord(f.summary, 120))}</span>
+          </div>`;
+        })
+        .join('')}</div>`
+    : `<p class="muted">No distinctive findings stored for this listing yet.</p>`;
+
+  return `<article class="safety-report" data-slug="${escapeHtml(listing.slug)}">
+    <div class="report-hero">
+      ${trustScoreBlockHtml(listing, { size: 'lg' })}
+      <div>
+        <p class="report-kicker">${rank != null ? `#${rank} · ` : ''}${escapeHtml(typeLabel)}</p>
+        <h1 id="report-modal-title">${escapeHtml(listing.name)}</h1>
+        <p class="report-desc">${escapeHtml(clipAtWord(listing.description, 220))}</p>
+        <p style="margin:10px 0 0"><span class="pill scan-pill">${escapeHtml(label)}${report?.stale ? ' · Stale' : ''}</span></p>
+      </div>
+    </div>
+    <div class="mosaic-score-row">
+      <span class="mosaic-subscore"><span class="mosaic-subscore-label">Security Score</span> <strong>${sec == null ? 'Not scored' : `${sec} / 100`}</strong></span>
+      <span class="mosaic-subscore"><span class="mosaic-subscore-label">Trust Score</span> <strong>${tru == null ? 'Not scored' : `${tru} / 100`}</strong></span>
+      ${mosaicCoverageHtml(listing)}
+    </div>
+    ${evidenceMapHtml(listing, { showHeadings: true, caption: true })}
+    <h2 style="margin:18px 0 8px;font-size:18px">Findings</h2>
+    ${findingsHtml}
+    <div class="report-foot">
+      <p>Last checked ${escapeHtml(checked)}. Automated, passive checks only. Not a penetration test or certification.</p>
+      <a class="btn-primary" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a>
+    </div>
+  </article>`;
+}
+
 export function renderSafetyPage(origin: string, listing: Listing, pool: Listing[]): string {
   const report = listing.trust;
   const answer = safetyAnswerSentence(listing);
@@ -1061,16 +1221,13 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
     .filter((c) => !perm.includes(c) && !privacy.includes(c) && !vulns.includes(c));
   const alts = findAlternatives(listing, pool, 8).filter(isSafetyIndexable);
   const limitations = report?.limitations ?? [];
+  const fragment = renderSafetyFragment(listing);
 
   const body = `
     <p class="muted" style="margin:0;font-size:13px"><a href="/directory">Directory</a> / <a href="/l/${encodeURIComponent(listing.slug)}">${escapeHtml(listing.name)}</a> / Safety</p>
-    ${masthead({
-      kicker: 'Safety answer · AIskimo',
-      title: `Is ${listing.name} safe?`,
-      lede: escapeHtml(answer),
-      actions: `<a class="btn-primary" href="/l/${encodeURIComponent(listing.slug)}">Full evidence on the listing</a>
-        <a class="btn-ghost" href="/methodology">How scoring works</a>`,
-    })}
+    <section class="section safety-page">
+      ${fragment}
+    </section>
     ${checksSection('What AIskimo checked', checkedBits, 'No completed check evidence is stored for this listing yet.')}
     ${checksSection('Permissions and access', perm, 'No authentication or permissions evidence is stored.')}
     ${checksSection('Privacy, training and retention', privacy, 'No privacy, training or retention evidence is stored.')}
@@ -1082,6 +1239,8 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
           ? `<ul class="limitations">${limitations.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>`
           : '<p class="lead">Unknown. No limitation notes are stored for this listing.</p>'
       }
+      <p class="lead" style="margin-top:12px">${escapeHtml(answer)}</p>
+      <p class="muted"><a href="/l/${encodeURIComponent(listing.slug)}">Full listing evidence</a> · <a href="/methodology">How scoring works</a></p>
     </section>
     <section class="section">
       <h2>Alternatives</h2>
@@ -1091,15 +1250,11 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
               .map((l) => {
                 const sec = l.trust?.security.score;
                 const tru = l.trust?.trust.score;
-                return `<p><a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a>: Security ${sec ?? 'Not scored yet'}, Trust ${tru ?? 'Not scored yet'} · <a href="/tools/${encodeURIComponent(l.slug)}/safety">Is ${escapeHtml(l.name)} safe?</a></p>`;
+                return `<p><a href="/tools/${encodeURIComponent(l.slug)}/safety" data-report-modal data-slug="${escapeHtml(l.slug)}">${escapeHtml(l.name)}</a>: Security ${sec ?? 'Not scored yet'}, Trust ${tru ?? 'Not scored yet'}</p>`;
               })
               .join('')}</div>`
           : '<p class="lead">Unknown. No scanned alternatives with current evidence are available yet.</p>'
       }
-    </section>
-    <section class="section">
-      <h2>How scoring works</h2>
-      <p class="lead">AIskimo publishes automated Security Score and Trust Score signals with stored evidence. Read the open methodology at <a href="/methodology">/methodology</a>. This page is not a certification.</p>
     </section>
   `;
 
@@ -1185,7 +1340,7 @@ export function renderCategory(
     ${useChipsRow()}
     <section class="section mosaic-section">
       <h2>${escapeHtml(display)} listings</h2>
-      <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize)}</div>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize, 'list')}</div>
     </section>
     ${paginationNav({
       page,
@@ -1235,7 +1390,7 @@ export function renderBuiltWith(
     })}
     <section class="section">
       <h2>Listings built with ${escapeHtml(tool)}</h2>
-      <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize)}</div>
+      <div style="margin-top:16px">${mosaicGrid(listings, origin, (page - 1) * pageSize, 'list')}</div>
     </section>
     ${paginationNav({
       page,

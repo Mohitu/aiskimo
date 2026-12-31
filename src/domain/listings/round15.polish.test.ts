@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDualReport, emptyReport, pointsForStatus } from '@/domain/trust/aggregate';
 import type { CheckResult } from '@/domain/trust/types';
 import { clipAtWord, renderDirectory, renderHome, renderListing, topFindings } from '@/ssr/pages';
+import { AISKIMO_UI_JS } from '@/ssr/clientUi';
 import { listingRankScore, sortByTrustScore } from './mosaic';
 import type { Listing } from './types';
 import { accessSync } from 'node:fs';
@@ -95,11 +96,11 @@ describe('Round 15 topFindings + ranking', () => {
     expect(html).toContain('mosaic-findings');
     expect(html).not.toContain('No check findings yet');
     expect(html).not.toContain('Not scanned yet.');
-    expect(html).toContain('Top by trust');
+    expect(html).toContain('ranked by trust score');
     expect(html).not.toContain('Top by security');
     expect(html).not.toContain('TOP BY SECURITY');
     const home = renderHome('https://aiskimo.com', [scanned], { totalPublished: 1 });
-    expect(home).toContain('ranked by trust score');
+    expect(home).toMatch(/ranked by Trust Score/i);
     expect(home).not.toContain('TOP BY SECURITY');
     expect(home).not.toContain('Top by security');
     const listingPage = renderListing('https://aiskimo.com', scanned, [scanned]);
@@ -164,13 +165,14 @@ describe('Round 15 topFindings + ranking', () => {
     });
     expect(html).toMatch(/<button type="button" class="use-chips-more"[^>]*aria-expanded="false"/);
     expect(html).toContain('aria-controls="use-chips"');
-    expect(html).toContain("classList.toggle('is-expanded')");
+    expect(html).toContain('/aiskimo-ui.js');
+    expect(AISKIMO_UI_JS).toContain("classList.toggle('is-expanded')");
     expect(html).toContain('flex-wrap: nowrap');
     expect(html).toContain('white-space: nowrap');
     expect(html).toMatch(/\.mosaic-subscores\s*\{[^}]*flex-wrap:\s*nowrap/);
-    expect(html).toMatch(/-webkit-line-clamp:\s*[234]/);
+    expect(html).toMatch(/-webkit-line-clamp:\s*[2345]/);
     // Mobile fold: shorter chrome so the first tile peeks in
-    expect(html).toMatch(/\.top-inner\s*\{[^}]*height:\s*48px/);
+    expect(html).toMatch(/\.top-inner\s*\{[^}]*height:\s*60px/);
     expect(html).toMatch(/\.hero-search-form\s+\.btn-primary\s*\{[^}]*height:\s*40px/);
   });
 });
@@ -202,7 +204,25 @@ describe.runIf(() => {
     try {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const page = await context.newPage();
-      await page.setContent(html, { waitUntil: 'load' });
+      await page.route('**/*', async (route) => {
+        const url = route.request().url();
+        if (url.includes('fonts.googleapis') || url.includes('fonts.gstatic')) {
+          return route.abort();
+        }
+        if (url.includes('/aiskimo-ui.js')) {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: AISKIMO_UI_JS,
+          });
+        }
+        if (url === 'https://aiskimo.com/directory' || url.endsWith('/directory')) {
+          return route.fulfill({ status: 200, contentType: 'text/html', body: html });
+        }
+        return route.fulfill({ status: 204, body: '' });
+      });
+      await page.goto('https://aiskimo.com/directory', { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(`() => Boolean(document.querySelector('.use-chips-more'))`);
       const before = (await page.evaluate(`(() => {
         const btn = globalThis.document.querySelector('.use-chips-more');
         const shell = globalThis.document.querySelector('.use-chips-shell');
@@ -246,7 +266,7 @@ describe.runIf(() => {
         scrollW: number;
       };
       expect(after.expanded).toBe('true');
-      expect(after.label).toBe('Less');
+      expect(after.label).toBe('Fewer');
       expect(after.shellOpen).toBe(true);
       expect(after.wrap).toBe('wrap');
       expect(after.scrollW).toBeLessThanOrEqual(390);

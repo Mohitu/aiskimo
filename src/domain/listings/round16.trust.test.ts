@@ -250,7 +250,7 @@ describe('Round 16 polish + mosaic sizing', () => {
   it('keeps CSS-only fixed mosaic sizes with dense packing', () => {
     expect(mosaicLayoutForRank(1, 0)).toMatchObject({ size: 'large', cols: 2, rows: 2 });
     expect(mosaicLayoutForRank(2, 1)).toMatchObject({ size: 'wide', cols: 2, rows: 1 });
-    expect(mosaicLayoutForRank(3, 2)).toMatchObject({ size: 'tall', cols: 1, rows: 2 });
+    expect(mosaicLayoutForRank(3, 2)).toMatchObject({ size: 'wide', cols: 2, rows: 1 });
     const html = renderDirectory('https://aiskimo.com', [], { page: 1, total: 0 });
     expect(html).toContain('grid-auto-flow: dense');
     expect(html).toContain('size-large');

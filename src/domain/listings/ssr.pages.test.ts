@@ -67,20 +67,18 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('AI×CYBER');
     expect(html).toContain('Connect an agent');
     expect(html).toContain('href="/mcp"');
-    expect(html).toContain('Agent archive');
     expect(html).toContain('href="/archive"');
     expect(html).toContain('href="/directory"');
     expect(html).toContain('href="/threat-gauge"');
     expect(html).toContain('bottom-nav');
     expect(html).toContain('mix-blend-mode: multiply');
     expect(html).toContain('Submit a listing');
-    expect(html).toContain('>Home<');
-    expect(html).toContain('>Docs<');
+    expect(html).toContain('shell-home');
     expect(html).toContain('class="mosaic-tile');
     expect(html).toContain('hero-search');
     expect(html).toContain('action="/search"');
     expect(html).toContain('href="/use/gaming"');
-    expect(html).toContain('class="mast"');
+    expect(html).toContain('home-hero');
     expect(html).toContain('og:site_name');
     expect(html).toContain('summary_large_image');
     expect(html).not.toContain('Fraunces');
@@ -114,7 +112,7 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).not.toMatch(/animation\s*:\s*fadeInCard/);
     expect(html).toContain('hello@aixcyber.com');
     expect(html).not.toContain('Firestore');
-    expect(html).toContain("We'll follow up by email from");
+    expect(html).toContain('Follow-up is from');
   });
 
   it('MCP connect page covers remote MCP URL for Claude, Cursor, Codex, ChatGPT', () => {

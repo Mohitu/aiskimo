@@ -139,6 +139,7 @@ import {
   renderArchive,
   renderMcp,
   renderPrivacy,
+  renderSafetyFragment,
   renderSafetyPage,
   renderScaffoldPage,
   renderSubmit,
@@ -697,6 +698,37 @@ export default {
       }
 
       // ----- Trust API -----
+      if (path === '/api/trust/suggest.json' && method === 'GET') {
+        const cache = edgeCache();
+        const cacheKey = `api:suggest:${mosaicCacheBucket()}`;
+        const cached = await getCachedSsrPage(
+          cache,
+          cacheKey,
+          async () => {
+            const db = requireSql();
+            const listings = await listPublished(db, 500);
+            const items = listings.map((l) => ({
+              slug: l.slug,
+              name: l.name,
+              trust: l.trust?.trust.score ?? null,
+              tags: [...l.categories, ...l.builtWith].join(' '),
+              desc: (l.description || '').slice(0, 160),
+            }));
+            return JSON.stringify({ items });
+          },
+          SSR_CACHE_TTL_SECONDS,
+        );
+        const res = new Response(cached.body, {
+          status: 200,
+          headers: {
+            ...ssrCacheHeaders(cached.cacheStatus, 120),
+            'content-type': 'application/json; charset=utf-8',
+          },
+        });
+        await logRequest(env, req, path, 200, 'api');
+        return secure(res);
+      }
+
       if (path === '/api/trust/listings.json' && method === 'GET') {
         const q = url.searchParams.get('q') || '';
         const listings = q
@@ -1241,7 +1273,8 @@ export default {
             async () => {
               const db = requireSql();
               const totalPublished = await countPublished(db);
-              const listings = await listPublished(db, 100);
+              // Featured (~23) + more pills (~80) need ~103; pad for ranking headroom.
+              const listings = await listPublished(db, 120);
               return renderHome(pub, listings, { totalPublished });
             },
             SSR_CACHE_TTL_SECONDS,
@@ -1654,17 +1687,25 @@ export default {
         const safetyMatch = !isSeoTwinPath ? path.match(/^\/tools\/([^/]+)\/safety$/) : null;
         if (safetyMatch) {
           const slug = decodeURIComponent(safetyMatch[1]);
+          const wantFragment = url.searchParams.get('fragment') === '1';
           const cache = edgeCache();
-          const cacheKey = `page:safety:${slug}:${mosaicCacheBucket()}`;
+          const cacheKey = wantFragment
+            ? `page:safety-frag:${slug}:${mosaicCacheBucket()}`
+            : `page:safety:${slug}:${mosaicCacheBucket()}`;
           if (cache) {
             try {
               const hit = await cache.match(mosaicCacheRequest(cacheKey));
               if (hit) {
                 const body = await hit.text();
                 if (body) {
-                  const res = new Response(injectAnalytics(body, env), {
+                  const res = new Response(wantFragment ? body : injectAnalytics(body, env), {
                     status: 200,
-                    headers: ssrCacheHeaders('HIT', 120),
+                    headers: {
+                      ...ssrCacheHeaders('HIT', 120),
+                      ...(wantFragment
+                        ? { 'content-type': 'text/html; charset=utf-8' }
+                        : {}),
+                    },
                   });
                   await logRequest(env, req, path, 200, 'ssr');
                   return secure(res);
@@ -1676,12 +1717,18 @@ export default {
           }
           const listing = await getBySlug(sql!, slug);
           if (!listing || listing.status !== 'published') {
-            const res = page(renderNotFound(pub, path), 404);
+            const res = wantFragment
+              ? new Response('<p class="muted">Not found.</p>', {
+                  status: 404,
+                  headers: { 'content-type': 'text/html; charset=utf-8' },
+                })
+              : page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const pool = await peerPoolForListing(env, sql!, listing);
-          const body = renderSafetyPage(pub, listing, pool);
+          const body = wantFragment
+            ? renderSafetyFragment(listing)
+            : renderSafetyPage(pub, listing, await peerPoolForListing(env, sql!, listing));
           if (cache) {
             try {
               await cache.put(
@@ -1697,9 +1744,12 @@ export default {
               /* ignore */
             }
           }
-          const res = new Response(injectAnalytics(body, env), {
+          const res = new Response(wantFragment ? body : injectAnalytics(body, env), {
             status: 200,
-            headers: ssrCacheHeaders('MISS', 120),
+            headers: {
+              ...ssrCacheHeaders('MISS', 120),
+              ...(wantFragment ? { 'content-type': 'text/html; charset=utf-8' } : {}),
+            },
           });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);

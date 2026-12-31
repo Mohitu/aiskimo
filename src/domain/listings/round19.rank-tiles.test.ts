@@ -153,7 +153,7 @@ describe('Round 19 ranking credibility', () => {
       const mosaicStart = html.indexOf('class="mosaic"');
       expect(mosaicStart).toBeGreaterThan(-1);
       const mosaic = html.slice(mosaicStart);
-      const hrefs = [...mosaic.matchAll(/\/l\/([a-z0-9-]+)/g)].map((m) => m[1]!);
+      const hrefs = [...mosaic.matchAll(/\/tools\/([a-z0-9-]+)\/safety/g)].map((m) => m[1]!);
       // First occurrence of each slug in mosaic order.
       const seen = new Set<string>();
       const order: string[] = [];

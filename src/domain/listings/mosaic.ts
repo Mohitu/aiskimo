@@ -26,15 +26,16 @@ export type RankedListing = Listing & {
  * Repeating pack pattern that fills a 4-col dense grid without holes:
  * large (2×2) + wide (2×1) + tall (1×2) + smalls.
  */
+/** Round 21 bento: large / wide / small (tall only used by hole-fill). */
 export const MOSAIC_SIZE_PATTERN: readonly MosaicSize[] = [
   'large',
   'wide',
-  'tall',
   'small',
   'small',
   'wide',
-  'tall',
   'small',
+  'small',
+  'wide',
 ] as const;
 
 export function mosaicSizeAt(index: number): MosaicSize {
@@ -54,23 +55,44 @@ export function mosaicDims(size: MosaicSize): { cols: MosaicCols; rows: 1 | 2 } 
   }
 }
 
+/** Directory / use / category: medium + small only (no 2×2 hero). */
+export const LIST_MOSAIC_SIZE_PATTERN: readonly MosaicSize[] = [
+  'wide',
+  'small',
+  'small',
+  'wide',
+  'small',
+  'small',
+  'wide',
+  'small',
+] as const;
+
+export type MosaicMode = 'featured' | 'list';
+
 /**
  * Top ranks get emphasis sizes; remaining follow the pack pattern.
  * Empty descriptions force small/compact.
+ * `list` mode never uses large tiles (directory / use / category).
  */
 export function mosaicLayoutForRank(
   rank: number,
   index: number,
+  mode: MosaicMode = 'featured',
 ): {
   cols: MosaicCols;
   rows: 1 | 2;
   size: MosaicSize;
   compact: boolean;
 } {
-  let size: MosaicSize =
-    rank === 1 ? 'large' : rank === 2 ? 'wide' : rank === 3 ? 'tall' : mosaicSizeAt(index);
-  // After the top tier, keep pattern but never promote late ranks to large.
-  if (rank > 8 && size === 'large') size = 'wide';
+  let size: MosaicSize;
+  if (mode === 'list') {
+    size = LIST_MOSAIC_SIZE_PATTERN[index % LIST_MOSAIC_SIZE_PATTERN.length]!;
+  } else {
+    size = rank === 1 ? 'large' : rank <= 3 ? 'wide' : mosaicSizeAt(index);
+    // After the top tier, keep pattern but never promote late ranks to large.
+    if (rank > 8 && size === 'large') size = 'wide';
+  }
+  if (size === 'tall' && rank > 3) size = 'small';
   const { cols, rows } = mosaicDims(size);
   const compact = size === 'small';
   return { cols, rows, size, compact };
@@ -220,11 +242,15 @@ export function fillMosaicRows(ranked: RankedListing[]): void {
   }
 }
 
-export function assignMosaicRanks(listings: Listing[], rankOffset = 0): RankedListing[] {
+export function assignMosaicRanks(
+  listings: Listing[],
+  rankOffset = 0,
+  mode: MosaicMode = 'featured',
+): RankedListing[] {
   const sorted = sortByTrustScore(listings);
   const ranked = sorted.map((listing, i) => {
     const rank = rankOffset + i + 1;
-    let layout = mosaicLayoutForRank(rank, i);
+    let layout = mosaicLayoutForRank(rank, i, mode);
     if (!hasDescription(listing)) {
       layout = { cols: 1, rows: 1, size: 'small', compact: true };
     }
@@ -243,6 +269,10 @@ export function assignMosaicRanks(listings: Listing[], rankOffset = 0): RankedLi
     if (!hasDescription(tile)) {
       applyMosaicSize(tile, 'small');
       tile.compact = true;
+    }
+    // List pages must never keep a large tile after hole-fill.
+    if (mode === 'list' && tile.mosaicSize === 'large') {
+      applyMosaicSize(tile, 'wide');
     }
   }
   return ranked;
@@ -268,10 +298,9 @@ export function scoreBand(listing: Listing): PillarScore['band'] {
 
 export function scanStatusLabel(listing: Listing): string {
   const trust = listing.trust;
-  if (!trust || trust.label === 'not_checked') return 'Not scanned';
-  if (trust.stale) return 'Stale scan';
-  if (trust.label === 'insufficient_evidence') return 'Thin evidence';
-  return 'Scanned';
+  if (!trust || trust.label === 'not_checked') return 'Not checked';
+  if (trust.stale) return `${trust.labelText} · Stale`;
+  return trust.labelText;
 }
 
 /** Legacy helpers kept for older tests. */
