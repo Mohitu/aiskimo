@@ -27,6 +27,7 @@ export function listingSitemapEntries(
     { loc: `${base}/privacy`, changefreq: 'yearly', priority: '0.3' },
     { loc: `${base}/terms`, changefreq: 'yearly', priority: '0.3' },
     { loc: `${base}/about`, changefreq: 'yearly', priority: '0.3' },
+    { loc: `${base}/mcp`, changefreq: 'monthly', priority: '0.7' },
     { loc: `${base}/archive`, changefreq: 'monthly', priority: '0.4' },
   ];
 

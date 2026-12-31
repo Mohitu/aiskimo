@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { renderHome, renderListing, renderMethodology, renderBadgeSvg } from '@/ssr/pages';
+import {
+  renderHome,
+  renderListing,
+  renderMethodology,
+  renderBadgeSvg,
+  renderMcp,
+} from '@/ssr/pages';
 import type { Listing } from '@/domain/listings/types';
 import { buildDualReport, pointsForStatus } from '@/domain/trust/aggregate';
 import type { CheckResult } from '@/domain/trust/types';
@@ -57,6 +63,9 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toMatch(/AIskimo|Aiskimo/);
     expect(html).toContain('AI×CYBER');
     expect(html).toContain('Connect an agent');
+    expect(html).toContain('href="/mcp"');
+    expect(html).toContain('Agent archive');
+    expect(html).toContain('href="/agents"');
     expect(html).toContain('bottom-nav');
     expect(html).toContain('mix-blend-mode: multiply');
     expect(html).toContain('Submit a listing');
@@ -95,5 +104,17 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('hello@aixcyber.com');
     expect(html).not.toContain('Firestore');
     expect(html).toContain("We'll follow up by email from");
+  });
+
+  it('MCP connect page covers Claude, Cursor, Codex, ChatGPT and archive link', () => {
+    const html = renderMcp('https://aiskimo.com');
+    expect(html).toContain('Claude Code');
+    expect(html).toContain('Cursor');
+    expect(html).toContain('Codex');
+    expect(html).toContain('ChatGPT');
+    expect(html).toContain('/llms.txt');
+    expect(html).toContain('/api/trust/listings.json');
+    expect(html).toContain('/agents');
+    expect(html).toContain('aiskimo-mcp');
   });
 });

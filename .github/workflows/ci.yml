@@ -58,26 +58,7 @@ jobs:
         run: npm test
 
       - name: Decode + Postgres smoke
-        run: node --import tsx -e "
-          import { createPgSql } from './src/db/pgClient.ts';
-          import { decodeTextArray, decodeJsonb, encodeJsonbParam } from './src/db/decode.ts';
-          import { listPublished } from './src/db/listingsRepo.ts';
-          if (JSON.stringify(decodeTextArray('{a,b}')) !== JSON.stringify(['a','b'])) throw new Error('array');
-          const obj = decodeJsonb(JSON.stringify(JSON.stringify({ ok: true })));
-          if (!obj || obj.ok !== true) throw new Error('jsonb');
-          const sql = createPgSql();
-          try {
-            await sql.query('SELECT 1');
-            await sql.query(
-              'SELECT \$1::jsonb as j',
-              [encodeJsonbParam({ hello: 'world' })],
-            );
-            await listPublished(sql, 1);
-          } finally {
-            await sql.end();
-          }
-          console.log('postgres smoke ok');
-        "
+        run: node scripts/ci-postgres-smoke.mjs
 
       - name: Build SPA assets
         run: npm run build
@@ -91,7 +72,6 @@ jobs:
           set -euo pipefail
           npx wrangler --version | tee /tmp/wrangler-ver.txt
           grep -E '^4\.' /tmp/wrangler-ver.txt
-          # Validate config parses under Wrangler 4 (run_worker_first array)
           npx wrangler deploy --dry-run --outdir /tmp/aiskimo-worker-dry 2>&1 | tee /tmp/wrangler-dry.log
 
       - name: Preview SSR smoke (Postgres)
@@ -109,4 +89,7 @@ jobs:
           grep -q 'Trust Index' /tmp/home.html
           code404=$(curl -s -o /tmp/missing.html -w '%{http_code}' http://127.0.0.1:8787/this-page-does-not-exist-xyz)
           test "$code404" = "404"
+          codeMcp=$(curl -s -o /tmp/mcp.html -w '%{http_code}' http://127.0.0.1:8787/mcp)
+          test "$codeMcp" = "200"
+          grep -q 'Connect an agent' /tmp/mcp.html || grep -q 'MCP' /tmp/mcp.html
           echo 'preview smoke ok'

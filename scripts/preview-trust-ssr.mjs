@@ -129,8 +129,10 @@ const server = http.createServer(async (req, res) => {
         body = pages.renderMethodology(origin);
       } else if (p === '/privacy') {
         body = pages.renderPrivacy(origin);
-      } else if (p === '/submit') {
+      } else       if (p === '/submit') {
         body = pages.renderSubmit(origin);
+      } else if (p === '/mcp') {
+        body = pages.renderMcp(origin);
       } else if (p === '/terms') {
         body = pages.renderTerms(origin);
       } else if (p === '/about') {

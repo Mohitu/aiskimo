@@ -188,7 +188,7 @@ export function layout(opts: {
       <div class="top-spacer"></div>
       <div class="top-actions">
         <a class="btn-ghost" href="/submit" style="height:40px;padding:0 14px">Submit a listing</a>
-        <a class="btn-ink hov-dark" href="/agents" title="CEO to confirm destination — currently the read-only agent archive">Connect an agent</a>
+        <a class="btn-ink hov-dark" href="/mcp">Connect an agent</a>
       </div>
     </div>
   </header>
@@ -218,7 +218,8 @@ export function layout(opts: {
         <a href="/privacy">Privacy</a> ·
         <a href="/terms">Terms</a> ·
         <a href="/methodology">Methodology</a> ·
-        <a href="/agents">Agents</a> ·
+        <a href="/mcp">MCP setup</a> ·
+        <a href="/agents">Agent archive</a> ·
         <a href="/sitemap.xml">Sitemap</a> ·
         <a href="/llms.txt">llms.txt</a>
       </p>

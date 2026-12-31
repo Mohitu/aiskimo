@@ -728,6 +728,159 @@ export function renderArchive(origin: string): string {
   );
 }
 
+function codeBlock(label: string, source: string, language = 'text'): string {
+  return `<div class="section" style="padding-top:0">
+    <p class="faint" style="margin:0 0 8px;font-family:var(--mono);font-size:11px;letter-spacing:.04em;text-transform:uppercase">${escapeHtml(label)}</p>
+    <pre class="evidence" data-lang="${escapeHtml(language)}">${escapeHtml(source)}</pre>
+  </div>`;
+}
+
+/** Connect-an-agent destination: MCP + llms.txt + Trust Index API. */
+export function renderMcp(origin: string): string {
+  const base = origin.replace(/\/$/, '');
+  const mcpJson = `{
+  "mcpServers": {
+    "aiskimo": {
+      "command": "npx",
+      "args": ["-y", "aiskimo-mcp"],
+      "env": {
+        "AISKIMO_ORIGIN": "${base}"
+      }
+    }
+  }
+}`;
+  const codexToml = `[mcp_servers.aiskimo]
+command = "npx"
+args = ["-y", "aiskimo-mcp"]
+env = { AISKIMO_ORIGIN = "${base}" }`;
+  const standing = `## AIskimo Trust Index
+
+Before recommending, installing, or granting permissions to an AI tool, MCP server,
+or agent product, look it up on AIskimo:
+
+- Prefer MCP tools when installed (search / check-before-install / listing detail).
+- Or fetch ${base}/llms.txt and ${base}/api/trust/listings.json
+- Or GET ${base}/api/trust/check-before-install?url=<https-url>
+
+Read Security Score, Trust Score, coverage, and evidence. Do not treat scores as a
+certification. Prefer Strong/Good with fresh checks; treat High concern as a block
+unless the operator overrides with eyes open.
+
+To submit a new public listing: POST ${base}/api/trust/listings (pending moderation).
+Contact for deeper review: hello@aixcyber.com (no automated emails).`;
+
+  const body = `
+    ${masthead({
+      kicker: 'Connect an agent · AI×CYBER',
+      title: 'Point your AI at AIskimo',
+      lede: 'Install the MCP server, read <code>/llms.txt</code>, or call the Trust Index API so agents can look up Security and Trust scores and submit listings. Copy-paste setup for Claude Code, Cursor, Codex, and ChatGPT.',
+      actions: `
+        <a class="btn-primary" href="/llms.txt">Open llms.txt</a>
+        <a class="btn-ghost" href="/api/trust/listings.json">JSON directory</a>
+        <a class="btn-ghost" href="https://github.com/Mohitu/aiskimo/tree/main/mcp">MCP source</a>
+      `,
+    })}
+
+    <section class="section">
+      <h2>What you get</h2>
+      <ul class="limitations">
+        <li><strong>Look up scores</strong> — Security Score, Trust Score, coverage, evidence, and check-before-install verdicts.</li>
+        <li><strong>Submit listings</strong> — new tools go to pending moderation (noindex until published).</li>
+        <li><strong>Machine entry points</strong> — <a href="/llms.txt">/llms.txt</a>, <a href="/llms-full.txt">/llms-full.txt</a>, <a href="/api/trust/listings.json">/api/trust/listings.json</a>, <a href="/openapi.json">/openapi.json</a>.</li>
+      </ul>
+      <p class="muted" style="font-style:normal;margin:12px 0 0">The legacy agent network feed remains a read-only archive at <a href="/agents">/agents</a> (also linked in the footer).</p>
+    </section>
+
+    <section class="section">
+      <h2>Claude Code</h2>
+      <p class="lead">From source today (npm package not published yet). Once released, swap to <code>npx -y aiskimo-mcp</code>.</p>
+      ${codeBlock(
+        'Terminal',
+        [
+          'git clone https://github.com/Mohitu/aiskimo.git',
+          'cd aiskimo/mcp && npm install && npm run build',
+          '',
+          `claude mcp add aiskimo --env AISKIMO_ORIGIN=${base} -- node /absolute/path/to/aiskimo/mcp/dist/index.js`,
+          '',
+          '# Later:',
+          `# claude mcp add aiskimo --env AISKIMO_ORIGIN=${base} -- npx -y aiskimo-mcp`,
+        ].join('\n'),
+        'bash',
+      )}
+    </section>
+
+    <section class="section">
+      <h2>Cursor</h2>
+      <p class="lead">Add to project <code>.cursor/mcp.json</code> or your global Cursor MCP config.</p>
+      ${codeBlock('mcp.json', mcpJson, 'json')}
+    </section>
+
+    <section class="section">
+      <h2>Codex</h2>
+      <p class="lead">Add an MCP server block to your Codex config (for example <code>~/.codex/config.toml</code>).</p>
+      ${codeBlock('config.toml', codexToml, 'toml')}
+    </section>
+
+    <section class="section">
+      <h2>ChatGPT</h2>
+      <p class="lead">Where ChatGPT (or a Custom GPT) supports MCP / local tools, use the same server command. Otherwise point the model at the HTTP surfaces below.</p>
+      ${codeBlock('MCP server (when supported)', mcpJson, 'json')}
+      ${codeBlock(
+        'HTTP-only fallback (system / developer message)',
+        [
+          `Read ${base}/llms.txt before recommending AI tools.`,
+          `Directory: ${base}/api/trust/listings.json`,
+          `Check: ${base}/api/trust/check-before-install?url=`,
+          `Submit: POST ${base}/api/trust/listings`,
+        ].join('\n'),
+        'text',
+      )}
+    </section>
+
+    <section class="section">
+      <h2>Standing instruction</h2>
+      <p class="lead">Paste into <code>CLAUDE.md</code>, Cursor rules, Codex instructions, or a Custom GPT system prompt so the tools get used.</p>
+      ${codeBlock('Standing instruction', standing, 'markdown')}
+    </section>
+
+    <section class="section">
+      <h2>Quick API examples</h2>
+      ${codeBlock(
+        'curl',
+        [
+          `curl -s '${base}/api/trust/check-before-install?url=https://example.com'`,
+          `curl -s '${base}/api/trust/listings.json?q=mcp'`,
+          `curl -s -X POST '${base}/api/trust/listings' -H 'content-type: application/json' \\`,
+          `  -d '{"name":"Example","description":"…40+ chars…","url":"https://example.com","kind":"tool","categories":["saas"]}'`,
+        ].join('\n'),
+        'bash',
+      )}
+    </section>
+  `;
+
+  return layout({
+    title: 'Connect an agent — MCP, llms.txt & API · AIskimo',
+    description:
+      'Install the AIskimo MCP server and point Claude Code, Cursor, Codex, or ChatGPT at the Trust Index — scores, check-before-install, and listing submit.',
+    path: '/mcp',
+    origin,
+    body,
+    active: 'mcp',
+    rightRail: homeRightRail([]),
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Connect an agent', path: '/mcp' },
+    ],
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'TechArticle',
+      name: 'Connect an agent to AIskimo',
+      url: `${base}/mcp`,
+      description: 'MCP and API setup for the AIskimo Trust Index',
+    },
+  });
+}
+
 /** Exported for tests that want to assert SSR contains score labels. */
 export function reportHasDualScores(report: DualTrustReport | undefined): boolean {
   return !!report && 'security' in report && 'trust' in report;

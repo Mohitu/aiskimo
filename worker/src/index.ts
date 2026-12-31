@@ -33,6 +33,7 @@ import {
   renderNotFound,
   renderAbout,
   renderArchive,
+  renderMcp,
   renderPrivacy,
   renderScaffoldPage,
   renderSubmit,
@@ -272,6 +273,7 @@ export default {
         path === '/terms' ||
         path === '/about' ||
         path === '/submit' ||
+        path === '/mcp' ||
         path === '/sitemap.xml' ||
         path.startsWith('/sitemaps/') ||
         path === '/llms.txt' ||
@@ -643,6 +645,7 @@ export default {
         }
         if (path === '/privacy') return withSecurity(page(renderPrivacy(pub), 200, 300));
         if (path === '/submit') return withSecurity(page(renderSubmit(pub), 200, 300));
+        if (path === '/mcp') return withSecurity(page(renderMcp(pub), 200, 300));
 
         const listingMatch = path.match(/^\/l\/([^/]+)$/);
         if (listingMatch) {

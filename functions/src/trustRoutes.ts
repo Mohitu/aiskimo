@@ -29,6 +29,7 @@ import {
   renderNotFound,
   renderPrivacy,
   renderSubmit,
+  renderMcp,
   renderBadgeSvg,
   renderSuspendedBadgeSvg,
 } from './ssr/pages';
@@ -367,6 +368,13 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300');
     res.status(200).send(renderSubmit(origin));
+    return true;
+  }
+
+  if (path === '/mcp') {
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=300');
+    res.status(200).send(renderMcp(origin));
     return true;
   }
 
