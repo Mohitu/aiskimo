@@ -156,20 +156,30 @@ describe.runIf(chromeAvailable())('Round 13 Playwright 390px overflow', () => {
         const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
         const page = await context.newPage();
         await page.setContent(entry.html, { waitUntil: 'load' });
-        const metrics = await page.evaluate(() => {
-          const main = document.querySelector('.maincol') as HTMLElement | null;
-          const mosaic = document.querySelector('.mosaic') as HTMLElement | null;
-          const shell = document.querySelector('.shell') as HTMLElement | null;
+        // String evaluate so worker `tsc` (no DOM lib) does not see `document`.
+        const metrics = (await page.evaluate(`(() => {
+          const doc = globalThis.document;
+          const main = doc.querySelector('.maincol');
+          const mosaic = doc.querySelector('.mosaic');
+          const shell = doc.querySelector('.shell');
           return {
-            docScroll: document.documentElement.scrollWidth,
-            bodyScroll: document.body.scrollWidth,
+            docScroll: doc.documentElement.scrollWidth,
+            bodyScroll: doc.body.scrollWidth,
             mainW: main ? Math.round(main.getBoundingClientRect().width) : null,
             mosaicW: mosaic ? Math.round(mosaic.getBoundingClientRect().width) : null,
             shellW: shell ? Math.round(shell.getBoundingClientRect().width) : null,
-            mosaicCols: mosaic ? getComputedStyle(mosaic).gridTemplateColumns : null,
-            shellAlign: shell ? getComputedStyle(shell).alignItems : null,
+            mosaicCols: mosaic ? globalThis.getComputedStyle(mosaic).gridTemplateColumns : null,
+            shellAlign: shell ? globalThis.getComputedStyle(shell).alignItems : null,
           };
-        });
+        })()`)) as {
+          docScroll: number;
+          bodyScroll: number;
+          mainW: number | null;
+          mosaicW: number | null;
+          shellW: number | null;
+          mosaicCols: string | null;
+          shellAlign: string | null;
+        };
         expect(metrics.docScroll, `${entry.name} documentElement.scrollWidth`).toBeLessThanOrEqual(390);
         expect(metrics.bodyScroll, `${entry.name} body.scrollWidth`).toBeLessThanOrEqual(390);
         expect(metrics.mainW, `${entry.name} maincol width`).toBeLessThanOrEqual(390);
