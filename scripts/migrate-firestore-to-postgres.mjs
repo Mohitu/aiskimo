@@ -19,7 +19,12 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { isKnownPublicSubcollection, runDryRunFixtures } from './migrate-firestore-helpers.mjs';
+import {
+  isKnownPublicSubcollection,
+  redactAgentCredentialsPayload,
+  redactAgentSecretsPayload,
+  runDryRunFixtures,
+} from './migrate-firestore-helpers.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -105,7 +110,13 @@ async function archiveCollection(name, { isPrivate = false, table = null, mapRow
   }
   let n = 0;
   for (const doc of snap.docs) {
-    const d = doc.data();
+    let d = doc.data();
+    let privateFlag = isPrivate;
+    // agentSecrets: drop every field except claimCodeExpiresAt (never copy secrets).
+    if (name === 'agentSecrets') {
+      d = redactAgentSecretsPayload(d);
+      privateFlag = true;
+    }
     const created = d.createdAt ? new Date(d.createdAt) : null;
     const updated = d.updatedAt ? new Date(d.updatedAt) : null;
     await client.query(
@@ -114,7 +125,7 @@ async function archiveCollection(name, { isPrivate = false, table = null, mapRow
        ON CONFLICT (collection, doc_id) DO UPDATE SET
          payload=EXCLUDED.payload, is_private=EXCLUDED.is_private,
          updated_at=EXCLUDED.updated_at, imported_at=NOW()`,
-      [name, doc.id, JSON.stringify(d), isPrivate, created, updated],
+      [name, doc.id, JSON.stringify(d), privateFlag, created, updated],
     );
     if (table && mapRow) {
       const params = mapRow(doc.id, d);
@@ -340,7 +351,8 @@ const ARCHIVE_COLLECTIONS = [
   { name: 'claims', isPrivate: true },
   { name: 'credentials', isPrivate: true },
   { name: 'agentHandles' },
-  { name: 'metrics' },
+  { name: 'metrics', isPrivate: true },
+  { name: 'tagStats', isPrivate: true },
   { name: 'adminAudit', isPrivate: true },
   { name: 'reviewLeads', isPrivate: true },
   { name: 'listingSubmissions', isPrivate: true },
@@ -395,15 +407,7 @@ for (const spec of ARCHIVE_COLLECTIONS) {
   if (snap) {
     let n = 0;
     for (const doc of snap.docs) {
-      const d = doc.data();
-      const redacted = {
-        id: doc.id,
-        agentId: d.agentId ?? null,
-        createdAt: d.createdAt ?? null,
-        updatedAt: d.updatedAt ?? null,
-        hasSecret: Boolean(d.secret || d.keyHash || d.token),
-        note: 'secret material omitted by design',
-      };
+      const redacted = redactAgentCredentialsPayload(doc.id, doc.data());
       await client.query(
         `INSERT INTO firestore_archive (collection, doc_id, payload, is_private)
          VALUES ('agentCredentials',$1,$2::jsonb,true)

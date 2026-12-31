@@ -12,17 +12,19 @@ import {
   splitSitemapEntries,
 } from '../../src/domain/listings/sitemap';
 import { renderLlmsFullTxt, renderLlmsTxt } from '../../src/domain/listings/llmsTxt';
-import { findAlternatives } from '../../src/domain/listings/alternatives';
 import {
   DIRECTORY_PAGE_SIZE,
   isPageInRange,
   parsePageParam,
 } from '../../src/domain/listings/pagination';
 import {
+  displayedAlternatives,
   isAlternativesIndexable,
   isSafetyIndexable,
 } from '../../src/domain/listings/seoIndexability';
+import { agentsHtmlRedirect } from '../../src/domain/archive/agentsRoutes';
 import { archiveRedirectFor, canonicalRedirect } from '../../src/domain/archive/redirects';
+import { robotsNoindexForHost } from '../../src/ssr/requestHost';
 import { qualifiesForSecurityCheckedBadge } from '../../src/domain/trust/types';
 import { METHODOLOGY } from '../../src/domain/trust/methodology';
 import {
@@ -30,6 +32,7 @@ import {
   getBySlug,
   listByCategory,
   listByCategoryPage,
+  listAllPublished,
   listPublished,
   listPublishedPage,
   publishListing,
@@ -123,14 +126,16 @@ const SECURITY_HEADERS: Record<string, string> = {
   'permissions-policy': 'geolocation=(), microphone=(), camera=()',
 };
 
-/** Set for the duration of each fetch so preview hosts get X-Robots-Tag. */
-let activeRequestHost = '';
-
-function withSecurity(res: Response): Response {
+/** Apply security headers; workers.dev noindex uses *this request's* hostname only. */
+function withSecurity(res: Response, requestHost: string): Response {
   const headers = new Headers(res.headers);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
-  if (activeRequestHost.endsWith('.workers.dev')) headers.set('X-Robots-Tag', 'noindex');
+  if (robotsNoindexForHost(requestHost)) headers.set('X-Robots-Tag', 'noindex');
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+function relativeRedirect(location: string, status: 301 | 308): Response {
+  return new Response(null, { status, headers: { Location: location } });
 }
 
 /** postgres.js result is an array with a non-enumerable `count` (affected rows). */
@@ -376,16 +381,17 @@ export default {
     let path = url.pathname;
     const method = req.method.toUpperCase();
     const pub = publicOrigin(req, env);
-    activeRequestHost = url.hostname;
+    const requestHost = url.hostname;
+    const secure = (res: Response) => withSecurity(res, requestHost);
 
     // Canonical trailing-slash / uppercase
     const canon = canonicalRedirect(pub, path, url.search);
     if (canon && method === 'GET') {
-      return withSecurity(Response.redirect(canon, 301));
+      return secure(Response.redirect(canon, 301));
     }
     path = path.replace(/\/$/, '') || '/';
 
-    // Legacy agent API redirects / 405
+    // Legacy agent API redirects / 405 (relative Location — same-origin)
     if (path.startsWith('/api/agents')) {
       const redir = archiveRedirectFor(method, path, url.search);
       if (redir.kind === 'method_not_allowed') {
@@ -394,29 +400,26 @@ export default {
           headers: { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' },
         });
         await logRequest(env, req, path, 405, 'archive_write_blocked');
-        return withSecurity(res);
+        return secure(res);
       }
       if (redir.kind === 'redirect') {
         await logRequest(env, req, path, redir.status, 'archive_redirect');
-        return withSecurity(Response.redirect(`${pub}${redir.location}`, redir.status));
+        return secure(relativeRedirect(redir.location, redir.status));
       }
     }
 
-    // SPA surfaces: /agents shell is noindex; unknown /agents/* soft-404s become hard 404.
-    if (path === '/agents' || path === '/admin' || path.startsWith('/admin/')) {
+    // Legacy HTML agent feed → archive (relative Location); keep .md/.json twins.
+    const agentsRedir = agentsHtmlRedirect(path);
+    if (agentsRedir) {
+      await logRequest(env, req, path, agentsRedir.status, 'agents_redirect');
+      return secure(relativeRedirect(agentsRedir.location, agentsRedir.status));
+    }
+
+    // SPA surfaces: admin remains a noindex shell.
+    if (path === '/admin' || path.startsWith('/admin/')) {
       const res = await serveSpa(env, req, { noindex: true });
       await logRequest(env, req, path, res.status, 'spa');
-      return withSecurity(res);
-    }
-    if (path.startsWith('/agents/')) {
-      const asset = await env.ASSETS.fetch(req);
-      if (asset.status !== 404) {
-        await logRequest(env, req, path, asset.status, 'spa');
-        return withSecurity(asset);
-      }
-      const res = html(renderNotFound(pub, path), env, 404, 60);
-      await logRequest(env, req, path, 404, 'spa');
-      return withSecurity(res);
+      return secure(res);
     }
 
     const page = (body: string, status = 200, cacheSeconds = 60) => html(body, env, status, cacheSeconds);
@@ -472,7 +475,7 @@ export default {
           { status: 410, headers: { allow: 'POST' } },
         );
         await logRequest(env, req, path, 410, 'mcp');
-        return withSecurity(res);
+        return secure(res);
       }
 
       // ----- Remote MCP (Streamable HTTP) -----
@@ -480,13 +483,13 @@ export default {
         if (!isAllowedMcpOrigin(req.headers.get('origin'), pub)) {
           const res = mcpOriginForbidden();
           await logRequest(env, req, path, 403, 'mcp');
-          return withSecurity(res);
+          return secure(res);
         }
         const protocolHeader = req.headers.get('mcp-protocol-version');
         if (protocolHeader && !isSupportedMcpProtocolVersion(protocolHeader)) {
           const res = mcpBadProtocolVersion();
           await logRequest(env, req, path, 400, 'mcp');
-          return withSecurity(res);
+          return secure(res);
         }
         if (method === 'GET') {
           // Streamable HTTP GET is optional for server→client streams; we accept POST.
@@ -495,12 +498,12 @@ export default {
             headers: { allow: 'POST', 'content-type': 'text/plain; charset=utf-8' },
           });
           await logRequest(env, req, path, 405, 'mcp');
-          return withSecurity(res);
+          return secure(res);
         }
         if (method === 'DELETE') {
           const res = new Response(null, { status: 405 });
           await logRequest(env, req, path, 405, 'mcp');
-          return withSecurity(res);
+          return secure(res);
         }
         if (method === 'POST') {
           let body: unknown;
@@ -512,7 +515,7 @@ export default {
               { status: 400 },
             );
             await logRequest(env, req, path, 400, 'mcp');
-            return withSecurity(res);
+            return secure(res);
           }
           const result = await handleMcpPost(sql!, body, {
             ip: req.headers.get('cf-connecting-ip') ?? undefined,
@@ -529,7 +532,7 @@ export default {
               headers: { 'mcp-protocol-version': version },
             });
             await logRequest(env, req, path, 202, 'mcp');
-            return withSecurity(res);
+            return secure(res);
           }
           const res = Response.json(result.body, {
             status: result.status,
@@ -539,7 +542,7 @@ export default {
             },
           });
           await logRequest(env, req, path, result.status, 'mcp');
-          return withSecurity(res);
+          return secure(res);
         }
       }
 
@@ -572,7 +575,7 @@ export default {
           { headers: { 'cache-control': 'public, max-age=120' } },
         );
         await logRequest(env, req, path, 200, 'api');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (path === '/api/trust/listings.md' && method === 'GET') {
@@ -581,7 +584,7 @@ export default {
           headers: { 'content-type': 'text/markdown; charset=utf-8' },
         });
         await logRequest(env, req, path, 200, 'api');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (path === '/api/trust/check-before-install' && method === 'GET') {
@@ -592,7 +595,7 @@ export default {
           }),
         );
         await logRequest(env, req, path, 200, 'api');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (path === '/api/trust/listings' && method === 'POST') {
@@ -610,7 +613,7 @@ export default {
             ? page(renderNotFound(pub, '/submit').replace('Not found', 'Submission failed'), result.status)
             : Response.json({ error: result.error }, { status: result.status });
           await logRequest(env, req, path, result.status, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         // Pending moderation : thank-you, not public listing redirect
         if (isForm) {
@@ -619,14 +622,14 @@ export default {
             201,
           );
           await logRequest(env, req, path, 201, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const res = Response.json(
           { listing: result.listing, status: result.listing.status },
           { status: 201 },
         );
         await logRequest(env, req, path, 201, 'api');
-        return withSecurity(res);
+        return secure(res);
       }
 
       const recheck = path.match(/^\/api\/trust\/listings\/([^/]+)\/recheck$/);
@@ -635,7 +638,7 @@ export default {
         if (env.RECHECK_TOKEN && token !== env.RECHECK_TOKEN) {
           const res = Response.json({ error: { code: 'unauthorized' } }, { status: 401 });
           await logRequest(env, req, path, 401, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const result = await recheckListing(sql!, decodeURIComponent(recheck[1]), {
           ip: req.headers.get('cf-connecting-ip') ?? undefined,
@@ -643,11 +646,11 @@ export default {
         if (!result.ok) {
           const res = Response.json({ error: result.error }, { status: result.status });
           await logRequest(env, req, path, result.status, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const res = Response.json({ listing: result.listing, report: result.report });
         await logRequest(env, req, path, 200, 'api');
-        return withSecurity(res);
+        return secure(res);
       }
 
       const listingApi = path.match(/^\/api\/trust\/listings\/([^/]+)$/);
@@ -656,14 +659,14 @@ export default {
         if (!listing || listing.status !== 'published') {
           const res = Response.json({ error: { code: 'not_found' } }, { status: 404 });
           await logRequest(env, req, path, 404, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const res = Response.json(
           { listing },
           { headers: { 'cache-control': 'public, max-age=60' } },
         );
         await logRequest(env, req, path, 200, 'api');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (path === '/api/trust/disputes' && method === 'POST') {
@@ -681,20 +684,20 @@ export default {
         if (!result.ok) {
           const res = Response.json({ error: result.error }, { status: result.status });
           await logRequest(env, req, path, result.status, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const isForm = (req.headers.get('content-type') || '').includes(
           'application/x-www-form-urlencoded',
         );
         if (isForm) {
-          return withSecurity(
+          return secure(
             page(
               `<!doctype html><html><body style="font-family:Instrument Sans,system-ui;padding:2rem"><h1>Thanks</h1><p>Correction received (stored privately). Contact <a href="mailto:hello@aixcyber.com">hello@aixcyber.com</a>.</p><a href="/">Back</a></body></html>`,
               201,
             ),
           );
         }
-        return withSecurity(Response.json({ ok: true, id: result.id }, { status: 201 }));
+        return secure(Response.json({ ok: true, id: result.id }, { status: 201 }));
       }
 
       if (path === '/api/trust/review-leads' && method === 'POST') {
@@ -706,7 +709,7 @@ export default {
             { status: 422 },
           );
           await logRequest(env, req, path, 422, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const result = await submitReviewLead(sql!, leadIn, {
           ip: req.headers.get('cf-connecting-ip') ?? undefined,
@@ -718,7 +721,7 @@ export default {
         if (!result.ok) {
           const res = Response.json({ error: result.error }, { status: result.status });
           await logRequest(env, req, path, result.status, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const isForm = (req.headers.get('content-type') || '').includes(
           'application/x-www-form-urlencoded',
@@ -729,7 +732,7 @@ export default {
             201,
           );
           await logRequest(env, req, path, 201, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const res = Response.json(
           {
@@ -741,7 +744,7 @@ export default {
           { status: 201 },
         );
         await logRequest(env, req, path, 201, 'api');
-        return withSecurity(res);
+        return secure(res);
       }
 
       // Moderator publish (pending → published)
@@ -753,17 +756,17 @@ export default {
         if (!token || bearer !== token) {
           const res = Response.json({ error: { code: 'unauthorized' } }, { status: 401 });
           await logRequest(env, req, path, 401, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const result = await publishListing(sql!, decodeURIComponent(publishMatch[1]));
         if (!result.ok) {
           const res = Response.json({ error: result.error }, { status: result.status });
           await logRequest(env, req, path, result.status, 'api');
-          return withSecurity(res);
+          return secure(res);
         }
         const res = Response.json({ ok: true, listing: result.listing });
         await logRequest(env, req, path, 200, 'api');
-        return withSecurity(res);
+        return secure(res);
       }
 
       // Archive API : dedicated agents/feed_events/threads tables; private archive rows stay 404
@@ -777,7 +780,7 @@ export default {
               items,
             });
             await logRequest(env, req, path, 200, 'archive');
-            return withSecurity(res);
+            return secure(res);
           }
           if (path === '/api/v1/archive/feed') {
             const items = await archiveListFeed(sql!);
@@ -787,14 +790,14 @@ export default {
               items,
             });
             await logRequest(env, req, path, 200, 'archive');
-            return withSecurity(res);
+            return secure(res);
           }
           if (path === '/api/v1/archive/search') {
             const q = url.searchParams.get('q') || '';
             const result = await archiveSearch(sql!, q);
             const res = Response.json({ archive: true, query: q, ...result });
             await logRequest(env, req, path, 200, 'archive');
-            return withSecurity(res);
+            return secure(res);
           }
           if (path === '/api/v1/archive/threads') {
             const { rows } = await sql!.query<{ id: string; payload: unknown }>(
@@ -810,7 +813,7 @@ export default {
               })),
             });
             await logRequest(env, req, path, 200, 'archive');
-            return withSecurity(res);
+            return secure(res);
           }
           if (path === '/api/v1/archive/similar') {
             const res = Response.json({
@@ -819,7 +822,7 @@ export default {
               items: [],
             });
             await logRequest(env, req, path, 200, 'archive');
-            return withSecurity(res);
+            return secure(res);
           }
 
           const profileSub = path.match(
@@ -831,11 +834,11 @@ export default {
             if (!found) {
               const res = Response.json({ error: 'not_found', archive: true }, { status: 404 });
               await logRequest(env, req, path, 404, 'archive');
-              return withSecurity(res);
+              return secure(res);
             }
             const res = Response.json({ archive: true, agent: found.agent, items: found.items });
             await logRequest(env, req, path, 200, 'archive');
-            return withSecurity(res);
+            return secure(res);
           }
 
           const profile = path.match(/^\/api\/v1\/archive\/agents\/profiles\/([^/]+)$/);
@@ -850,11 +853,11 @@ export default {
             if (!item) {
               const res = Response.json({ error: 'not_found', archive: true }, { status: 404 });
               await logRequest(env, req, path, 404, 'archive');
-              return withSecurity(res);
+              return secure(res);
             }
             const res = Response.json({ archive: true, item });
             await logRequest(env, req, path, 200, 'archive');
-            return withSecurity(res);
+            return secure(res);
           }
 
           const post = path.match(/^\/api\/v1\/archive\/agents\/posts\/([^/]+)$/);
@@ -863,11 +866,11 @@ export default {
             if (!item) {
               const res = Response.json({ error: 'not_found', archive: true }, { status: 404 });
               await logRequest(env, req, path, 404, 'archive');
-              return withSecurity(res);
+              return secure(res);
             }
             const res = Response.json({ archive: true, item });
             await logRequest(env, req, path, 200, 'archive');
-            return withSecurity(res);
+            return secure(res);
           }
 
           const thread = path.match(/^\/api\/v1\/archive\/agents\/threads\/([^/]+)$/);
@@ -876,17 +879,17 @@ export default {
             if (!item) {
               const res = Response.json({ error: 'not_found', archive: true }, { status: 404 });
               await logRequest(env, req, path, 404, 'archive');
-              return withSecurity(res);
+              return secure(res);
             }
             const res = Response.json({ archive: true, item });
             await logRequest(env, req, path, 200, 'archive');
-            return withSecurity(res);
+            return secure(res);
           }
 
           // Private / unknown archive routes → 404 (do not dump mixed collections)
           const res = Response.json({ error: 'not_found', archive: true, path }, { status: 404 });
           await logRequest(env, req, path, 404, 'archive');
-          return withSecurity(res);
+          return secure(res);
         } catch (err) {
           console.error('archive api', err);
           const res = Response.json(
@@ -894,7 +897,7 @@ export default {
             { status: 500 },
           );
           await logRequest(env, req, path, 500, 'archive');
-          return withSecurity(res);
+          return secure(res);
         }
       }
 
@@ -918,7 +921,7 @@ export default {
           },
         });
         await logRequest(env, req, path, 200, 'seo');
-        return withSecurity(res);
+        return secure(res);
       }
 
       const sitemapChild = path.match(
@@ -934,7 +937,7 @@ export default {
         if (!chunk) {
           const res = new Response('Not found\n', { status: 404 });
           await logRequest(env, req, path, 404, 'seo');
-          return withSecurity(res);
+          return secure(res);
         }
         const res = new Response(renderSitemapXml(chunk), {
           headers: {
@@ -943,7 +946,7 @@ export default {
           },
         });
         await logRequest(env, req, path, 200, 'seo');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (path === '/llms.txt' && method === 'GET') {
@@ -955,7 +958,7 @@ export default {
           },
         });
         await logRequest(env, req, path, 200, 'seo');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (path === '/llms-full.txt' && method === 'GET') {
@@ -968,7 +971,7 @@ export default {
           },
         });
         await logRequest(env, req, path, 200, 'seo');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (
@@ -978,7 +981,7 @@ export default {
         const asset = await env.ASSETS.fetch(new Request(new URL(path, req.url)));
         if (asset.status === 200) {
           await logRequest(env, req, path, 200, 'well_known');
-          return withSecurity(
+          return secure(
             new Response(asset.body, {
               status: 200,
               headers: {
@@ -990,7 +993,7 @@ export default {
         }
         const res = Response.json({ error: 'not_found' }, { status: 404 });
         await logRequest(env, req, path, 404, 'well_known');
-        return withSecurity(res);
+        return secure(res);
       }
 
       // Must run before generic /.json SEO twins (otherwise /server.json → 404).
@@ -1003,7 +1006,7 @@ export default {
           },
         });
         await logRequest(env, req, path, 200, 'well_known');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (path === '/.well-known/mcp-registry-auth' && method === 'GET') {
@@ -1014,7 +1017,7 @@ export default {
           },
         });
         await logRequest(env, req, path, 200, 'well_known');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (path === '/.well-known/security.txt' && method === 'GET') {
@@ -1024,7 +1027,7 @@ export default {
           `Canonical: ${pub}/.well-known/security.txt`,
           'Expires: 2027-12-31T00:00:00.000Z',
         ].join('\n');
-        return withSecurity(
+        return secure(
           new Response(body, {
             headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=86400' },
           }),
@@ -1035,7 +1038,7 @@ export default {
       if (badge && method === 'GET') {
         const listing = await getBySlug(sql!, decodeURIComponent(badge[1]));
         if (!listing || listing.status !== 'published') {
-          return withSecurity(new Response('Not found', { status: 404 }));
+          return secure(new Response('Not found', { status: 404 }));
         }
         const svg = qualifiesForSecurityCheckedBadge(listing.trust)
           ? renderBadgeSvg(listing)
@@ -1048,7 +1051,7 @@ export default {
           },
         });
         await logRequest(env, req, path, 200, 'badge');
-        return withSecurity(res);
+        return secure(res);
       }
 
       if (method === 'GET' || method === 'HEAD') {
@@ -1065,7 +1068,7 @@ export default {
           });
           const res = page(body, 200, q ? 0 : 60);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
 
         const directoryPageMatch = path.match(/^\/directory(?:\/page\/(\d+))?$/);
@@ -1074,50 +1077,50 @@ export default {
           if (pageNum == null) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
           const { listings, total } = await listPublishedPage(sql!, pageNum, DIRECTORY_PAGE_SIZE);
           if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || (total > 0 && listings.length === 0)) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
           const body = renderDirectory(pub, listings, { page: pageNum, total });
           const res = page(body, 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/methodology') {
           const res = page(renderMethodology(pub), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/methodology/security-score') {
           const res = page(renderMethodology(pub, 'security'), 200, 300);
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/methodology/trust-score') {
           const res = page(renderMethodology(pub, 'trust'), 200, 300);
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/methodology/changelog') {
           const res = page(renderMethodology(pub, 'changelog'), 200, 300);
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/privacy') {
           const res = page(renderPrivacy(pub), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/submit') {
           const res = page(renderSubmit(pub), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/mcp') {
           const res = page(renderMcp(pub), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
 
         // Machine-readable listing pages BEFORE HTML /l/{slug} (slug must not swallow .md/.json)
@@ -1127,7 +1130,7 @@ export default {
           if (!listing || listing.status !== 'published') {
             const res = new Response('Not found\n', { status: 404 });
             await logRequest(env, req, path, 404, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           const md = [
             `# ${listing.name}`,
@@ -1155,7 +1158,7 @@ export default {
             },
           });
           await logRequest(env, req, path, 200, 'seo');
-          return withSecurity(res);
+          return secure(res);
         }
 
         const listingJsonEarly = path.match(/^\/l\/([^/]+)\.json$/);
@@ -1164,7 +1167,7 @@ export default {
           if (!listing || listing.status !== 'published') {
             const res = Response.json({ error: 'not_found' }, { status: 404 });
             await logRequest(env, req, path, 404, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           const res = Response.json(
             {
@@ -1183,7 +1186,7 @@ export default {
             },
           );
           await logRequest(env, req, path, 200, 'seo');
-          return withSecurity(res);
+          return secure(res);
         }
 
         if (path === '/openapi.json') {
@@ -1217,7 +1220,7 @@ export default {
             },
           });
           await logRequest(env, req, path, 200, 'seo');
-          return withSecurity(res);
+          return secure(res);
         }
 
         // HTML routes must not treat /category/x.md (etc.) as HTML slugs : leave those for SEO handlers below.
@@ -1229,11 +1232,11 @@ export default {
           if (!listing || listing.status !== 'published') {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
-          const res = page(renderListing(pub, listing, await listPublished(sql!, 500)));
+          const res = page(renderListing(pub, listing, await listAllPublished(sql!)));
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
 
         const safetyMatch = !isSeoTwinPath ? path.match(/^\/tools\/([^/]+)\/safety$/) : null;
@@ -1242,12 +1245,12 @@ export default {
           if (!listing || listing.status !== 'published') {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
-          const pool = await listPublished(sql!, 500);
+          const pool = await listAllPublished(sql!);
           const res = page(renderSafetyPage(pub, listing, pool), 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
 
         const altMatch = !isSeoTwinPath ? path.match(/^\/alternatives\/([^/]+)$/) : null;
@@ -1256,9 +1259,9 @@ export default {
           if (!listing || listing.status !== 'published') {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
-          const pool = await listPublished(sql!, 500);
+          const pool = await listAllPublished(sql!);
           const res = page(
             renderAlternatives(pub, listing, pool, {
               noindex: !isAlternativesIndexable(listing, pool),
@@ -1267,7 +1270,7 @@ export default {
             120,
           );
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
 
         const catMatch = !isSeoTwinPath
@@ -1278,13 +1281,13 @@ export default {
           if (!(LISTING_CATEGORIES as readonly string[]).includes(category)) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
           const pageNum = parsePageParam(catMatch[2] ?? url.searchParams.get('page'));
           if (pageNum == null) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
           const { listings, total } = await listByCategoryPage(
             sql!,
@@ -1298,12 +1301,12 @@ export default {
               404,
             );
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
           if (!isPageInRange(pageNum, total, DIRECTORY_PAGE_SIZE) || listings.length === 0) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
           const res = page(
             renderCategory(pub, category, listings, { page: pageNum, total }),
@@ -1311,39 +1314,39 @@ export default {
             120,
           );
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
 
         const builtMatch = !isSeoTwinPath ? path.match(/^\/built-with\/([^/]+)$/) : null;
         if (builtMatch) {
           const tool = decodeURIComponent(builtMatch[1]);
-          const listings = (await listPublished(sql!, 500)).filter((l) =>
+          const listings = (await listAllPublished(sql!)).filter((l) =>
             l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
           );
           if (listings.length === 0) {
             const res = page(renderBuiltWith(pub, tool, listings), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
           const res = page(renderBuiltWith(pub, tool, listings), 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
 
         if (path === '/terms') {
           const res = page(renderTerms(pub), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/about') {
           const res = page(renderAbout(pub), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/archive') {
           const res = page(renderArchive(pub), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/archive/agents') {
           const items = await archiveListAgents(sql!, 40);
@@ -1369,7 +1372,7 @@ export default {
             300,
           );
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         if (path === '/archive/feed') {
           const items = await archiveListFeed(sql!, 40);
@@ -1395,7 +1398,7 @@ export default {
             300,
           );
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         const archiveAgent = !isSeoTwinPath ? path.match(/^\/archive\/agents\/([^/]+)$/) : null;
         if (archiveAgent) {
@@ -1403,7 +1406,7 @@ export default {
           if (!item) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
           const res = page(
             renderArchive(pub, {
@@ -1415,7 +1418,7 @@ export default {
             300,
           );
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         const archivePost = !isSeoTwinPath ? path.match(/^\/archive\/posts\/([^/]+)$/) : null;
         if (archivePost) {
@@ -1423,7 +1426,7 @@ export default {
           if (!item) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
           const res = page(
             renderArchive(pub, {
@@ -1435,7 +1438,7 @@ export default {
             300,
           );
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
         if (!isSeoTwinPath && path.startsWith('/archive/')) {
           const id = path.slice('/archive/'.length);
@@ -1453,7 +1456,7 @@ export default {
             if (!rows[0]) {
               const res = page(renderNotFound(pub, path), 404);
               await logRequest(env, req, path, 404, 'ssr');
-              return withSecurity(res);
+              return secure(res);
             }
             const payload =
               typeof rows[0].payload === 'string'
@@ -1469,16 +1472,16 @@ export default {
               300,
             );
             await logRequest(env, req, path, 200, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           } catch {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
-            return withSecurity(res);
+            return secure(res);
           }
         }
 
         if (path === '/checked') {
-          const curated = (await listPublished(sql!, 500)).filter(
+          const curated = (await listAllPublished(sql!)).filter(
             (l) =>
               !l.trust?.stale && (l.trust?.label === 'strong' || l.trust?.label === 'good'),
           );
@@ -1497,7 +1500,7 @@ export default {
           );
           const res = page(body, 200, 120);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
 
         const scaffolds: Record<string, [string, string]> = {
@@ -1572,7 +1575,7 @@ export default {
           const [title, lede] = scaffolds[path];
           const res = page(renderScaffoldPage(pub, path, title, lede), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
-          return withSecurity(res);
+          return secure(res);
         }
 
         const KNOWN_MD_JSON = new Set([
@@ -1612,9 +1615,9 @@ export default {
             if (!listing || listing.status !== 'published') {
               const res = new Response('Not found\n', { status: 404 });
               await logRequest(env, req, path, 404, 'seo');
-              return withSecurity(res);
+              return secure(res);
             }
-            const pool = await listPublished(sql!, 500);
+            const pool = await listAllPublished(sql!);
             let lines: string[];
             let canonical: string;
             if (safetyMd) {
@@ -1631,7 +1634,7 @@ export default {
               ];
             } else if (altMd) {
               canonical = `${pub}/alternatives/${listing.slug}`;
-              const alts = findAlternatives(listing, pool, 30);
+              const alts = displayedAlternatives(listing, pool);
               lines = [
                 `# Alternatives to ${listing.name}`,
                 '',
@@ -1669,7 +1672,7 @@ export default {
               },
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (catMd) {
             const category = decodeURIComponent(catMd[1]);
@@ -1690,17 +1693,17 @@ export default {
               },
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (builtMd) {
             const tool = decodeURIComponent(builtMd[1]);
-            const listings = (await listPublished(sql!, 500)).filter((l) =>
+            const listings = (await listAllPublished(sql!)).filter((l) =>
               l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
             );
             if (listings.length === 0) {
               const res = new Response('Not found\n', { status: 404 });
               await logRequest(env, req, path, 404, 'seo');
-              return withSecurity(res);
+              return secure(res);
             }
             const text = [
               `# Built with ${tool}`,
@@ -1718,7 +1721,7 @@ export default {
               },
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (archiveAgentMd || archivePostMd) {
             const key = decodeURIComponent((archiveAgentMd || archivePostMd)![1]);
@@ -1728,7 +1731,7 @@ export default {
             if (!item) {
               const res = new Response('Not found\n', { status: 404 });
               await logRequest(env, req, path, 404, 'seo');
-              return withSecurity(res);
+              return secure(res);
             }
             const p = item.payload as Record<string, unknown>;
             const title =
@@ -1756,7 +1759,7 @@ export default {
               },
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (basePath === '/archive/agents' || basePath === '/archive/feed') {
             const items =
@@ -1784,12 +1787,12 @@ export default {
               },
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (!KNOWN_MD_JSON.has(basePath)) {
             const res = new Response('Not found\n', { status: 404 });
             await logRequest(env, req, path, 404, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           const staticMd = staticPageMarkdown(basePath, pub);
           const text =
@@ -1836,7 +1839,7 @@ export default {
             },
           });
           await logRequest(env, req, path, 200, 'seo');
-          return withSecurity(res);
+          return secure(res);
         }
 
         const jsonMatch = path.match(/^(.+)\.json$/);
@@ -1855,9 +1858,9 @@ export default {
             if (!listing || listing.status !== 'published') {
               const res = Response.json({ error: 'not_found' }, { status: 404 });
               await logRequest(env, req, path, 404, 'seo');
-              return withSecurity(res);
+              return secure(res);
             }
-            const pool = await listPublished(sql!, 500);
+            const pool = await listAllPublished(sql!);
             let payload: Record<string, unknown>;
             if (safetyJson) {
               payload = {
@@ -1876,7 +1879,7 @@ export default {
                 checkedAt: listing.trust?.checkedAt ?? null,
               };
             } else if (altJson) {
-              const alts = findAlternatives(listing, pool, 30);
+              const alts = displayedAlternatives(listing, pool);
               payload = {
                 canonical: `${pub}/alternatives/${listing.slug}`,
                 product: 'AIskimo',
@@ -1906,7 +1909,7 @@ export default {
               },
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (catJson) {
             const category = decodeURIComponent(catJson[1]);
@@ -1918,17 +1921,17 @@ export default {
               listings,
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (builtJson) {
             const tool = decodeURIComponent(builtJson[1]);
-            const listings = (await listPublished(sql!, 500)).filter((l) =>
+            const listings = (await listAllPublished(sql!)).filter((l) =>
               l.builtWith.map((b) => b.toLowerCase()).includes(tool.toLowerCase()),
             );
             if (listings.length === 0) {
               const res = Response.json({ error: 'not_found' }, { status: 404 });
               await logRequest(env, req, path, 404, 'seo');
-              return withSecurity(res);
+              return secure(res);
             }
             const res = Response.json({
               canonical: `${pub}/built-with/${tool}`,
@@ -1937,7 +1940,7 @@ export default {
               listings,
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (archiveAgentJson || archivePostJson) {
             const key = decodeURIComponent((archiveAgentJson || archivePostJson)![1]);
@@ -1947,7 +1950,7 @@ export default {
             if (!item) {
               const res = Response.json({ error: 'not_found' }, { status: 404 });
               await logRequest(env, req, path, 404, 'seo');
-              return withSecurity(res);
+              return secure(res);
             }
             const res = Response.json({
               canonical: `${pub}${basePath}`,
@@ -1960,7 +1963,7 @@ export default {
                 : `${pub}/api/v1/archive/agents/${item.doc_id}`,
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (basePath === '/archive/agents' || basePath === '/archive/feed') {
             const items =
@@ -1974,12 +1977,12 @@ export default {
               items,
             });
             await logRequest(env, req, path, 200, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           if (!KNOWN_MD_JSON.has(basePath)) {
             const res = Response.json({ error: 'not_found' }, { status: 404 });
             await logRequest(env, req, path, 404, 'seo');
-            return withSecurity(res);
+            return secure(res);
           }
           const staticJson = staticPageJson(basePath, pub);
           const res = Response.json(
@@ -2000,7 +2003,7 @@ export default {
                 },
           );
           await logRequest(env, req, path, 200, 'seo');
-          return withSecurity(res);
+          return secure(res);
         }
       }
 
@@ -2056,7 +2059,7 @@ export default {
           '',
         ].join('\n');
         await logRequest(env, req, path, 200, 'seo');
-        return withSecurity(
+        return secure(
           new Response(body, {
             headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' },
           }),
@@ -2064,7 +2067,7 @@ export default {
       }
 
       if (path === '/openapi.json' && method === 'GET') {
-        return withSecurity(
+        return secure(
           Response.json({
             openapi: '3.0.3',
             info: {
@@ -2102,9 +2105,9 @@ export default {
         if (env.FUNCTIONS_ORIGIN) {
           const target = new URL(path + url.search, env.FUNCTIONS_ORIGIN);
           const proxied = await fetch(target.toString(), req);
-          return withSecurity(proxied);
+          return secure(proxied);
         }
-        return withSecurity(
+        return secure(
           Response.json(
             {
               error: {
@@ -2121,17 +2124,17 @@ export default {
       if (/\.(md|json|txt|xml)$/i.test(path)) {
         const res = new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
         await logRequest(env, req, path, 404, 'missing_file');
-        return withSecurity(res);
+        return secure(res);
       }
 
       // Unknown HTML → 404 page (not empty SPA shell)
       if (method === 'GET' || method === 'HEAD') {
         const res = page(renderNotFound(pub, path), 404);
         await logRequest(env, req, path, 404, 'ssr');
-        return withSecurity(res);
+        return secure(res);
       }
 
-      return withSecurity(new Response('Not found', { status: 404 }));
+      return secure(new Response('Not found', { status: 404 }));
     } catch (err) {
       console.error(err);
       const res = Response.json(
@@ -2139,7 +2142,7 @@ export default {
         { status: 500 },
       );
       await logRequest(env, req, path, 500, 'error');
-      return withSecurity(res);
+      return secure(res);
     } finally {
       if (sql?.end) await sql.end().catch(() => undefined);
     }

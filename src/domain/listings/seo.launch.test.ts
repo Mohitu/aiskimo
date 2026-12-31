@@ -10,7 +10,11 @@ import {
   paginateSlice,
   totalPages,
 } from './pagination';
-import { isAlternativesIndexable, isSafetyIndexable } from './seoIndexability';
+import {
+  indexableAlternativesSlugs,
+  isAlternativesIndexable,
+  isSafetyIndexable,
+} from './seoIndexability';
 import { listingSitemapEntries } from './sitemap';
 import { extractHrefPaths, visibleTextSimilarity } from './textSimilarity';
 import {
@@ -183,6 +187,14 @@ describe('SEO launch blockers 1-5', () => {
       ['saas'],
     ).map((e) => e.loc);
     expect(lonelyLocs).not.toContain(`https://aiskimo.com/alternatives/${lonely.slug}`);
+
+    const indexable = indexableAlternativesSlugs(pool);
+    const sitemapAlts = new Set(
+      locs
+        .filter((loc) => loc.includes('/alternatives/'))
+        .map((loc) => decodeURIComponent(loc.split('/alternatives/')[1]!)),
+    );
+    expect([...indexable].sort()).toEqual([...sitemapAlts].sort());
   });
 
   it('4: footer links reach orphan resource pages and threat-gauge is in sitemap', () => {

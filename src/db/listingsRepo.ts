@@ -45,19 +45,36 @@ async function loadReport(sql: Sql, scanId: string | null): Promise<DualTrustRep
   return decodeScanReport(rows[0]?.report);
 }
 
-export async function listPublished(sql: Sql, limit = 500): Promise<Listing[]> {
-  const { rows } = await sql.query<ListingRow>(
-    `SELECT * FROM listings
-     WHERE status = 'published'
-     ORDER BY security_score DESC NULLS LAST, updated_at DESC
-     LIMIT $1`,
-    [limit],
-  );
+/**
+ * Published listings ranked by Security Score.
+ * Pass `null` (or omit via listAllPublished) for an uncapped catalogue used by
+ * alternatives / built-with / sitemap-adjacent pages.
+ */
+export async function listPublished(sql: Sql, limit: number | null = 500): Promise<Listing[]> {
+  const { rows } =
+    limit == null
+      ? await sql.query<ListingRow>(
+          `SELECT * FROM listings
+           WHERE status = 'published'
+           ORDER BY security_score DESC NULLS LAST, updated_at DESC`,
+        )
+      : await sql.query<ListingRow>(
+          `SELECT * FROM listings
+           WHERE status = 'published'
+           ORDER BY security_score DESC NULLS LAST, updated_at DESC
+           LIMIT $1`,
+          [limit],
+        );
   const out: Listing[] = [];
   for (const row of rows) {
     out.push(rowToListing(row, await loadReport(sql, row.latest_scan_id)));
   }
   return out;
+}
+
+/** Uncapped published catalogue (alternatives, built-with, safety/listing peers). */
+export async function listAllPublished(sql: Sql): Promise<Listing[]> {
+  return listPublished(sql, null);
 }
 
 export async function countPublished(sql: Sql): Promise<number> {

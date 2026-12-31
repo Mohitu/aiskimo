@@ -1,5 +1,5 @@
 /**
- * Canonical methodology copy — rendered on /methodology (SSR).
+ * Canonical methodology copy rendered on /methodology (SSR).
  * Weights and check IDs must match docs/methodology.md (TRUST_CHECK_VERSION).
  */
 
@@ -60,7 +60,7 @@ export const METHODOLOGY = {
   intro:
     'Every listing receives two separate, explainable scores. Points come only from automated checks with stored evidence. There is no editorial boost, no paid ranking, and no black-box model.',
   scoringRules: [
-    'Each check has a fixed weight (max points) — Security S1–S7 and Trust T1–T6 per docs/methodology.md.',
+    'Each check has a fixed weight (max points): Security S1–S7 and Trust T1–T6 per docs/methodology.md.',
     'Pass awards full points; partial (warn) awards half; fail awards zero.',
     'Unknown evidence is never Pass or Fail; it reduces coverage only.',
     'Not applicable (skip) is excluded from both score and coverage, with a recorded reason.',
@@ -144,9 +144,9 @@ export const METHODOLOGY = {
     'Model safety / jailbreak resistance',
     'Supply-chain attestation beyond public signals',
     'Paid “verified” badges or human editorial scores in v1',
-    'Guarantees — a high score is not insurance',
+    'Guarantees: a high score is not insurance',
   ],
   deeperReview:
-    'Need more than automation? AI×CYBER offers deeper security reviews for vendors and buyers. Request one from any listing page — we follow up by email from hello@aixcyber.com. No automated emails are sent.',
+    'Need more than automation? AI×CYBER offers deeper security reviews for vendors and buyers. Request one from any listing page; we follow up by email from hello@aixcyber.com. No automated emails are sent.',
   contactEmail: 'hello@aixcyber.com',
 };

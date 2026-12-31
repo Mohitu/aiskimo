@@ -3,7 +3,7 @@
  */
 
 import { categoryPath, directoryPath, totalPages, DIRECTORY_PAGE_SIZE } from './pagination';
-import { isAlternativesIndexable, isSafetyIndexable } from './seoIndexability';
+import { indexableAlternativesSlugs, isSafetyIndexable } from './seoIndexability';
 import type { Listing } from './types';
 
 export interface SitemapUrl {
@@ -17,12 +17,10 @@ export interface SitemapUrl {
 export const SITEMAP_URL_SOFT_LIMIT = 45_000;
 export const SITEMAP_BYTES_SOFT_LIMIT = 45 * 1024 * 1024;
 
+/** Prefer scan/change times; never fall back to createdAt alone. */
 function listingLastmod(listing: Listing): string | undefined {
   const raw =
-    listing.trust?.lastChangedAt ||
-    listing.trust?.checkedAt ||
-    listing.updatedAt ||
-    listing.createdAt;
+    listing.trust?.lastChangedAt || listing.trust?.checkedAt || listing.updatedAt;
   if (!raw) return undefined;
   const day = raw.slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined;
@@ -89,6 +87,8 @@ export function listingSitemapEntries(
     }
   }
 
+  const altSlugs = indexableAlternativesSlugs(published);
+
   for (const listing of published) {
     const lastmod = listingLastmod(listing);
     urls.push({
@@ -105,7 +105,7 @@ export function listingSitemapEntries(
         priority: '0.7',
       });
     }
-    if (isAlternativesIndexable(listing, published)) {
+    if (altSlugs.has(listing.slug)) {
       urls.push({
         loc: `${base}/alternatives/${encodeURIComponent(listing.slug)}`,
         lastmod,

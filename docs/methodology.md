@@ -1,6 +1,6 @@
 # AIskimo scoring methodology and badge rules
 
-**DRAFT v0.1 — 31 Dec 2026. For CEO approval at PR review.** All weights, thresholds and response times below are proposals.
+**DRAFT v0.1 (31 Dec 2026). For CEO approval at PR review.** All weights, thresholds and response times below are proposals.
 
 Publishing name: **AIskimo, an AI×CYBER product**. Public pages: `/methodology`, `/methodology/security-score`, `/methodology/trust-score`, `/methodology/changelog`.
 
@@ -79,7 +79,7 @@ Apply the first matching rule in this order:
 | 5 | **Good** | Both scores are at least **65**, and both coverage figures are at least **60%**. |
 | 6 | **Caution** | Any other completed listing. At least one score is between 40 and 64, or one score is below 65 while the other is higher. |
 
-- **Stale** is an additional flag when a listing misses two scheduled scans. Keep the last score visible with its original date, and add "Stale — recheck overdue". Stale listings are excluded from `/checked`.
+- **Stale** is an additional flag when a listing misses two scheduled scans. Keep the last score visible with its original date, and add "Stale: recheck overdue". Stale listings are excluded from `/checked`.
 - **Curated `/checked` list:** only **Strong** and **Good** listings that are not stale.
 - **Check before install:** `block` for **High concern**; `unknown` for **Not checked**, **Insufficient evidence** or stale data; `caution` for **Caution**; `pass` for **Strong** or **Good**. A pass remains advisory.
 - The old agent network's provisional/established tiers are historical records and don't convert into Trust Index scores.

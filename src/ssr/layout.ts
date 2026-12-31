@@ -8,8 +8,9 @@
 
 import { enabledListedOnLinks } from '@/config/listedOn';
 import { color as tokenColor, font as tokenFont, radius, shadow } from '@/theme/tokens';
+import { clipTitle } from '@/ssr/title';
 
-export const SITE_NAME = 'Aiskimo';
+export const SITE_NAME = 'AIskimo';
 export const SITE_TAGLINE = 'an AI×CYBER product';
 export const COMPANY_URL = 'https://aixcyber.com';
 export const COMPANY_LINKEDIN = 'https://www.linkedin.com/company/aixcyber/';
@@ -170,6 +171,7 @@ export function layout(opts: {
   const canonical = `${origin}${opts.path}`;
   const logoSrc = `${origin}/aiskimo-logo.png`;
   const ogImage = `${origin}/og-share.png`;
+  const pageTitle = clipTitle(opts.title, 60);
   const metaDescription = stripHtmlToText(opts.description, 160);
   const advertiseMachine =
     opts.machineReadable !== false && opts.path !== '/' && opts.path.length > 1;
@@ -202,7 +204,7 @@ export function layout(opts: {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(opts.title)}</title>
+  <title>${escapeHtml(pageTitle)}</title>
   <meta name="description" content="${escapeHtml(metaDescription)}" />
   ${opts.noindex ? '<meta name="robots" content="noindex,follow" />' : ''}
   <link rel="canonical" href="${escapeHtml(canonical)}" />
@@ -213,7 +215,7 @@ export function layout(opts: {
       : ''
   }
   <meta property="og:site_name" content="AIskimo" />
-  <meta property="og:title" content="${escapeHtml(opts.title)}" />
+  <meta property="og:title" content="${escapeHtml(pageTitle)}" />
   <meta property="og:description" content="${escapeHtml(metaDescription)}" />
   <meta property="og:url" content="${escapeHtml(canonical)}" />
   <meta property="og:type" content="website" />
@@ -221,7 +223,7 @@ export function layout(opts: {
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="${escapeHtml(opts.title)}" />
+  <meta name="twitter:title" content="${escapeHtml(pageTitle)}" />
   <meta name="twitter:description" content="${escapeHtml(metaDescription)}" />
   <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
   <link rel="icon" type="image/png" href="${escapeHtml(logoSrc)}" />
@@ -300,7 +302,7 @@ export function layout(opts: {
 /** Compact thank-you / error shells without the full rail (form POST replies). */
 export function layoutSimple(origin: string, title: string, body: string): string {
   return layout({
-    title: `${title} · Aiskimo`,
+    title: `${title} · AIskimo`,
     description: title,
     path: '/',
     origin,

@@ -6,7 +6,11 @@ import {
   directoryPath,
   totalPages,
 } from '@/domain/listings/pagination';
-import { isAlternativesIndexable, isSafetyIndexable } from '@/domain/listings/seoIndexability';
+import {
+  displayedAlternatives,
+  isAlternativesIndexable,
+  isSafetyIndexable,
+} from '@/domain/listings/seoIndexability';
 import { LISTING_CATEGORIES, type Listing } from '@/domain/listings/types';
 import { METHODOLOGY } from '@/domain/trust/methodology';
 import type { CheckResult, DualTrustReport, PillarScore } from '@/domain/trust/types';
@@ -665,7 +669,7 @@ export function renderAlternatives(
   pool: Listing[],
   opts?: { noindex?: boolean },
 ): string {
-  const alts = findAlternatives(listing, pool, 30);
+  const alts = displayedAlternatives(listing, pool);
   const path = `/alternatives/${listing.slug}`;
   const noindex = opts?.noindex ?? !isAlternativesIndexable(listing, pool);
   const body = `
@@ -904,7 +908,7 @@ export function renderPrivacy(origin: string): string {
     ${masthead({
       kicker: 'Privacy · AI×CYBER',
       title: 'Privacy',
-      lede: 'AIskimo is an AI×CYBER product. This page describes what the Trust Index collects to operate scores, APIs, and human follow-up : not a general AI×CYBER corporate policy for every product.',
+      lede: 'AIskimo is an AI×CYBER product. This page describes what the Trust Index collects to operate scores, APIs, and human follow-up. It is not a general AI×CYBER corporate policy for every product.',
     })}
     <section class="section">
       <h2>Who we are</h2>
@@ -913,11 +917,11 @@ export function renderPrivacy(origin: string): string {
     <section class="section">
       <h2>What we collect</h2>
       <ul class="limitations">
-        <li><strong>Listing submissions</strong> : name, public URL, description, optional GitHub/MCP links, categories, and related public metadata you provide.</li>
-        <li><strong>Automated check evidence</strong> : content and signals fetched from public pages, public APIs, and public repositories during Security/Trust scans (stored with each scan).</li>
-        <li><strong>Deeper-review leads</strong> : name, email, optional company/message, listing reference, source, and recorded consent when you ask for a human AI×CYBER review.</li>
-        <li><strong>Operational logs</strong> : request path, status, coarse audience class, and a salted hash of connecting IP for abuse resistance. We do not sell personal data.</li>
-        <li><strong>Optional analytics</strong> : Cloudflare Workers Analytics Engine may receive sampled request metrics (path, status, audience). Writes are sampled to stay within Cloudflare’s free allowance.</li>
+        <li><strong>Listing submissions</strong>: name, public URL, description, optional GitHub/MCP links, categories, and related public metadata you provide.</li>
+        <li><strong>Automated check evidence</strong>: content and signals fetched from public pages, public APIs, and public repositories during Security/Trust scans (stored with each scan).</li>
+        <li><strong>Deeper-review leads</strong>: name, email, optional company/message, listing reference, source, and recorded consent when you ask for a human AI×CYBER review.</li>
+        <li><strong>Operational logs</strong>: request path, status, coarse audience class, and a salted hash of connecting IP for abuse resistance. We do not sell personal data.</li>
+        <li><strong>Optional analytics</strong>: Cloudflare Workers Analytics Engine may receive sampled request metrics (path, status, audience). Writes are sampled to stay within Cloudflare’s free allowance.</li>
       </ul>
     </section>
     <section class="section">
@@ -948,6 +952,10 @@ export function renderPrivacy(origin: string): string {
     origin,
     body,
     active: 'privacy',
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Privacy', path: '/privacy' },
+    ],
   });
 }
 
@@ -955,7 +963,7 @@ export function renderSubmit(origin: string): string {
   const body = `
     ${directoryTabs('submit')}
     ${masthead({
-      kicker: 'Submit · Aiskimo',
+      kicker: 'Submit · AIskimo',
       title: 'Submit a listing',
       lede: 'Add an AI tool, agent or MCP server. Submissions stay <strong>pending moderation</strong> (noindex) until published. We may run automated checks privately on submit.',
     })}
@@ -1396,9 +1404,9 @@ Contact for deeper review: hello@aixcyber.com (no automated emails).`;
     <section class="section">
       <h2>What you get</h2>
       <ul class="limitations">
-        <li><strong>Look up scores</strong> : Security Score, Trust Score, coverage, evidence, and check-before-install verdicts.</li>
-        <li><strong>Submit listings</strong> : new tools go to pending moderation (noindex until published).</li>
-        <li><strong>Machine entry points</strong> : <a href="/llms.txt">/llms.txt</a>, <a href="/llms-full.txt">/llms-full.txt</a>, <a href="/api/trust/listings.json">/api/trust/listings.json</a>, <a href="/openapi.json">/openapi.json</a>.</li>
+        <li><strong>Look up scores</strong>: Security Score, Trust Score, coverage, evidence, and check-before-install verdicts.</li>
+        <li><strong>Submit listings</strong>: new tools go to pending moderation (noindex until published).</li>
+        <li><strong>Machine entry points</strong>: <a href="/llms.txt">/llms.txt</a>, <a href="/llms-full.txt">/llms-full.txt</a>, <a href="/api/trust/listings.json">/api/trust/listings.json</a>, <a href="/openapi.json">/openapi.json</a>.</li>
       </ul>
       <p class="muted" style="font-style:normal;margin:12px 0 0">The legacy agent network remains a read-only archive at <a href="/archive">/archive</a> (also linked in the footer).</p>
     </section>

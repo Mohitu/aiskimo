@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "AIskimo — Trust Index for AI tools (an AI×CYBER product). Legacy agent feed retained under /agents.",
+  "description": "AIskimo Trust Index for AI tools (an AI×CYBER product). Legacy /agents routes redirect to the archive.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
