@@ -692,6 +692,10 @@ a.feed-card:hover { color: inherit; border-color: #cfdcec; box-shadow: 0 12px 28
 .mosaic-tile.cols-2 { grid-column: span 2; }
 .mosaic-tile.is-row-fill { grid-column: span var(--mosaic-cols, 12); }
 .mosaic-tile.rows-2 { grid-row: span 2; min-height: 0; }
+/* Non-rich tall spans stay content-sized so tags sit under the blurb. */
+.mosaic-tile.rows-2:not(.is-rich) {
+  align-self: start; height: auto;
+}
 .mosaic-tile.is-rich {
   min-height: 0; height: 100%;
   align-self: stretch;
