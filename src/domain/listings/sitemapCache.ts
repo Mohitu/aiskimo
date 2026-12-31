@@ -27,7 +27,24 @@ export const SITEMAP_KV_INDEX = `${SITEMAP_KV_PREFIX}xml:/sitemap.xml`;
 export const SITEMAP_KV_META = `${SITEMAP_KV_PREFIX}meta`;
 export const SITEMAP_KV_INDEX_LAST = `${SITEMAP_KV_PREFIX}last:/sitemap.xml`;
 
-export type SitemapChildKind = 'listings' | 'categories' | 'resources';
+export type SitemapChildKind =
+  | 'listings'
+  | 'categories'
+  | 'resources'
+  | 'compare'
+  | 'permissions'
+  | 'is-safe'
+  | 'gauge';
+
+export const SITEMAP_CHILD_KINDS: SitemapChildKind[] = [
+  'resources',
+  'categories',
+  'listings',
+  'compare',
+  'permissions',
+  'is-safe',
+  'gauge',
+];
 
 export function sitemapChildKvKey(kind: SitemapChildKind, part: number, numbered: boolean): string {
   const path = numbered || part > 1 ? `/sitemaps/${kind}-${part}.xml` : `/sitemaps/${kind}.xml`;
@@ -103,8 +120,19 @@ export async function buildAndStoreSitemaps(
     puts += 1;
   };
 
-  for (const kind of ['resources', 'categories', 'listings'] as const) {
-    const chunks = splitSitemapEntries(parts[kind], { maxUrls: SITEMAP_KV_CHUNK_URLS });
+  for (const kind of SITEMAP_CHILD_KINDS) {
+    const entries = parts[kind] ?? [];
+    // Skip empty typed children except core three (always emit for stable robots).
+    if (
+      entries.length === 0 &&
+      (kind === 'compare' ||
+        kind === 'permissions' ||
+        kind === 'is-safe' ||
+        kind === 'gauge')
+    ) {
+      continue;
+    }
+    const chunks = splitSitemapEntries(entries, { maxUrls: SITEMAP_KV_CHUNK_URLS });
     const { paths } = chunkChildPaths(kind, chunks);
     childPaths.push(...paths);
     for (let i = 0; i < chunks.length; i++) {
