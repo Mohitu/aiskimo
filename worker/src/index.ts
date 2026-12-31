@@ -134,10 +134,14 @@ import {
   renderAlternatives,
   renderBuiltWith,
   renderCategory,
+  renderCategoryPermissionsPage,
+  renderComparePage,
   renderDirectory,
   renderHome,
+  renderIsSafePage,
   renderListing,
   renderListingBadgeSvg,
+  renderPermissionTagPage,
   renderSearch,
   renderUseTag,
   renderMethodology,
@@ -154,6 +158,12 @@ import {
   renderTerms,
   safetyAnswerSentence,
 } from '../../src/ssr/pages';
+import {
+  parseCategoryPermissionsPath,
+  parseComparePath,
+  parseIsSafePath,
+  parsePermissionTagPath,
+} from '../../src/domain/listings/scalePages';
 
 export interface Env {
   ASSETS: Fetcher;
@@ -658,6 +668,10 @@ export default {
         path.startsWith('/category/') ||
         path.startsWith('/built-with/') ||
         path.startsWith('/badge/') ||
+        path.startsWith('/compare/') ||
+        path.startsWith('/permissions/') ||
+        Boolean(parseIsSafePath(path)) ||
+        Boolean(parseCategoryPermissionsPath(path)) ||
         path.startsWith('/archive') ||
         path === '/agent-security' ||
         path === '/security-skills' ||
@@ -1856,6 +1870,67 @@ export default {
               ...(wantFragment ? { 'content-type': 'text/html; charset=utf-8' } : {}),
             },
           });
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const isSafeSlug = !isSeoTwinPath ? parseIsSafePath(path) : null;
+        if (isSafeSlug) {
+          const listing = await getBySlug(sql!, isSafeSlug);
+          if (!listing || listing.status !== 'published') {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const pool = await lightPeerPoolForListing(env, listing);
+          const body = renderIsSafePage(pub, listing, pool);
+          const res = page(body, 200, 120);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const compareSlugs = !isSeoTwinPath ? parseComparePath(path) : null;
+        if (compareSlugs) {
+          const left = await getBySlug(sql!, compareSlugs.a);
+          const right = await getBySlug(sql!, compareSlugs.b);
+          if (
+            !left ||
+            !right ||
+            left.status !== 'published' ||
+            right.status !== 'published'
+          ) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const pool = await altsPeerPoolForListing(env, sql!, left);
+          const body = renderComparePage(pub, left, right, pool);
+          const res = page(body, 200, 120);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const permTag = !isSeoTwinPath ? parsePermissionTagPath(path) : null;
+        if (permTag) {
+          const pool = await listPublished(sql!, 2000);
+          const body = renderPermissionTagPage(pub, permTag, pool);
+          const res = page(body, 200, 300);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const catPerm = !isSeoTwinPath ? parseCategoryPermissionsPath(path) : null;
+        if (catPerm) {
+          if (!(LISTING_CATEGORIES as readonly string[]).includes(catPerm)) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          const pool = await listByCategory(sql!, catPerm, 500);
+          // Include peers outside the category so permission-tag links stay useful.
+          const wide = await listPublished(sql!, 2000);
+          const body = renderCategoryPermissionsPage(pub, catPerm, wide.length ? wide : pool);
+          const res = page(body, 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
