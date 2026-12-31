@@ -22,6 +22,8 @@ import {
 import { sortByTrustScore } from './mosaic';
 import { ARCHIVE_PAGE_SIZE } from '@/domain/archive/queries';
 import type { Listing } from './types';
+import { scaleSitemapByType, scaleSitemapEntries } from './scalePages';
+import { gaugeArchiveIndexPath, gaugeDayPath } from './threatGauge';
 
 export interface SitemapUrl {
   loc: string;
@@ -39,6 +41,8 @@ export type SitemapArchiveCounts = {
 export type ListingSitemapOptions = {
   archiveCounts?: SitemapArchiveCounts;
   archivePageSize?: number;
+  /** Archived threat-gauge days (YYYY-MM-DD) to emit as /gauge/YYYY-MM-DD. */
+  gaugeDays?: string[];
 };
 
 /** Soft caps before splitting a child sitemap into numbered files. */
@@ -93,8 +97,29 @@ export function listingSitemapEntries(
     { loc: `${base}/agent-security`, changefreq: 'monthly', priority: '0.5' },
     { loc: `${base}/security-skills`, changefreq: 'monthly', priority: '0.5' },
     { loc: `${base}/check`, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${base}/threat-gauge`, changefreq: 'monthly', priority: '0.5' },
+    { loc: `${base}/threat-gauge`, changefreq: 'hourly', priority: '0.6' },
   ];
+
+  // Caller must pass only indexable completed archive days.
+  // /gauge stays out of the sitemap while noindex (no indexable days yet).
+  const indexableGaugeDays = (opts?.gaugeDays ?? []).filter((d) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(d),
+  );
+  if (indexableGaugeDays.length > 0) {
+    urls.push({
+      loc: `${base}${gaugeArchiveIndexPath()}`,
+      changefreq: 'daily',
+      priority: '0.45',
+    });
+  }
+  for (const day of indexableGaugeDays) {
+    urls.push({
+      loc: `${base}${gaugeDayPath(day)}`,
+      lastmod: day,
+      changefreq: 'daily',
+      priority: '0.45',
+    });
+  }
 
   const dirPages = totalPages(published.length, DIRECTORY_PAGE_SIZE);
   for (let page = 2; page <= dirPages; page++) {
@@ -215,6 +240,9 @@ export function listingSitemapEntries(
     }
   }
 
+  // Programmatic scale pages (indexable only; no soft-cap truncation).
+  urls.push(...scaleSitemapEntries(base, published, categories));
+
   const seen = new Set<string>();
   return urls.filter((u) => {
     if (seen.has(u.loc)) return false;
@@ -223,30 +251,64 @@ export function listingSitemapEntries(
   });
 }
 
+export type SitemapByType = {
+  listings: SitemapUrl[];
+  categories: SitemapUrl[];
+  resources: SitemapUrl[];
+  compare: SitemapUrl[];
+  permissions: SitemapUrl[];
+  'is-safe': SitemapUrl[];
+  gauge: SitemapUrl[];
+};
+
+/**
+ * Child sitemaps split by page type. Scale URLs use shared indexability gates
+ * (no soft-cap truncation).
+ */
 export function sitemapByType(
   origin: string,
   listings: Listing[],
   categories: string[],
   opts?: ListingSitemapOptions,
-): { listings: SitemapUrl[]; categories: SitemapUrl[]; resources: SitemapUrl[] } {
+): SitemapByType {
   const all = listingSitemapEntries(origin, listings, categories, opts);
   const base = origin.replace(/\/$/, '');
+  const scale = scaleSitemapByType(base, listings, categories);
+  const gaugeDays = (opts?.gaugeDays ?? [])
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .map((day) => ({
+      loc: `${base}${gaugeDayPath(day)}`,
+      lastmod: day,
+      changefreq: 'daily',
+      priority: '0.45',
+    }));
+
+  const isScaleLoc = (loc: string) =>
+    loc.includes('/is-') ||
+    loc.includes('/compare/') ||
+    /\/category\/[^/]+\/permissions/.test(loc) ||
+    loc.includes(`${base}/permissions/`) ||
+    /\/gauge\/\d{4}-\d{2}-\d{2}$/.test(loc);
+
   return {
     listings: all.filter(
       (u) =>
-        u.loc.includes(`${base}/l/`) ||
-        u.loc.includes('/tools/') ||
-        u.loc.includes('/alternatives/') ||
-        u.loc.includes('/built-with/'),
+        !isScaleLoc(u.loc) &&
+        (u.loc.includes(`${base}/l/`) ||
+          u.loc.includes('/tools/') ||
+          u.loc.includes('/alternatives/') ||
+          u.loc.includes('/built-with/')),
     ),
     categories: all.filter(
       (u) =>
-        u.loc.includes(`${base}/category/`) ||
-        u.loc.includes(`${base}/directory`) ||
-        u.loc.includes(`${base}/use/`),
+        !isScaleLoc(u.loc) &&
+        (u.loc.includes(`${base}/category/`) ||
+          u.loc.includes(`${base}/directory`) ||
+          u.loc.includes(`${base}/use/`)),
     ),
     resources: all.filter(
       (u) =>
+        !isScaleLoc(u.loc) &&
         !u.loc.includes(`${base}/l/`) &&
         !u.loc.includes('/tools/') &&
         !u.loc.includes('/alternatives/') &&
@@ -255,6 +317,10 @@ export function sitemapByType(
         !u.loc.includes(`${base}/directory`) &&
         !u.loc.includes(`${base}/use/`),
     ),
+    compare: scale.compare,
+    permissions: scale.permissions,
+    'is-safe': scale.isSafe,
+    gauge: gaugeDays,
   };
 }
 

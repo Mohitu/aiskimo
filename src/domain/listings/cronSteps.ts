@@ -4,6 +4,8 @@
 
 export const CRON_PURGE_RESCAN = '0 */6 * * *';
 export const CRON_SEO_CACHE = '30 */6 * * *';
+/** Hourly threat-gauge KV snapshot (minute 5 to avoid colliding with other jobs). */
+export const CRON_GAUGE = '5 * * * *';
 
 /** Free-plan scheduled CPU budget: keep each rescan batch small. */
 export const SCHEDULED_RESCAN_LIMIT = 10;
@@ -20,6 +22,11 @@ export function isSeoCacheCron(cron: string | undefined): boolean {
 export function isPurgeRescanCron(cron: string | undefined): boolean {
   if (!cron) return true; // legacy / unspecified → purge+rescan path
   return cron === CRON_PURGE_RESCAN || cron.trim() === '0 */6 * * *';
+}
+
+export function isGaugeCron(cron: string | undefined): boolean {
+  if (!cron) return false;
+  return cron === CRON_GAUGE || cron.trim() === '5 * * * *';
 }
 
 /**

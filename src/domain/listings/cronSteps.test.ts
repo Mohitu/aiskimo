@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CRON_GAUGE,
   CRON_PURGE_RESCAN,
   CRON_SEO_CACHE,
   SCHEDULED_RESCAN_LIMIT,
+  isGaugeCron,
   isPurgeRescanCron,
   isSeoCacheCron,
   runCronStep,
@@ -12,11 +14,14 @@ describe('cron steps (Round 10c)', () => {
   it('uses separate cron expressions and a Free-plan rescan limit of 10', () => {
     expect(CRON_PURGE_RESCAN).toBe('0 */6 * * *');
     expect(CRON_SEO_CACHE).toBe('30 */6 * * *');
+    expect(CRON_GAUGE).toBe('5 * * * *');
     expect(SCHEDULED_RESCAN_LIMIT).toBe(10);
     expect(isSeoCacheCron(CRON_SEO_CACHE)).toBe(true);
     expect(isSeoCacheCron(CRON_PURGE_RESCAN)).toBe(false);
     expect(isPurgeRescanCron(CRON_PURGE_RESCAN)).toBe(true);
     expect(isPurgeRescanCron(CRON_SEO_CACHE)).toBe(false);
+    expect(isGaugeCron(CRON_GAUGE)).toBe(true);
+    expect(isGaugeCron(CRON_SEO_CACHE)).toBe(false);
   });
 
   it('isolates step failures so later steps can still run', async () => {

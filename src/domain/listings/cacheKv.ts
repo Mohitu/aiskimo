@@ -10,11 +10,21 @@ export interface CacheKvGetResult {
   metadata: CacheKvMetadata | null;
 }
 
+export type CacheKvListResult = {
+  keys: Array<{ name: string }>;
+  list_complete?: boolean;
+  cursor?: string;
+};
+
 export interface CacheKv {
   get(key: string): Promise<string | null>;
   getWithMetadata(key: string): Promise<CacheKvGetResult>;
   put(key: string, value: string, options?: { metadata?: CacheKvMetadata }): Promise<void>;
-  list?(options: { prefix: string }): Promise<{ keys: Array<{ name: string }> }>;
+  list?(options: {
+    prefix: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<CacheKvListResult>;
 }
 
 /** In-memory KV for unit tests. */
@@ -39,7 +49,7 @@ export function createMemoryCacheKv(): CacheKv & {
       const keys = [...store.keys()]
         .filter((name) => name.startsWith(options.prefix))
         .map((name) => ({ name }));
-      return { keys };
+      return { keys, list_complete: true };
     },
   };
 }
@@ -79,7 +89,11 @@ export function asCacheKv(ns: unknown): CacheKv | undefined {
       opts?: { type: string },
     ) => Promise<{ value: string | null; metadata: unknown }>;
     put: (key: string, value: string, options?: { metadata?: unknown }) => Promise<void>;
-    list?: (options: { prefix: string }) => Promise<{ keys: Array<{ name: string }> }>;
+    list?: (options: {
+      prefix: string;
+      cursor?: string;
+      limit?: number;
+    }) => Promise<CacheKvListResult>;
   };
   if (typeof kv.get !== 'function' || typeof kv.put !== 'function') return undefined;
   return {
