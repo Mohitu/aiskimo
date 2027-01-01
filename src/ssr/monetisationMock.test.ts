@@ -39,6 +39,8 @@ describe('monetisation mockups', () => {
       'Hosting and data residency',
       'Incident history',
       'Prioritised fix list',
+      'Locked · maker package',
+      'user-commissioned report (5 credits, report only)',
       'Stale after 90 days',
     ]) {
       expect(html).toContain(s);

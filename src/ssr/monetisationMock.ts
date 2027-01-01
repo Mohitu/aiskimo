@@ -291,15 +291,23 @@ export function renderUnlockedDeepReviewMock(): string {
     )
     .join('')}
   <section class="mn-section mn-card">
-    <h2 class="mn-h2">Prioritised fix list</h2>
-    <ol class="mn-list mn-rules">
-      <li><strong>P0</strong> · Upgrade example-lib past the advisory before the next release. ${EXAMPLE}</li>
-      <li><strong>P1</strong> · Tighten offline_access refresh policy and document revoke. ${EXAMPLE}</li>
-      <li><strong>P1</strong> · Harden retrieval against indirect prompt injection in docs. ${EXAMPLE}</li>
-      <li><strong>P2</strong> · Clarify training-use language in the privacy terms. ${EXAMPLE}</li>
-    </ol>
-    <div class="mn-actions">
-      <a class="btn bl" href="/pricing">Maker package · US$10 (report, fixes, 1 re-scan, badge)</a>
+    <div class="mn-row">
+      <h2 class="mn-h2">Prioritised fix list</h2>
+      <span class="mn-chip warn">Locked · maker package</span>
+    </div>
+    <p class="mn-p">This sample is a user-commissioned report (5 credits, report only). The prioritised fix list is locked here and is included in the US$10 maker package with 1 re-scan and a badge. ${EXAMPLE}</p>
+    <div class="mn-lock">
+      <div class="mn-lock-inner">
+        <ol class="mn-list mn-rules">
+          <li><strong>P0</strong> · Upgrade example-lib past the advisory before the next release. ${EXAMPLE}</li>
+          <li><strong>P1</strong> · Tighten offline_access refresh policy and document revoke. ${EXAMPLE}</li>
+          <li><strong>P1</strong> · Harden retrieval against indirect prompt injection in docs. ${EXAMPLE}</li>
+          <li><strong>P2</strong> · Clarify training-use language in the privacy terms. ${EXAMPLE}</li>
+        </ol>
+        <div class="mn-actions">
+          <a class="btn bl" href="/pricing">Maker? Get the US$10 package (report, fix list, 1 re-scan, badge)</a>
+        </div>
+      </div>
     </div>
   </section>`;
   return shell({ title: `${TOOL} deep review unlocked | AIskimo mock`, active: 'tool', body });
