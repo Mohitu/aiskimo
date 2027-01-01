@@ -6,6 +6,9 @@
 /** Edge Cache API TTL for SSR HTML (~10 minutes). */
 export const SSR_CACHE_TTL_SECONDS = 600;
 
+/** Longer edge TTL for compare / is-safe / hubs / alternatives. */
+export const EDGE_HTML_TTL_SECONDS = 3600;
+
 export type MosaicCacheStorage = {
   match(request: RequestInfo): Promise<Response | undefined>;
   put(request: RequestInfo, response: Response): Promise<void>;
@@ -115,4 +118,25 @@ export function ssrCacheHeaders(cacheStatus: 'HIT' | 'MISS', cacheSeconds = 60):
     'x-aiskimo-cache': cacheStatus,
     'server-timing': `cache;desc=${cacheStatus.toLowerCase()}`,
   };
+}
+
+/**
+ * CDN-friendly headers for hot SSR routes (compare, is-safe, hubs, alternatives).
+ * Browser keeps a short max-age; edge holds s-maxage with SWR.
+ */
+export function ssrEdgeCacheHeaders(
+  cacheStatus: 'HIT' | 'MISS',
+  opts?: { noindex?: boolean; serverTiming?: string; ttlSeconds?: number; swrSeconds?: number },
+): Record<string, string> {
+  const sMax = opts?.ttlSeconds ?? EDGE_HTML_TTL_SECONDS;
+  const swr = opts?.swrSeconds ?? 86400;
+  const headers: Record<string, string> = {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': `public, max-age=60, s-maxage=${sMax}, stale-while-revalidate=${swr}`,
+    'x-aiskimo-cache': cacheStatus,
+  };
+  if (opts?.noindex) headers['X-Robots-Tag'] = 'noindex, follow';
+  if (opts?.serverTiming) headers['server-timing'] = opts.serverTiming;
+  else headers['server-timing'] = `cache;desc=${cacheStatus.toLowerCase()}`;
+  return headers;
 }

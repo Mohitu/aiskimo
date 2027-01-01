@@ -198,14 +198,6 @@ function safetyHref(origin: string, slug: string): string {
   return `${base}/tools/${encodeURIComponent(slug)}/safety`;
 }
 
-function listingHref(slug: string): string {
-  return `/l/${encodeURIComponent(slug)}`;
-}
-
-function fullListingLink(listing: Listing): string {
-  return `<a class="lk" href="${listingHref(listing.slug)}">Full listing</a>`;
-}
-
 function numsHtml(listing: Listing): string {
   const sec = listing.trust?.security.score;
   const tru = listing.trust?.trust.score;
@@ -252,7 +244,7 @@ export function designTileHtml(
   const head = `<div class="top"><div class="hd"><span class="rk">#${rank}</span><h3>${openButton(listing, origin)}</h3></div>${slabHtml(listing, trustDisp)}</div>`;
 
   if (kind === 'sm') {
-    return `<article class="tile sm ${type}${pos}">${head}${chipsHtml(listing, 2)}<div class="ft">${fullListingLink(listing)}${reportLink(origin, listing)}</div></article>`;
+    return `<article class="tile sm ${type}${pos}">${head}${chipsHtml(listing, 2)}<div class="ft">${reportLink(origin, listing)}</div></article>`;
   }
 
   const desc = clipAtWord(listing.description, kind === 'xl' ? 220 : 140);
@@ -265,7 +257,7 @@ export function designTileHtml(
     return `<article class="tile ${sizeClass}${pos}">
 ${head}
 ${desc ? `<p class="ds">${escapeHtml(desc)}</p>` : ''}
-<div class="btm">${cov}${numsHtml(listing)}<div class="ft">${chipsHtml(listing, 2)}${statusPillHtml(listing)}${fullListingLink(listing)}${reportLink(origin, listing)}</div></div>
+<div class="btm">${cov}${numsHtml(listing)}<div class="ft">${chipsHtml(listing, 2)}${statusPillHtml(listing)}${reportLink(origin, listing)}</div></div>
 </article>`;
   }
 
@@ -275,7 +267,7 @@ ${desc ? `<p class="ds">${escapeHtml(desc)}</p>` : ''}
 <div class="row">${numsHtml(listing)}${coverageBarHtml(listing)}</div>
 ${kind === 'xl' ? designEvidenceMapHtml(listing) : ''}
 ${findingsListHtml(listing, 2)}
-<div class="ft">${chipsHtml(listing, 3)}${statusPillHtml(listing)}${fullListingLink(listing)}${reportLink(origin, listing)}</div>
+<div class="ft">${chipsHtml(listing, 3)}${statusPillHtml(listing)}${reportLink(origin, listing)}</div>
 </article>`;
 }
 
@@ -405,7 +397,7 @@ export function designSafetyFragment(listing: Listing, opts?: { rank?: number })
 </div>`;
 }
 
-/** Hero tag-arch from design v2 homepage.html — fixed px gap widths. */
+/** Hero tag-arch from design v2 homepage.html - fixed px gap widths. */
 const WALL_ROWS: Array<{
   kind: 'full' | 'gap';
   left: number;

@@ -78,8 +78,8 @@ describe('Post-launch SEO fixes', () => {
     expect(dir).toContain('href="/use/security"');
     expect(dir).toMatch(/<a class="chip" href="\/category\/coding">/);
     expect(dir).toMatch(/<a class="code" href="\/category\/coding" data-type="code"/);
-    expect(dir).toContain(`href="/l/tool-1"`);
-    expect(dir).toContain('Full listing');
+    expect(dir).toContain('href="https://aiskimo.com/tools/tool-1/safety"');
+    expect(dir).toContain('View safety report');
     expect(dir).toContain('/tools/tool-1/safety');
     expect(dir).toContain('View safety report');
   });
@@ -101,7 +101,7 @@ describe('Post-launch SEO fixes', () => {
     const listing = fullListing(1);
     const html = renderSafetyPage('https://aiskimo.com', listing, [listing, fullListing(2)]);
     expect(html).toContain('"@type":"SoftwareApplication"');
-    expect(html).toContain('"url":"https://aiskimo.com/l/tool-1"');
+    expect(html).toContain('"url":"https://aiskimo.com/tools/tool-1/safety"');
     expect(html).not.toMatch(/aggregateRating|ratingValue|"review"/i);
   });
 

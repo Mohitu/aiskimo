@@ -1,5 +1,8 @@
 import { findAlternatives } from '@/domain/listings/alternatives';
-import { categoryDisplayName } from '@/domain/listings/categoryLabels';
+import {
+  categoryAttributiveName,
+  categoryDisplayName,
+} from '@/domain/listings/categoryLabels';
 import {
   assignMosaicRanks,
   sortByTrustScore,
@@ -20,13 +23,15 @@ import {
   isAlternativesIndexable,
   isListingIndexable,
   isSafetyIndexable,
+  isToolPageIndexable,
 } from '@/domain/listings/seoIndexability';
+import { toolSafetyPath, toolSafetyUrl } from '@/domain/listings/toolPaths';
 import {
   categoryPermissionsPath,
-  comparePath,
   allowedComparePeersForListing,
-  isAllowedComparePair,
+  comparePath,
   isCategoryPermissionsIndexable,
+  isAllowedComparePair,
   isCompareIndexable,
   isIsSafeIndexable,
   isPermissionTagIndexable,
@@ -130,6 +135,36 @@ export function listingEyebrow(listing: Listing): string {
 /** Prefer the fuller scanned/imported description, clipped to design two-line density. */
 export function listingHeroDescription(listing: Listing): string {
   return clipAtWord(stripEmDashes(listing.description || ''), LISTING_HERO_DESCRIPTION_MAX);
+}
+
+const LISTING_EXT_ICON = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V12.5H12.5V10M9 3H13V7M13 3 7.5 8.5"></path></svg>`;
+
+/** Tool overview block shared by the merged /tools/<slug>/safety page (and legacy /l render). */
+export function listingOverviewHtml(listing: Listing): string {
+  const report = listing.trust;
+  const checked = formatHumanDate(report?.checkedAt);
+  const coverage = report?.coverage;
+  const type = toolTypeForListing(listing);
+  const typeLabel = toolTypeLabel(type);
+  const letter = escapeHtml((listing.name.trim().charAt(0) || '?').toUpperCase());
+  const covPct = coverage == null ? 0 : Math.round(coverage);
+  const scannedHost = (() => {
+    try {
+      return new URL(listing.url).hostname;
+    } catch {
+      return listing.host || 'site';
+    }
+  })();
+  const catLinks = listingCatChipsHtml(listing);
+  const lastPush = listingLastCodePush(listing);
+  const heroDesc = listingHeroDescription(listing);
+  const pushStrip = lastPush
+    ? `<div><dt>Last code push</dt><dd>${escapeHtml(lastPush)}</dd></div>`
+    : '';
+  return `<section class="lh"><div class="ld"><div class="ib ${type}" aria-hidden="true">${letter}</div><div class="lt"><p class="eye">${escapeHtml(listingEyebrow(listing))}</p><h1>${escapeHtml(listing.name)}</h1><p class="sub">${escapeHtml(heroDesc)}</p>
+<div class="tb2"><a class="btn bl" href="${escapeHtml(listing.url)}" target="_blank" rel="noopener">Visit website ${LISTING_EXT_ICON}</a>${listing.githubUrl ? `<a class="btn" href="${escapeHtml(listing.githubUrl)}" target="_blank" rel="noopener">GitHub repo ${LISTING_EXT_ICON}</a>` : ''}</div>
+<nav class="cats" aria-label="Categories">${catLinks}</nav></div></div>
+<dl class="strip"><div><dt>Type</dt><dd>${escapeHtml(typeLabel)}</dd></div><div><dt>Coverage</dt><dd>${covPct}%</dd></div><div><dt>Last checked</dt><dd>${escapeHtml(checked)}</dd></div>${pushStrip}<div><dt>Address scanned</dt><dd>${escapeHtml(scannedHost)}</dd></div></dl></section>`;
 }
 
 /** Up to 3 category / use-case chips (deduped). */
@@ -265,11 +300,11 @@ function listingHasScan(listing: Listing): boolean {
   );
 }
 
-/** Infrastructure / incomplete-check noise — never a tile finding about the tool. */
+/** Infrastructure / incomplete-check noise - never a tile finding about the tool. */
 const NON_FINDING_SUMMARY =
   /HTTP\s*429|rate\s*limit|not completed|query returned HTTP|could not be parsed|advisory surface unavailable|advisories are not publicly listed|No GitHub repository linked/i;
 
-/** Generic pass/warn blurbs that repeat across tiles — prefer distinctive findings. */
+/** Generic pass/warn blurbs that repeat across tiles - prefer distinctive findings. */
 const GENERIC_FINDING_SUMMARY =
   /Public URL uses HTTPS|HTTPS is enforced|No published GitHub security advisories|of applicable checks returned evidence|Security score reflects|Trust score reflects|some present|headers? (are )?missing|HSTS missing on apex|Login forms observed|Privacy policy found/i;
 
@@ -286,7 +321,7 @@ function findingFingerprint(c: CheckResult): string {
   return `${c.status}:${c.id}`;
 }
 
-/** Prefer concerning, distinctive checks — at most two for hero tiles. */
+/** Prefer concerning, distinctive checks - at most two for hero tiles. */
 export function topFindings(listing: Listing, limit = 2): MosaicFinding[] {
   const checks = listing.trust?.checks ?? [];
   const ranked = [...checks]
@@ -546,7 +581,7 @@ function itemListJsonLd(
     itemListElement: listings.map((l, i) => ({
       '@type': 'ListItem',
       position: i + 1,
-      url: `${base}/l/${encodeURIComponent(l.slug)}`,
+      url: `${toolSafetyUrl(base, l.slug)}`,
       name: l.name,
     })),
   };
@@ -634,7 +669,7 @@ function homeRightRail(listings: Listing[]): string {
           top
             .map(
               (l) =>
-                `<a href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)} · ${l.trust?.trust.score ?? 'Not scored yet'}</a>`,
+                `<a href="${toolSafetyPath(l.slug)}">${escapeHtml(l.name)} · ${l.trust?.trust.score ?? 'Not scored yet'}</a>`,
             )
             .join('') || '<span class="muted">No scored listings yet.</span>'
         }
@@ -826,7 +861,7 @@ export function renderSearch(
       const t = l.trust?.trust.score;
       const s = l.trust?.security.score;
       const hay = `${l.name} ${l.description} ${l.categories.join(' ')} ${toolTypeLabel(ty)}`.toLowerCase();
-      return `<li class="${ty}" data-ty="${ty}" data-h="${escapeHtml(hay)}"><a href="/l/${encodeURIComponent(l.slug)}"><i></i><div class="sn"><strong>${escapeHtml(l.name)}</strong><span>${escapeHtml(stripEmDashes(l.description || ''))}</span></div><span class="chip">${escapeHtml(toolTypeLabel(ty))}</span>${statusPillHtml(l)}<dl><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl></a></li>`;
+      return `<li class="${ty}" data-ty="${ty}" data-h="${escapeHtml(hay)}"><a href="${toolSafetyPath(l.slug)}"><i></i><div class="sn"><strong>${escapeHtml(l.name)}</strong><span>${escapeHtml(stripEmDashes(l.description || ''))}</span></div><span class="chip">${escapeHtml(toolTypeLabel(ty))}</span>${statusPillHtml(l)}<dl><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl></a></li>`;
     })
     .join('');
   const top3 = sortByTrustScore(
@@ -894,7 +929,7 @@ export function renderUseTag(
       const t = l.trust?.trust.score;
       const s = l.trust?.security.score;
       const top3 = opts.page === 1 && i < 3 ? ' t3' : '';
-      return `<article class="tile me tt ${ty}${top3}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">#${rank}</span><h3><a class="open" href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
+      return `<article class="tile me tt ${ty}${top3}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">#${rank}</span><h3><a class="open" href="${toolSafetyPath(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
     })
     .join('');
   const range = pageRangeCount(opts.page, pageSize, ranked.length, opts.total);
@@ -970,81 +1005,99 @@ export function safetyAnswerSentence(listing: Listing): string {
   return `Based on AIskimo automated checks, ${listing.name} currently rates ${label}. Security Score: ${secText}. Trust Score: ${truText}. Coverage: ${coverage ?? 'Unknown'}%. Last checked: ${checked}.`;
 }
 
+function checkWord(n: number): string {
+  return n === 1 ? 'check' : 'checks';
+}
+
+/** Summarise passed checks without borrowing warning copy. */
+export function passedChecksSummary(listing: Listing): string {
+  const passed = (listing.trust?.checks ?? []).filter(
+    (c) => c.status === 'pass' && c.summary && c.summary.trim(),
+  );
+  if (!passed.length) return 'Automated checks with public evidence.';
+  if (passed.length === 1) return displayCheckSummary(passed[0]!);
+  const titles = passed.slice(0, 3).map((c) => CHECK_TITLES[c.id] || c.id);
+  if (titles.length === 2) {
+    return `${titles[0]} and ${titles[1]} cleared with public evidence.`;
+  }
+  const more = passed.length - 2;
+  return `${titles[0]}, ${titles[1]}, and ${more} more cleared with public evidence.`;
+}
+
+function unverifiedChecksSummary(
+  unknownN: number,
+  rateLimitedFinding: CheckResult | undefined,
+): string {
+  if (rateLimitedFinding) return displayCheckSummary(rateLimitedFinding);
+  return unknownN === 1
+    ? 'Left out of the score until we can check it.'
+    : 'Left out of the score until we can check them.';
+}
+
+/** Compact "What we found" rows matching the live listing overview summary. */
+export function whatWeFoundListHtml(listing: Listing): string {
+  const report = listing.trust;
+
+  const passN = (report?.checks ?? []).filter((c) => c.status === 'pass').length;
+  const warn = (report?.checks ?? []).filter((c) => c.status === 'warn');
+  const unknownChecks = (report?.checks ?? []).filter(
+    (c) => c.status === 'unknown' || c.status === 'skip' || c.evidence?.incomplete === true,
+  );
+  const unknownN = unknownChecks.length;
+  const rateLimitedFinding = unknownChecks.find((c) =>
+    /rate limited|429/i.test(displayCheckSummary(c)),
+  );
+  return [
+    passN
+      ? `<li class="pass"><i></i><div><strong>${passN} ${checkWord(passN)} passed</strong><span>${escapeHtml(stripEmDashes(passedChecksSummary(listing)))}</span></div></li>`
+      : '',
+    warn[0]
+      ? `<li class="warn"><i></i><div><strong>${escapeHtml(stripEmDashes(CHECK_TITLES[warn[0].id] || 'Needs attention'))}</strong><span>${escapeHtml(stripEmDashes(displayCheckSummary(warn[0])))}</span></div></li>`
+      : '',
+    unknownN
+      ? `<li class="unknown"><i></i><div><strong>${unknownN} ${checkWord(unknownN)} could not be verified</strong><span>${escapeHtml(stripEmDashes(unverifiedChecksSummary(unknownN, rateLimitedFinding)))}</span></div></li>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('');
+}
+
 export function renderListing(origin: string, listing: Listing, pool: Listing[]): string {
   const report = listing.trust;
   const alts = findAlternatives(listing, pool, 6);
-  const checked = formatHumanDate(report?.checkedAt);
   const label = report?.labelText ?? 'Not checked';
-  const coverage = report?.coverage;
   const type = toolTypeForListing(listing);
-  const typeLabel = toolTypeLabel(type);
+
   const trust = report?.trust.score;
   const sec = report?.security.score;
   const trustDisp = trust == null ? 'n/a' : String(Math.round(trust));
   const secDisp = sec == null ? 'n/a' : String(Math.round(sec));
   const trustV = trust == null ? 0 : Math.round(trust);
   const secV = sec == null ? 0 : Math.round(sec);
-  const letter = escapeHtml((listing.name.trim().charAt(0) || '?').toUpperCase());
-  const covPct = coverage == null ? 0 : Math.round(coverage);
-  const scannedHost = (() => {
-    try {
-      return new URL(listing.url).hostname;
-    } catch {
-      return listing.host || 'site';
-    }
-  })();
-  const passN = (report?.checks ?? []).filter((c) => c.status === 'pass').length;
-  const warn = (report?.checks ?? []).filter((c) => c.status === 'warn');
-  const unknownN = (report?.checks ?? []).filter(
-    (c) => c.status === 'unknown' || c.status === 'skip' || c.evidence?.incomplete === true,
-  ).length;
-  const unknownChecks = (report?.checks ?? []).filter(
-    (c) => c.status === 'unknown' || c.status === 'skip' || c.evidence?.incomplete === true,
-  );
-  const rateLimitedFinding = unknownChecks.find((c) =>
-    /rate limited|429/i.test(displayCheckSummary(c)),
-  );
-  const findings = [
-    passN
-      ? `<li class="pass"><i></i><div><strong>${passN} check${passN === 1 ? '' : 's'} passed</strong><span>${escapeHtml(stripEmDashes(warn[0] ? displayCheckSummary(warn[0]) : 'Automated checks with public evidence.'))}</span></div></li>`
-      : '',
-    warn[0]
-      ? `<li class="warn"><i></i><div><strong>${escapeHtml(stripEmDashes(CHECK_TITLES[warn[0].id] || 'Needs attention'))}</strong><span>${escapeHtml(stripEmDashes(displayCheckSummary(warn[0])))}</span></div></li>`
-      : '',
-    unknownN
-      ? `<li class="unknown"><i></i><div><strong>${unknownN} check${unknownN === 1 ? '' : 's'} could not be verified</strong><span>${escapeHtml(stripEmDashes(rateLimitedFinding ? displayCheckSummary(rateLimitedFinding) : 'Left out of the score until we can check them.'))}</span></div></li>`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('');
-  const catLinks = listingCatChipsHtml(listing);
-  const lastPush = listingLastCodePush(listing);
-  const heroDesc = listingHeroDescription(listing);
+
+  const covPct = report?.coverage == null ? 0 : Math.round(report.coverage);
+  const findings = whatWeFoundListHtml(listing);
+
   const similar = alts
     .map((l) => {
       const ty = toolTypeForListing(l);
       const t = l.trust?.trust.score;
       const s = l.trust?.security.score;
-      return `<article class="tile me tt ${ty}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">${escapeHtml(toolTypeLabel(ty))}</span><h3><a class="open" href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
+      return `<article class="tile me tt ${ty}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">${escapeHtml(toolTypeLabel(ty))}</span><h3><a class="open" href="${toolSafetyPath(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
     })
     .join('');
   const secMeta = sec == null ? 'Not scored yet' : `${Math.round(sec)}/100`;
   const truMeta = trust == null ? 'Not scored yet' : `${Math.round(trust)}/100`;
   const base = origin.replace(/\/$/, '');
-  const listingUrl = `${base}/l/${listing.slug}`;
-  const extIcon = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V12.5H12.5V10M9 3H13V7M13 3 7.5 8.5"></path></svg>`;
-  const pushStrip = lastPush
-    ? `<div><dt>Last code push</dt><dd>${escapeHtml(lastPush)}</dd></div>`
-    : '';
+  const listingUrl = `${toolSafetyUrl(base, listing.slug)}`;
 
   const body = `
 <a class="bk" href="/directory"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Directory</a>
-<section class="lh"><div class="ld"><div class="ib ${type}" aria-hidden="true">${letter}</div><div class="lt"><p class="eye">${escapeHtml(listingEyebrow(listing))}</p><h1>${escapeHtml(listing.name)}</h1><p class="sub">${escapeHtml(heroDesc)}</p>
-<div class="tb2"><a class="btn bl" href="${escapeHtml(listing.url)}" target="_blank" rel="noopener">Visit website ${extIcon}</a>${listing.githubUrl ? `<a class="btn" href="${escapeHtml(listing.githubUrl)}" target="_blank" rel="noopener">GitHub repo ${extIcon}</a>` : ''}</div>
-<nav class="cats" aria-label="Categories">${catLinks}</nav></div></div>
-<dl class="strip"><div><dt>Type</dt><dd>${escapeHtml(typeLabel)}</dd></div><div><dt>Coverage</dt><dd>${covPct}%</dd></div><div><dt>Last checked</dt><dd>${escapeHtml(checked)}</dd></div>${pushStrip}<div><dt>Address scanned</dt><dd>${escapeHtml(scannedHost)}</dd></div></dl></section>
+${listingOverviewHtml(listing)}
 <div class="l2"><section class="wd2 ws" aria-label="Scores"><div class="rgs"><div class="rb"><div class="slab ${type}" style="--v:${trustV}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div>${statusPillHtml(listing)}</div><div class="rb"><div class="slab sc${sec == null ? ' none' : ''}" style="--v:${secV}"><span>Security</span><b>${escapeHtml(secDisp)}</b></div>${statusPillHtml(listing)}</div></div><div class="cov "><div class="covh"><span>Evidence</span><b>${covPct}% coverage</b></div><div class="bar" role="img" aria-label="Evidence coverage ${covPct} percent. Below 60 percent is limited evidence."><i style="width:${covPct}%"></i><u></u></div></div></section>
-<section class="wd2 wf"><div class="wh"><h2>What we found</h2><p>${(report?.checks ?? []).length || 13} checks</p></div><ul class="ls f3">${findings || '<li class="unknown"><i></i><div><strong>Not checked yet</strong><span>Scores appear after the first scan.</span></div></li>'}</ul><a class="btn bl big" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a>
+
+<section class="wd2 wf"><div class="wh"><h2>What we found</h2><p>${((report?.checks ?? []).length || 13)} ${checkWord((report?.checks ?? []).length || 13)}</p></div><ul class="ls f3">${findings || '<li class="unknown"><i></i><div><strong>Not checked yet</strong><span>Scores appear after the first scan.</span></div></li>'}</ul><a class="btn bl big" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a>
+
 <a class="btn" href="${escapeHtml(isSafePath(listing.slug))}" style="margin-top:10px">Is ${escapeHtml(listing.name)} safe?</a></section></div>
 ${listingPermissionLinksHtml(listing)}
 <section class="alts"><div class="sh"><div><h2>Similar tools</h2><p>Ranked by Security Score, then Trust Score</p></div><a class="lk" href="/alternatives/${encodeURIComponent(listing.slug)}">See alternatives <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a></div><div class="g3t">${similar || '<p class="nt2">No similar tools yet.</p>'}</div></section>
@@ -1054,7 +1107,7 @@ ${listingPermissionLinksHtml(listing)}
   return layout({
     title: `${listing.name} security score and trust score | AIskimo`,
     description: `${listing.name}: ${label}. Security ${secMeta}, Trust ${truMeta}. Evidence-backed checks by AIskimo, an AI×CYBER product.`,
-    path: `/l/${listing.slug}`,
+    path: `${toolSafetyPath(listing.slug)}`,
     origin,
     body,
     active: 'listing',
@@ -1067,7 +1120,7 @@ ${listingPermissionLinksHtml(listing)}
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Directory', path: '/directory' },
-      { name: listing.name, path: `/l/${listing.slug}` },
+      { name: listing.name, path: `${toolSafetyPath(listing.slug)}` },
     ],
     jsonLd: {
       '@context': 'https://schema.org',
@@ -1204,24 +1257,27 @@ export function renderDesignComponentsSheet(origin: string, listings: Listing[])
 
 export function renderSafetyPage(origin: string, listing: Listing, pool: Listing[]): string {
   const answer = safetyAnswerSentence(listing);
-  const path = `/tools/${listing.slug}/safety`;
-  const indexable = isSafetyIndexable(listing);
+  const path = toolSafetyPath(listing.slug);
+  const indexable = isToolPageIndexable(listing);
   const alts = findAlternatives(listing, pool, 8).filter(isSafetyIndexable);
-  const body = renderSafetyReportBody(origin, listing, pool);
+  const body = renderSafetyReportBody(origin, listing, pool, {
+    overviewHtml: listingOverviewHtml(listing),
+  });
   const base = origin.replace(/\/$/, '');
-  const listingUrl = `${base}/l/${listing.slug}`;
+  const toolUrl = toolSafetyUrl(base, listing.slug);
   const toolsListings = [listing, ...alts, ...pool.slice(0, 40)];
 
   return layout({
-    title: `Is ${listing.name} safe? Security and privacy check | AIskimo`,
+    title: `${listing.name} security score and trust score | AIskimo`,
     description: answer,
     path,
     origin,
     body,
     active: 'listing',
     shell: 'home',
-    pgClass: 'pg sr',
+    pgClass: 'pg np sr',
     mainClass: 'wrap',
+    pagesCss: true,
     extraCss: SAFETY_REPORT_CSS,
     toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(toolsListings, { lite: true }), {
       lazySlugs: toolsListings.map((l) => l.slug),
@@ -1229,15 +1285,15 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
     noindex: !indexable,
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: listing.name, path: `/l/${listing.slug}` },
-      { name: `Is ${listing.name} safe?`, path },
+      { name: 'Directory', path: '/directory' },
+      { name: listing.name, path },
     ],
     jsonLd: [
       {
         '@context': 'https://schema.org',
         '@type': 'WebPage',
-        name: `Is ${listing.name} safe?`,
-        url: `${base}${path}`,
+        name: listing.name,
+        url: toolUrl,
         description: answer,
         isPartOf: { '@type': 'WebSite', name: 'AIskimo', url: base },
       },
@@ -1245,7 +1301,7 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
         '@context': 'https://schema.org',
         '@type': 'SoftwareApplication',
         name: listing.name,
-        url: listingUrl,
+        url: toolUrl,
         sameAs: [listing.url],
         description: stripEmDashes(listing.description),
         applicationCategory: listing.kind,
@@ -1254,7 +1310,6 @@ export function renderSafetyPage(origin: string, listing: Listing, pool: Listing
   });
 }
 
-/** Crawlable permission-hub links from a scanned listing with known evidence. */
 function listingPermissionLinksHtml(listing: Listing): string {
   if (!listingsWithPermissionEvidence([listing]).length) return '';
   const cats = listing.categories
@@ -1272,59 +1327,154 @@ function listingPermissionLinksHtml(listing: Listing): string {
   return `<p class="nt2">Permission hubs: ${bits.join(' · ')}</p>`;
 }
 
+/** Side-by-side listing summary card (rings + status) for compare pages. */
+function compareSummaryCardHtml(listing: Listing): string {
+  const type = toolTypeForListing(listing);
+  const trust = listing.trust?.trust.score;
+  const sec = listing.trust?.security.score;
+  const trustDisp = trust == null ? 'n/a' : String(Math.round(trust));
+  const secDisp = sec == null ? 'n/a' : String(Math.round(sec));
+  const trustV = trust == null ? 0 : Math.round(trust);
+  const secV = sec == null ? 0 : Math.round(sec);
+  const covPct = listing.trust?.coverage == null ? 0 : Math.round(listing.trust.coverage);
+  return `<section class="wd2 ws" aria-label="${escapeHtml(listing.name)} scores">
+<div class="rgs">
+<div class="rb"><div class="slab ${type}" style="--v:${trustV}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div>${statusPillHtml(listing)}</div>
+<div class="rb"><div class="slab sc${sec == null ? ' none' : ''}" style="--v:${secV}"><span>Security</span><b>${escapeHtml(secDisp)}</b></div>${statusPillHtml(listing)}</div>
+</div>
+<div><h2><a class="open" href="${toolSafetyPath(listing.slug)}">${escapeHtml(listing.name)}</a></h2>
+<p>${escapeHtml(stripEmDashes(listing.trust?.labelText ?? 'Not checked'))}. Evidence coverage ${covPct}%.</p>
+<div class="tb2" style="margin-top:14px">
+<a class="btn bl" href="${escapeHtml(isSafePath(listing.slug))}">Is ${escapeHtml(listing.name)} safe?</a>
+<a class="btn" href="/tools/${encodeURIComponent(listing.slug)}/safety">Safety report</a>
+</div></div>
+</section>`;
+}
+
+function compareCheckRowsHtml(a: Listing, b: Listing): string {
+  const byId = (listing: Listing) =>
+    new Map((listing.trust?.checks ?? []).filter((c) => c.status !== 'skip').map((c) => [c.id, c]));
+  const aMap = byId(a);
+  const bMap = byId(b);
+  const ids = [...new Set([...aMap.keys(), ...bMap.keys()])];
+  if (!ids.length) {
+    return `<li class="unknown"><i></i><div><strong>Not checked yet</strong><span>Scores appear after the first scan.</span></div></li>`;
+  }
+  return ids
+    .map((id) => {
+      const left = aMap.get(id);
+      const right = bMap.get(id);
+      const title = CHECK_TITLES[id as keyof typeof CHECK_TITLES] || id;
+      const worst =
+        left?.status === 'fail' || right?.status === 'fail'
+          ? 'fail'
+          : left?.status === 'warn' || right?.status === 'warn'
+            ? 'warn'
+            : left?.status === 'pass' && right?.status === 'pass'
+              ? 'pass'
+              : 'unknown';
+      const leftText = left
+        ? stripEmDashes(displayCheckSummary(left))
+        : 'No result stored.';
+      const rightText = right
+        ? stripEmDashes(displayCheckSummary(right))
+        : 'No result stored.';
+      return `<li class="${worst}"><i></i><div><strong>${escapeHtml(stripEmDashes(title))}</strong><span><b>${escapeHtml(a.name)}:</b> ${escapeHtml(leftText)} · <b>${escapeHtml(b.name)}:</b> ${escapeHtml(rightText)}</span></div></li>`;
+    })
+    .join('');
+}
+
+/** `detailHtml` may include trusted internal <a> tags; text must already be escaped. */
+function permissionHubRowHtml(listing: Listing, detailHtml: string): string {
+  const ty = toolTypeForListing(listing);
+  const t = listing.trust?.trust.score;
+  const s = listing.trust?.security.score;
+  const hay = `${listing.name} ${listing.description} ${detailHtml.replace(/<[^>]+>/g, ' ')}`.toLowerCase();
+  return `<li class="${ty}" data-ty="${ty}" data-h="${escapeHtml(hay)}"><a href="${toolSafetyPath(listing.slug)}"><i></i><div class="sn"><strong>${escapeHtml(listing.name)}</strong><span>${detailHtml}</span></div><span class="chip">${escapeHtml(toolTypeLabel(ty))}</span>${statusPillHtml(listing)}<dl><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl></a></li>`;
+}
+
+function useCaseTilesHtml(listings: Listing[]): string {
+  const ranked = sortByTrustScore(listings);
+  return ranked
+    .map((l, i) => {
+      const rank = i + 1;
+      const ty = toolTypeForListing(l);
+      const t = l.trust?.trust.score;
+      const s = l.trust?.security.score;
+      const top3 = i < 3 ? ' t3' : '';
+      return `<article class="tile me tt ${ty}${top3}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">#${rank}</span><h3><a class="open" href="${toolSafetyPath(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
+    })
+    .join('');
+}
+
 /** Short FAQ-style answer page at /is-<slug>-safe (real scores + evidence only). */
 export function renderIsSafePage(origin: string, listing: Listing, pool: Listing[]): string {
   const answer = safetyAnswerSentence(listing);
   const path = isSafePath(listing.slug);
-  void isIsSafeIndexable;
-  const safetyPath = `/tools/${listing.slug}/safety`;
+  void isIsSafeIndexable; // shared gate - always consolidate (noindex + canonical → safety)
   const report = listing.trust;
-  const findings = (report?.checks ?? [])
-    .filter((c) => c.summary && c.status !== 'skip')
-    .slice(0, 5)
-    .map((c) => {
-      const title = CHECK_TITLES[c.id] || c.id;
-      return `<li><strong>${escapeHtml(title)}</strong> — ${escapeHtml(displayCheckSummary(c))}</li>`;
+  const type = toolTypeForListing(listing);
+  const letter = escapeHtml((listing.name.trim().charAt(0) || '?').toUpperCase());
+  const trust = report?.trust.score;
+  const sec = report?.security.score;
+  const trustDisp = trust == null ? 'n/a' : String(Math.round(trust));
+  const secDisp = sec == null ? 'n/a' : String(Math.round(sec));
+  const trustV = trust == null ? 0 : Math.round(trust);
+  const secV = sec == null ? 0 : Math.round(sec);
+  const covPct = report?.coverage == null ? 0 : Math.round(report.coverage);
+  const checked = formatHumanDate(report?.checkedAt);
+  const findings = whatWeFoundListHtml(listing);
+  // Only link compare URLs that the worker will serve (allowed pair set).
+  const comparePeers = pool.length
+    ? allowedComparePeersForListing(listing, pool, 6)
+    : [];
+  const similarCards = comparePeers
+    .map((l) => {
+      const ty = toolTypeForListing(l);
+      const t = l.trust?.trust.score;
+      const s = l.trust?.security.score;
+      return `<article class="tile me tt ${ty}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">${escapeHtml(toolTypeLabel(ty))}</span><h3><a class="open" href="${escapeHtml(comparePath(listing.slug, l.slug))}">${escapeHtml(listing.name)} vs ${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
     })
     .join('');
-  const comparePeers = pool.length ? allowedComparePeersForListing(listing, pool, 4) : [];
-  const altLinks = comparePeers
-    .map((a) => {
-      const href = comparePath(listing.slug, a.slug);
-      return `<li><a href="${escapeHtml(href)}">${escapeHtml(listing.name)} vs ${escapeHtml(a.name)}</a> · <a href="/alternatives/${encodeURIComponent(listing.slug)}">More alternatives</a></li>`;
-    })
-    .join('');
+  const compareSection = similarCards
+    ? `<section class="alts"><div class="sh"><div><h2>Compare with similar tools</h2><p>Allowed same-category pairs with check-level differences</p></div><a class="lk" href="/alternatives/${encodeURIComponent(listing.slug)}">See alternatives <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a></div><div class="g3t">${similarCards}</div></section>`
+    : `<section class="alts"><div class="sh"><div><h2>Compare with similar tools</h2><p>No indexable comparison pairs for this listing yet.</p></div><a class="lk" href="/alternatives/${encodeURIComponent(listing.slug)}">See alternatives <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a></div></section>`;
   const body = `
-${masthead({
-  kicker: 'Is it safe? · AIskimo',
-  title: `Is ${listing.name} safe?`,
-  lede: answer,
-  actions: `<a class="btn-ink" href="/tools/${encodeURIComponent(listing.slug)}/safety">Full safety report</a><a class="btn-ghost" href="/l/${encodeURIComponent(listing.slug)}">Listing</a>`,
-})}
-<section class="section">
-  <h2>What the scan shows</h2>
-  <p class="lead">Only automated check results — no filler.</p>
-  <ul class="limitations">${findings || '<li>No check evidence stored yet.</li>'}</ul>
-</section>
-<section class="section">
-  <h2>Compare and alternatives</h2>
-  <ul class="limitations">${altLinks || `<li><a href="/alternatives/${encodeURIComponent(listing.slug)}">Alternatives to ${escapeHtml(listing.name)}</a></li>`}</ul>
-</section>
+<a class="bk" href="${toolSafetyPath(listing.slug)}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>${escapeHtml(listing.name)}</a>
+<section class="lh"><div class="ld"><div class="ib ${type}" aria-hidden="true">${letter}</div><div class="lt"><p class="eye">IS IT SAFE?</p><h1>Is ${escapeHtml(listing.name)} safe?</h1><p class="sub">${escapeHtml(stripEmDashes(answer))}</p>
+<div class="tb2"><a class="btn bl" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a><a class="btn" href="/alternatives/${encodeURIComponent(listing.slug)}">Alternatives</a></div>
+</div></div>
+<dl class="strip"><div><dt>Type</dt><dd>${escapeHtml(toolTypeLabel(type))}</dd></div><div><dt>Coverage</dt><dd>${covPct}%</dd></div><div><dt>Last checked</dt><dd>${escapeHtml(checked)}</dd></div><div><dt>Security</dt><dd>${escapeHtml(secDisp)}</dd></div><div><dt>Trust</dt><dd>${escapeHtml(trustDisp)}</dd></div></dl></section>
+<div class="l2"><section class="wd2 ws" aria-label="Scores"><div class="rgs"><div class="rb"><div class="slab ${type}" style="--v:${trustV}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div>${statusPillHtml(listing)}</div><div class="rb"><div class="slab sc${sec == null ? ' none' : ''}" style="--v:${secV}"><span>Security</span><b>${escapeHtml(secDisp)}</b></div>${statusPillHtml(listing)}</div></div><div class="cov "><div class="covh"><span>Evidence</span><b>${covPct}% coverage</b></div><div class="bar" role="img" aria-label="Evidence coverage ${covPct} percent."><i style="width:${covPct}%"></i><u></u></div></div></section>
+<section class="wd2 wf"><div class="wh"><h2>What we found</h2><p>${((report?.checks ?? []).length || 13)} ${checkWord((report?.checks ?? []).length || 13)}</p></div><ul class="ls f3">${findings || '<li class="unknown"><i></i><div><strong>Not checked yet</strong><span>Scores appear after the first scan.</span></div></li>'}</ul><a class="btn bl big" href="/tools/${encodeURIComponent(listing.slug)}/safety">View safety report</a></section></div>
+${compareSection}
 `;
   const base = origin.replace(/\/$/, '');
+  const toolsListings = [listing, ...comparePeers, ...pool.slice(0, 24)];
+  const safetyPath = `/tools/${listing.slug}/safety`;
+  // Distinct from the shared safetyAnswerSentence used on /tools/.../safety.
+  const isSafeDescription = `${listing.name}: AIskimo check-level findings for install decisions. ${report?.labelText ?? 'Not checked'}. See the full safety report for methodology.`;
   return layout({
     title: `Is ${listing.name} safe? | AIskimo`,
-    description: `${listing.name}: AIskimo check-level findings for install decisions. See the full safety report.`,
+    description: stripEmDashes(isSafeDescription),
     path,
     origin,
     body,
     active: 'listing',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(toolsListings, { lite: true }), {
+      lazySlugs: toolsListings.map((l) => l.slug),
+    }),
     noindex: true,
     machineReadable: false,
     canonicalPath: safetyPath,
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: listing.name, path: `/l/${listing.slug}` },
+      { name: listing.name, path: `${toolSafetyPath(listing.slug)}` },
       { name: `Is ${listing.name} safe?`, path },
     ],
     jsonLd: [
@@ -1335,7 +1485,7 @@ ${masthead({
           {
             '@type': 'Question',
             name: `Is ${listing.name} safe?`,
-            acceptedAnswer: { '@type': 'Answer', text: answer },
+            acceptedAnswer: { '@type': 'Answer', text: stripEmDashes(answer) },
           },
           {
             '@type': 'Question',
@@ -1352,17 +1502,14 @@ ${masthead({
         '@type': 'WebPage',
         name: `Is ${listing.name} safe?`,
         url: `${base}${path}`,
-        description: answer,
+        description: stripEmDashes(answer),
       },
     ],
   });
 }
 
-function scoreCell(label: string, value: number | null | undefined): string {
-  return `<div><dt>${escapeHtml(label)}</dt><dd>${value == null ? 'n/a' : Math.round(value)}</dd></div>`;
-}
-
 /** Side-by-side compare page from real scores only. */
+
 export function renderComparePage(
   origin: string,
   a: Listing,
@@ -1373,51 +1520,44 @@ export function renderComparePage(
   const indexable =
     isCompareIndexable(a, b) && (pool.length === 0 || isAllowedComparePair(a, b, pool));
   const shared = a.categories.filter((c) => b.categories.includes(c));
-  const sharedHtml = shared
-    .map((c) => `<a href="/category/${encodeURIComponent(c)}">${escapeHtml(categoryDisplayName(c))}</a>`)
-    .join(' · ');
-  const checkRows = [...new Set([
-    ...(a.trust?.checks ?? []).map((c) => c.id),
-    ...(b.trust?.checks ?? []).map((c) => c.id),
-  ])]
-    .map((id) => {
-      const left = a.trust?.checks?.find((c) => c.id === id);
-      const right = b.trust?.checks?.find((c) => c.id === id);
-      const title = CHECK_TITLES[id] || id;
-      return `<li><strong>${escapeHtml(title)}</strong> — ${escapeHtml(a.name)}: ${escapeHtml(left ? displayCheckSummary(left) : 'No result stored.')} · ${escapeHtml(b.name)}: ${escapeHtml(right ? displayCheckSummary(right) : 'No result stored.')}</li>`;
+
+  const sharedNames = shared.map((c) => categoryDisplayName(c)).join(', ');
+  const moreCompares = (pool.length ? allowedComparePeersForListing(a, pool, 4) : [])
+
+    .filter((p) => p.slug !== b.slug)
+    .slice(0, 3);
+  const moreTiles = moreCompares
+    .map((p) => {
+      const ty = toolTypeForListing(p);
+      const t = p.trust?.trust.score;
+      const s = p.trust?.security.score;
+      return `<article class="tile me tt ${ty}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">${escapeHtml(toolTypeLabel(ty))}</span><h3><a class="open" href="${escapeHtml(comparePath(a.slug, p.slug))}">${escapeHtml(a.name)} vs ${escapeHtml(p.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(p.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(p)}</div></div></article>`;
     })
     .join('');
-  const moreCompares = (pool.length ? allowedComparePeersForListing(a, pool, 3) : [])
-    .filter((p) => p.slug !== b.slug)
-    .slice(0, 2)
-    .map(
-      (p) =>
-        `<li><a href="${escapeHtml(comparePath(a.slug, p.slug))}">${escapeHtml(a.name)} vs ${escapeHtml(p.name)}</a></li>`,
-    )
-    .join('');
-  const row = (listing: Listing) => {
-    const t = listing.trust;
-    return `<article class="feed-card" style="display:block;padding:18px 20px">
-  <h2 style="margin:0 0 8px;font-size:22px"><a href="/l/${encodeURIComponent(listing.slug)}">${escapeHtml(listing.name)}</a></h2>
-  <p class="muted" style="margin:0 0 12px">${escapeHtml(t?.labelText ?? 'Not checked')}</p>
-  <dl class="mini-scores" style="display:flex;gap:18px;margin:0">${scoreCell('Security', t?.security.score)}${scoreCell('Trust', t?.trust.score)}${scoreCell('Coverage %', t?.coverage)}</dl>
-  <p style="margin:14px 0 0"><a href="${escapeHtml(isSafePath(listing.slug))}">Is ${escapeHtml(listing.name)} safe?</a> · <a href="/tools/${encodeURIComponent(listing.slug)}/safety">Safety report</a> · <a href="/alternatives/${encodeURIComponent(listing.slug)}">Alternatives</a></p>
-</article>`;
-  };
+
+  const checkCount = new Set([
+    ...(a.trust?.checks ?? []).map((c) => c.id),
+    ...(b.trust?.checks ?? []).map((c) => c.id),
+  ]).size;
+
   const body = `
-${masthead({
-  kicker: 'Compare · AIskimo',
-  title: `${a.name} vs ${b.name}`,
-  lede: shared.length
-    ? `Same category signals: ${shared.map((c) => categoryDisplayName(c)).join(', ')}. Scores from AIskimo automated checks only.`
-    : 'Compared because they share kind or category signals. Scores from AIskimo automated checks only.',
-  actions: `<a class="btn-ghost" href="/alternatives/${encodeURIComponent(a.slug)}">Alternatives to ${escapeHtml(a.name)}</a>`,
-})}
-<div class="list" style="margin-top:18px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">${row(a)}${row(b)}</div>
-${sharedHtml ? `<p class="muted" style="margin-top:18px">Shared categories: ${sharedHtml}</p>` : ''}
-<section class="section"><h2>Check by check</h2><ul class="limitations">${checkRows || '<li>No stored checks yet.</li>'}</ul></section>
-${moreCompares ? `<section class="section"><h2>Related comparisons</h2><ul class="limitations">${moreCompares}</ul></section>` : ''}
+<a class="bk" href="${toolSafetyPath(a.slug)}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>${escapeHtml(a.name)}</a>
+<header class="tp"><div><p class="eye">COMPARE</p><h1>${escapeHtml(a.name)} vs ${escapeHtml(b.name)}</h1><p class="sub">${
+    shared.length
+      ? `Shared categories: ${escapeHtml(sharedNames)}. Security and Trust scores from the same automated checks.`
+      : 'Compared because they share kind or category signals. Security and Trust scores from the same automated checks.'
+  }</p>
+<div class="tb2"><a class="btn bl" href="/alternatives/${encodeURIComponent(a.slug)}">Alternatives to ${escapeHtml(a.name)}</a><a class="btn" href="/alternatives/${encodeURIComponent(b.slug)}">Alternatives to ${escapeHtml(b.name)}</a></div>
+</div></header>
+<div class="s2">${compareSummaryCardHtml(a)}${compareSummaryCardHtml(b)}</div>
+<section class="wd2 wf" style="margin-top:16px"><div class="wh"><h2>Check by check</h2><p>${checkCount} ${checkWord(checkCount)}</p></div><ul class="ls f3">${compareCheckRowsHtml(a, b)}</ul></section>
+${
+  moreTiles
+    ? `<section class="alts"><div class="sh"><div><h2>Related comparisons</h2><p>More peers for ${escapeHtml(a.name)}</p></div></div><div class="g3t">${moreTiles}</div></section>`
+    : ''
+}
 `;
+  const toolsListings = [a, b, ...moreCompares, ...pool.slice(0, 16)];
   return layout({
     title: `${a.name} vs ${b.name} security comparison | AIskimo`,
     description: `Compare ${a.name} and ${b.name} on AIskimo Security Score and Trust Score.`,
@@ -1425,11 +1565,19 @@ ${moreCompares ? `<section class="section"><h2>Related comparisons</h2><ul class
     origin,
     body,
     active: 'home',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
+    toolsBootstrap: toolsBootstrapScript(toolsPayloadFromListings(toolsListings, { lite: true }), {
+      lazySlugs: toolsListings.map((l) => l.slug),
+    }),
     noindex: !indexable,
     machineReadable: false,
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: a.name, path: `/l/${a.slug}` },
+      { name: a.name, path: `${toolSafetyPath(a.slug)}` },
       { name: `vs ${b.name}`, path },
     ],
     jsonLd: itemListJsonLd(origin, `${a.name} vs ${b.name}`, path, [a, b]),
@@ -1446,12 +1594,18 @@ export function renderCategoryPermissionsPage(
   const pageSize = opts?.pageSize ?? DIRECTORY_PAGE_SIZE;
   const path = categoryPermissionsPath(category, page);
   const display = categoryDisplayName(category);
+  const attr = categoryAttributiveName(category);
   const allRows = listingsWithPermissionEvidence(pool)
     .filter((l) => l.categories.includes(category))
     .sort((x, y) => (y.trust?.security.score ?? -1) - (x.trust?.security.score ?? -1));
   const indexable = isCategoryPermissionsIndexable(category, pool);
+  const total = allRows.length;
   const rows = paginateSlice(allRows, page, pageSize);
-  const tagLinks = [...new Set(allRows.flatMap((l) => permissionTagsForListing(l)))]
+  const n = total;
+  const listingWord = n === 1 ? 'listing' : 'listings';
+  const tagLinks = [
+    ...new Set(allRows.flatMap((l) => permissionTagsForListing(l))),
+  ]
     .filter((tag) => isPermissionTagIndexable(tag, pool))
     .slice(0, 12)
     .map((tag) => `<a href="${escapeHtml(permissionTagPath(tag))}">${escapeHtml(tag)}</a>`)
@@ -1460,38 +1614,45 @@ export function renderCategoryPermissionsPage(
     .map((l) => {
       const check = l.trust?.checks?.find((c) => c.id === 'permissions');
       const tags = permissionTagsForListing(l);
-      const tagHtml = tags
-        .map((t) => `<a href="${escapeHtml(permissionTagPath(t))}">${escapeHtml(t)}</a>`)
-        .join(', ');
-      return `<li><a href="/l/${encodeURIComponent(l.slug)}"><strong>${escapeHtml(l.name)}</strong></a> — ${escapeHtml(check?.status || 'unknown')}: ${escapeHtml(check?.summary || '')}${tagHtml ? ` · ${tagHtml}` : ''}</li>`;
+
+      const tagText = tags.length ? ` Tags: ${tags.join(', ')}.` : '';
+      const detail = `${escapeHtml(check?.status || 'unknown')}: ${escapeHtml(stripEmDashes(check?.summary || 'No summary.'))}${escapeHtml(tagText)}`;
+      return permissionHubRowHtml(l, detail);
+
     })
     .join('');
   const body = `
-${masthead({
-  kicker: 'Permissions · AIskimo',
-  title: `${display} permissions`,
-  lede: `${allRows.length} scanned ${display} listings with known permission evidence. Thin hubs stay noindex.`,
-  actions: `<a class="btn-ghost" href="/category/${encodeURIComponent(category)}">Back to ${escapeHtml(display)}</a>`,
+<a class="bk" href="/category/${encodeURIComponent(category)}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>${escapeHtml(display)}</a>
+<header class="tp"><div><p class="eye">PERMISSIONS</p><h1>${escapeHtml(attr)} permissions</h1><p class="sub">${n.toLocaleString('en-US')} ${escapeHtml(attr)} ${listingWord} with permission-check evidence, ranked by Security Score.</p>
+<div class="tb2"><a class="btn bl" href="/category/${encodeURIComponent(category)}">Back to ${escapeHtml(display)}</a></div>
+</div></header>
+${tagLinks ? `<p class="nt2">Related tags: ${tagLinks}</p>` : ''}
+<p class="cnt" aria-live="polite">${n.toLocaleString('en-US')} ${listingWord}</p>
+<ul class="card srl">${list || '<li class="nt2" style="padding:18px">No permission evidence in this category yet.</li>'}</ul>
+${paginationNav({
+  page,
+  total,
+  pageSize,
+  hrefForPage: (p) => categoryPermissionsPath(category, p),
 })}
-${tagLinks ? `<p class="muted">Related tags: ${tagLinks}</p>` : ''}
-<section class="section">
-  <h2>${allRows.length} listings with permission evidence</h2>
-  <ul class="limitations">${list || '<li>No permission evidence in this category yet.</li>'}</ul>
-  ${paginationNav({
-    page,
-    total: allRows.length,
-    pageSize,
-    hrefForPage: (p) => categoryPermissionsPath(category, p),
-  })}
-</section>
 `;
   return layout({
-    title: `${display} AI tool permissions | AIskimo`,
-    description: `Permission and least-privilege findings for ${display} tools on AIskimo.`,
+    title: `${attr} permissions | AIskimo`,
+    description: `Permission and least-privilege findings for ${display} on AIskimo.`,
     path,
     origin,
     body,
     active: category === 'mcp' ? 'mcp' : 'home',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
+    toolsBootstrap: rows.length
+      ? toolsBootstrapScript(toolsPayloadFromListings(rows.slice(0, 48), { lite: true }), {
+          lazySlugs: rows.slice(0, 48).map((l) => l.slug),
+        })
+      : undefined,
     noindex: !indexable || page > 1,
     machineReadable: false,
     breadcrumbs: [
@@ -1500,7 +1661,7 @@ ${tagLinks ? `<p class="muted">Related tags: ${tagLinks}</p>` : ''}
       { name: 'Permissions', path: categoryPermissionsPath(category, 1) },
       ...(page > 1 ? [{ name: `Page ${page}`, path }] : []),
     ],
-    jsonLd: itemListJsonLd(origin, `${display} permissions`, path, rows),
+    jsonLd: itemListJsonLd(origin, `${attr} permissions`, path, rows),
   });
 }
 
@@ -1517,8 +1678,13 @@ export function renderPermissionTagPage(
     (x, y) => (y.trust?.security.score ?? -1) - (x.trust?.security.score ?? -1),
   );
   const indexable = isPermissionTagIndexable(tag, pool);
+  const total = allRows.length;
   const rows = paginateSlice(allRows, page, pageSize);
-  const catLinks = [...new Set(allRows.flatMap((l) => l.categories))]
+  const n = total;
+  const listingWord = n === 1 ? 'listing' : 'listings';
+  const catLinks = [
+    ...new Set(allRows.flatMap((l) => l.categories)),
+  ]
     .filter((c) => isCategoryPermissionsIndexable(c, pool))
     .slice(0, 8)
     .map(
@@ -1530,31 +1696,28 @@ export function renderPermissionTagPage(
     .map((l) => {
       const cats = l.categories
         .slice(0, 3)
-        .map(
-          (c) =>
-            `<a href="${escapeHtml(categoryPermissionsPath(c))}">${escapeHtml(categoryDisplayName(c))}</a>`,
-        )
+        .map((c) => categoryDisplayName(c))
         .join(', ');
-      return `<li><a href="/l/${encodeURIComponent(l.slug)}"><strong>${escapeHtml(l.name)}</strong></a> · <a href="${escapeHtml(isSafePath(l.slug))}">Is it safe?</a>${cats ? ` · ${cats}` : ''}</li>`;
+
+      const detail = cats
+        ? escapeHtml(`Permission evidence mentions ${tag}. Categories: ${cats}.`)
+        : escapeHtml(`Permission evidence mentions ${tag}.`);
+      return permissionHubRowHtml(l, detail);
+
     })
     .join('');
   const body = `
-${masthead({
-  kicker: 'Permission tag · AIskimo',
-  title: `Tools mentioning ${tag}`,
-  lede: `Scanned listings whose permission evidence references ${tag}. Built only from scan evidence.`,
+<a class="bk" href="/category/mcp/permissions"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Permissions</a>
+<header class="tp"><div><p class="eye">PERMISSION TAG</p><h1>Tools mentioning ${escapeHtml(tag)}</h1><p class="sub">${n.toLocaleString('en-US')} ${listingWord} whose permission checks reference ${escapeHtml(tag)}, ranked by Security Score.</p></div></header>
+${catLinks ? `<p class="nt2">Category hubs: ${catLinks}</p>` : ''}
+<p class="cnt" aria-live="polite">${n.toLocaleString('en-US')} ${listingWord}</p>
+<ul class="card srl">${list || '<li class="nt2" style="padding:18px">No listings with this permission tag yet.</li>'}</ul>
+${paginationNav({
+  page,
+  total,
+  pageSize,
+  hrefForPage: (p) => permissionTagPath(tag, p),
 })}
-${catLinks ? `<p class="muted">Category hubs: ${catLinks}</p>` : ''}
-<section class="section">
-  <h2>${allRows.length} listings</h2>
-  <ul class="limitations">${list || '<li>No listings with this permission tag yet.</li>'}</ul>
-  ${paginationNav({
-    page,
-    total: allRows.length,
-    pageSize,
-    hrefForPage: (p) => permissionTagPath(tag, p),
-  })}
-</section>
 `;
   return layout({
     title: `AI tools with ${tag} permissions | AIskimo`,
@@ -1563,6 +1726,16 @@ ${catLinks ? `<p class="muted">Category hubs: ${catLinks}</p>` : ''}
     origin,
     body,
     active: 'home',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
+    toolsBootstrap: rows.length
+      ? toolsBootstrapScript(toolsPayloadFromListings(rows.slice(0, 48), { lite: true }), {
+          lazySlugs: rows.slice(0, 48).map((l) => l.slug),
+        })
+      : undefined,
     noindex: !indexable || page > 1,
     machineReadable: false,
     breadcrumbs: [
@@ -1584,15 +1757,18 @@ export function renderAlternatives(
   const alts = displayedAlternatives(listing, pool);
   const path = `/alternatives/${listing.slug}`;
   const noindex = opts?.noindex ?? !isAlternativesIndexable(listing, pool);
+  const tiles = useCaseTilesHtml(alts);
   const body = `
-    ${masthead({
-      kicker: 'Alternatives · AIskimo',
-      title: `Alternatives to ${listing.name}`,
-      lede: 'Ranked by AIskimo Security Score then Trust Score using the same automated checks, not anonymous votes.',
-      actions: `<a class="btn-ghost" href="/l/${encodeURIComponent(listing.slug)}">Back to ${escapeHtml(listing.name)}</a>`,
-    })}
-    <div style="margin-top:8px">${mosaicGrid(alts, origin)}</div>
-  `;
+
+<a class="bk" href="${toolSafetyPath(listing.slug)}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>${escapeHtml(listing.name)}</a>
+<header class="tp"><div><p class="eye">ALTERNATIVES</p><h1>Alternatives to ${escapeHtml(listing.name)}</h1><p class="sub">${alts.length.toLocaleString('en-US')} comparable ${alts.length === 1 ? 'tool' : 'tools'}, ranked by Trust Score, then Security Score. Tools with limited evidence come last.</p>
+<div class="tb2"><a class="btn bl" href="${toolSafetyPath(listing.slug)}">Back to ${escapeHtml(listing.name)}</a><a class="btn" href="${escapeHtml(isSafePath(listing.slug))}">Is ${escapeHtml(listing.name)} safe?</a></div>
+</div></header>
+${typeFilterPills()}
+<p class="cnt" data-cnt aria-live="polite">${alts.length.toLocaleString('en-US')} ${alts.length === 1 ? 'listing' : 'listings'}</p>
+<div class="ug">${tiles || '<p class="nt2">No alternatives yet.</p>'}</div>
+`;
+
   return layout({
     title: `Alternatives to ${listing.name} compared on security | AIskimo`,
     description: `AI tools and MCP servers comparable to ${listing.name}, ranked by explainable Security and Trust scores on AIskimo.`,
@@ -1600,10 +1776,20 @@ export function renderAlternatives(
     origin,
     body,
     active: 'home',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
+    toolsBootstrap: alts.length
+      ? toolsBootstrapScript(toolsPayloadFromListings([listing, ...alts], { lite: true }), {
+          lazySlugs: [listing, ...alts].map((l) => l.slug),
+        })
+      : undefined,
     noindex,
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: listing.name, path: `/l/${listing.slug}` },
+      { name: listing.name, path: `${toolSafetyPath(listing.slug)}` },
       { name: 'Alternatives', path },
     ],
     jsonLd: itemListJsonLd(origin, `Alternatives to ${listing.name}`, path, alts),
@@ -1632,14 +1818,20 @@ export function renderCategory(
       const t = l.trust?.trust.score;
       const s = l.trust?.security.score;
       const top3 = page === 1 && i < 3 ? ' t3' : '';
-      return `<article class="tile me tt ${ty}${top3}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">#${rank}</span><h3><a class="open" href="/l/${encodeURIComponent(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
+      return `<article class="tile me tt ${ty}${top3}" data-ty="${ty}"><div class="top"><div class="hd"><span class="rk">#${rank}</span><h3><a class="open" href="${toolSafetyPath(l.slug)}">${escapeHtml(l.name)}</a></h3></div><div class="slab" style="--v:${t == null ? 0 : Math.round(t)}"><span>Trust</span><b>${t == null ? 'n/a' : Math.round(t)}</b></div></div><p class="ds">${escapeHtml(stripEmDashes(l.description || ''))}</p><div class="btm"><dl class="nums"><div><dt>Security</dt><dd>${s == null ? 'n/a' : Math.round(s)}</dd></div><div><dt>Trust</dt><dd>${t == null ? 'n/a' : Math.round(t)}</dd></div></dl><div class="ft">${statusPillHtml(l)}</div></div></article>`;
     })
     .join('');
   const range = pageRangeCount(page, pageSize, ranked.length, total);
+  const permHub =
+    page <= 1
+      ? `<p class="nt2"><a href="${escapeHtml(categoryPermissionsPath(category))}">${escapeHtml(display)} permissions hub</a> - scanned listings with known permission evidence.</p>`
+      : '';
   const body = `
 <a class="bk" href="/directory"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Directory</a>
 <header class="tp"><div><p class="eye">CATEGORY</p><h1>${escapeHtml(display)}</h1><p class="sub">${total.toLocaleString('en-US')} listings in this category, ranked by Trust Score, then Security Score. Tools with limited evidence come last.${pages > 1 ? ` Page ${page} of ${pages}.` : ''}</p></div></header>
-${page <= 1 ? `<p class="nt2"><a href="${escapeHtml(categoryPermissionsPath(category))}">${escapeHtml(display)} permissions hub</a> — scanned listings with known permission evidence.</p>` : ''}
+
+${permHub}
+
 ${typeFilterPills()}
 <p class="cnt" data-cnt aria-live="polite">${escapeHtml(range)}</p>
 <div class="ug">${tiles || '<p class="nt2">No tools in this category yet.</p>'}</div>
@@ -1912,7 +2104,7 @@ const BADGE_LABEL_FILL: Record<string, string> = {
 export function badgeEmbedSnippet(origin: string, slug: string, name?: string): string {
   const base = origin.replace(/\/$/, '');
   const alt = name ? `${name} on AIskimo` : 'AIskimo Trust score';
-  return `<a href="${base}/l/${encodeURIComponent(slug)}"><img src="${base}/badge/${encodeURIComponent(slug)}.svg" alt="${alt}" width="220" height="48"></a>`;
+  return `<a href="${toolSafetyUrl(base, slug)}"><img src="${base}/badge/${encodeURIComponent(slug)}.svg" alt="${alt}" width="220" height="48"></a>`;
 }
 
 export function renderBadgeSvg(listing: Listing, origin = 'https://aiskimo.com'): string {
@@ -1921,7 +2113,7 @@ export function renderBadgeSvg(listing: Listing, origin = 'https://aiskimo.com')
   const name = listing.name.slice(0, 22);
   const label = listing.trust?.labelText ?? 'Checked';
   const fill = BADGE_LABEL_FILL[listing.trust?.label ?? ''] ?? '#1E4FC0';
-  const href = `${origin.replace(/\/$/, '')}/l/${encodeURIComponent(listing.slug)}`;
+  const href = `${toolSafetyUrl(origin, listing.slug)}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="220" height="48" viewBox="0 0 220 48" role="img">
   <title>${escapeHtml(label)} · Trust ${escapeHtml(trustDisp)} · AIskimo</title>
@@ -1941,7 +2133,7 @@ export function renderNotRatedBadgeSvg(
 ): string {
   const name = (listing?.name || 'Not rated').slice(0, 22);
   const href = listing?.slug
-    ? `${origin.replace(/\/$/, '')}/l/${encodeURIComponent(listing.slug)}`
+    ? `${toolSafetyUrl(origin, listing.slug)}`
     : `${origin.replace(/\/$/, '')}/`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="220" height="48" viewBox="0 0 220 48" role="img">
@@ -1980,7 +2172,7 @@ export function listingsMarkdown(origin: string, listings: Listing[]): string {
   ];
   for (const l of listings.filter((x) => x.status === 'published')) {
     lines.push(
-      `| [${l.name}](${origin}/l/${l.slug}) | ${l.kind} | ${l.trust?.labelText ?? ''} | ${l.trust?.security.score ?? ''} | ${l.trust?.trust.score ?? ''} | ${l.trust?.coverage ?? ''}% | ${origin}/l/${l.slug} |`,
+      `| [${l.name}](${toolSafetyUrl(origin, l.slug)}) | ${l.kind} | ${l.trust?.labelText ?? ''} | ${l.trust?.security.score ?? ''} | ${l.trust?.trust.score ?? ''} | ${l.trust?.coverage ?? ''}% | ${toolSafetyUrl(origin, l.slug)} |`,
     );
   }
   lines.push('');
@@ -2041,29 +2233,50 @@ export function renderScaffoldPage(
 function gaugeListHtml(
   title: string,
   rows: Array<{ href?: string; slug?: string; name: string; label?: string; summary?: string }>,
+  opts?: { lead?: string },
 ): string {
-  if (!rows.length) return `<section class="section"><h2>${escapeHtml(title)}</h2><p class="lead">None in this window.</p></section>`;
+  const lead = opts?.lead
+    ? `<p class="sub">${escapeHtml(opts.lead)}</p>`
+    : rows.length
+      ? ''
+      : `<p class="sub">None in this window.</p>`;
+  if (!rows.length) {
+    return `<section class="lim"><h2>${escapeHtml(title)}</h2>${lead}</section>`;
+  }
   const items = rows
     .map((r) => {
-      const href = r.href || (r.slug ? `/l/${encodeURIComponent(r.slug)}` : '#');
+      const href = r.href || (r.slug ? toolSafetyPath(r.slug) : '#');
       const extra = r.summary
-        ? ` — ${escapeHtml(r.summary)}`
+        ? `: ${escapeHtml(r.summary)}`
         : r.label
-          ? ` — ${escapeHtml(r.label)}`
+          ? `: ${escapeHtml(r.label)}`
           : '';
       return `<li><a href="${escapeHtml(href)}">${escapeHtml(r.name)}</a>${extra}</li>`;
     })
     .join('');
-  return `<section class="section"><h2>${escapeHtml(title)}</h2><ul class="limitations">${items}</ul></section>`;
+  return `<section class="lim"><h2>${escapeHtml(title)}</h2>${lead}<ul>${items}</ul></section>`;
+}
+
+function gaugeSectionLead(total: number, shown: number, empty: string, noun: string): string {
+  if (total <= 0) return empty;
+  if (total > shown) {
+    return `${total.toLocaleString('en-US')} ${noun}. Showing the first ${shown}.`;
+  }
+  return `${total.toLocaleString('en-US')} ${noun}.`;
 }
 
 /** Live or archived threat gauge from a KV snapshot. */
 export function renderThreatGaugePage(
   origin: string,
   snapshot: ThreatGaugeSnapshot | null,
-  opts?: { dayKey?: string; prevDay?: string | null; nextDay?: string | null },
+  opts?: {
+    dayKey?: string;
+    prevDay?: string | null;
+    nextDay?: string | null;
+    now?: Date;
+  },
 ): string {
-  // Live page keeps its own path even when the snapshot carries a dayKey.
+  // Live page must keep its own path/canonical even when the snapshot has a dayKey.
   const isArchive = Boolean(opts?.dayKey);
   const dayKey = isArchive ? opts!.dayKey! : undefined;
   const path = dayKey ? gaugeDayPath(dayKey) : '/threat-gauge';
@@ -2073,19 +2286,25 @@ export function renderThreatGaugePage(
   const t = snapshot?.totals;
   const newTotal = snapshot?.newToolsTotal ?? snapshot?.newTools.length ?? 0;
   const cautionTotal = snapshot?.newlyCautionTotal ?? snapshot?.newlyCaution.length ?? 0;
-  const highTotal = snapshot?.newlyHighConcernTotal ?? snapshot?.newlyHighConcern.length ?? 0;
-  const archiveIndexable = snapshot ? isGaugeArchiveIndexable(snapshot) : false;
+  const highTotal =
+    snapshot?.newlyHighConcernTotal ?? snapshot?.newlyHighConcern.length ?? 0;
+  const advisoryTotal = snapshot?.advisoriesTotal ?? snapshot?.advisories.length ?? 0;
+  const archiveIndexable = snapshot
+    ? isGaugeArchiveIndexable(snapshot, opts?.now ?? new Date())
+    : false;
   const noindex = isArchive ? !archiveIndexable : false;
+  const prev = opts?.prevDay;
+  const next = opts?.nextDay;
   const navBits = [
-    `<a class="btn-ghost" href="/threat-gauge">Live gauge</a>`,
-    `<a class="btn-ghost" href="${gaugeArchiveIndexPath()}">Archive index</a>`,
-    opts?.prevDay ? `<a class="btn-ghost" href="${escapeHtml(gaugeDayPath(opts.prevDay))}">Previous day</a>` : '',
-    opts?.nextDay ? `<a class="btn-ghost" href="${escapeHtml(gaugeDayPath(opts.nextDay))}">Next day</a>` : '',
+    `<a class="btn" href="/threat-gauge">Live gauge</a>`,
+    `<a class="btn" href="${gaugeArchiveIndexPath()}">Archive index</a>`,
+    prev ? `<a class="btn" href="${escapeHtml(gaugeDayPath(prev))}">Previous day</a>` : '',
+    next ? `<a class="btn" href="${escapeHtml(gaugeDayPath(next))}">Next day</a>` : '',
   ]
     .filter(Boolean)
     .join('');
   const cveSection = snapshot?.publicCvesFailed
-    ? `<section class="section"><h2>Public AI-related CVEs</h2><p class="lead">NVD feed unavailable for this snapshot (not an empty result).</p><p class="muted">NVD data is a public keyword glance, not an AIskimo endorsement.</p></section>`
+    ? `<section class="lim"><h2>Public AI-related CVEs</h2><p class="sub">NVD feed unavailable for this snapshot (not an empty result). NVD data is a public keyword glance, not an AIskimo endorsement.</p></section>`
     : `${gaugeListHtml(
         'Public AI-related CVEs',
         (snapshot?.publicCves ?? []).map((c) => ({
@@ -2093,28 +2312,51 @@ export function renderThreatGaugePage(
           name: c.id,
           summary: c.summary,
         })),
-      )}<p class="muted">NVD rows are keyword hits, not an AIskimo endorsement.</p>`;
+        {
+          lead: (snapshot?.publicCves?.length ?? 0)
+            ? 'NVD rows are keyword hits, not an AIskimo endorsement.'
+            : 'None in this snapshot. NVD rows are keyword hits, not an AIskimo endorsement.',
+        },
+      )}`;
+  const sub = snapshot
+    ? `Snapshot ${escapeHtml(snapshot.hourKey)} UTC. Published ${t?.published ?? 0}: Strong ${t?.strong ?? 0}, Good ${t?.good ?? 0}, Caution ${t?.caution ?? 0}, High concern ${t?.highConcern ?? 0}. Last built ${escapeHtml(built)}.`
+    : 'No gauge snapshot in cache yet. The hourly cron writes first-published listings, Caution and High concern moves, and advisory evidence into KV.';
   const body = `
-${masthead({
-  kicker: dayKey ? `Gauge archive · ${dayKey}` : 'Threat gauge · hourly',
-  title: dayKey ? `AI threat gauge · ${dayKey}` : 'AI threat gauge',
-  lede: snapshot
-    ? `Snapshot ${escapeHtml(snapshot.hourKey)} UTC. Published ${t?.published ?? 0}: Strong ${t?.strong ?? 0}, Good ${t?.good ?? 0}, Caution ${t?.caution ?? 0}, High concern ${t?.highConcern ?? 0}. Last built ${escapeHtml(built)}. Changes: ${newTotal} new, ${highTotal} newly High concern, ${cautionTotal} newly Caution.`
-    : 'No gauge snapshot in cache yet. The hourly cron writes new-tools, Caution/High concern moves, and advisory evidence into KV.',
-  actions: `<a class="btn-ghost" href="/checked">Checked listings</a><a class="btn-ghost" href="/methodology">Methodology</a>${navBits}`,
-})}
-<section class="section">
+<header class="tp"><div><p class="eye">${dayKey ? `GAUGE ARCHIVE · ${escapeHtml(dayKey)}` : 'THREAT GAUGE · HOURLY'}</p><h1>${dayKey ? `AI threat gauge ${escapeHtml(dayKey)}` : 'AI threat gauge'}</h1><p class="sub">${sub}</p>
+<div class="tb2"><a class="btn bl" href="/checked">Checked listings</a><a class="btn" href="/methodology">Methodology</a>${navBits}</div></div></header>
+<section class="lim">
   <h2>How to read this</h2>
-  <ul class="limitations">
-    <li><strong>High concern</strong> — do not install until a human review clears it.</li>
-    <li><strong>Caution</strong> — review stored check evidence before granting tools or secrets.</li>
-    <li><strong>Limited evidence / Not checked</strong> — treat as unknown.</li>
+  <ul>
+    <li><strong>High concern</strong>: do not install until a human review clears it.</li>
+    <li><strong>Caution</strong>: review stored check evidence before granting tools or secrets.</li>
+    <li><strong>Limited evidence / Not checked</strong>: treat as unknown.</li>
     <li>Public CVE rows are keyword hits from NVD, not a full exploit feed.</li>
   </ul>
 </section>
-${gaugeListHtml('New tools (24h)', snapshot?.newTools ?? [])}
-${gaugeListHtml('Newly High concern (24h)', snapshot?.newlyHighConcern ?? [])}
-${gaugeListHtml('Newly Caution (24h)', snapshot?.newlyCaution ?? [])}
+${gaugeListHtml('Listings first published in the last 24 hours', snapshot?.newTools ?? [], {
+  lead: gaugeSectionLead(
+    newTotal,
+    snapshot?.newTools.length ?? 0,
+    'No listings were first published in the last 24 hours.',
+    newTotal === 1 ? 'listing was first published in the last 24 hours' : 'listings were first published in the last 24 hours',
+  ),
+})}
+${gaugeListHtml('Newly High concern in the last 24 hours', snapshot?.newlyHighConcern ?? [], {
+  lead: gaugeSectionLead(
+    highTotal,
+    snapshot?.newlyHighConcern.length ?? 0,
+    'No listings moved to High concern in the last 24 hours.',
+    highTotal === 1 ? 'listing moved to High concern' : 'listings moved to High concern',
+  ),
+})}
+${gaugeListHtml('Newly Caution in the last 24 hours', snapshot?.newlyCaution ?? [], {
+  lead: gaugeSectionLead(
+    cautionTotal,
+    snapshot?.newlyCaution.length ?? 0,
+    'No listings moved to Caution in the last 24 hours.',
+    cautionTotal === 1 ? 'listing moved to Caution' : 'listings moved to Caution',
+  ),
+})}
 ${gaugeListHtml(
   'Advisory evidence from scans',
   (snapshot?.advisories ?? []).map((a) => ({
@@ -2122,6 +2364,14 @@ ${gaugeListHtml(
     name: a.name,
     summary: a.severity ? `${a.severity}: ${a.summary}` : a.summary,
   })),
+  {
+    lead: gaugeSectionLead(
+      advisoryTotal,
+      snapshot?.advisories.length ?? 0,
+      'No advisory evidence in this snapshot.',
+      advisoryTotal === 1 ? 'advisory' : 'advisories',
+    ),
+  },
 )}
 ${cveSection}
 `;
@@ -2129,13 +2379,18 @@ ${cveSection}
     title: dayKey ? `AI threat gauge ${dayKey} | AIskimo` : 'AI threat gauge | AIskimo',
     description: snapshot
       ? dayKey
-        ? `AIskimo gauge archive for ${dayKey}: ${cautionTotal} newly Caution, ${highTotal} newly High concern, ${newTotal} new tools.`
-        : `AIskimo live threat gauge: ${t?.caution ?? 0} Caution, ${t?.highConcern ?? 0} High concern, ${newTotal} new tools in 24h.`
+        ? `AIskimo gauge archive for ${dayKey}: ${cautionTotal} newly Caution, ${highTotal} newly High concern, ${newTotal} first published in 24h.`
+        : `AIskimo live threat gauge: ${t?.caution ?? 0} Caution, ${t?.highConcern ?? 0} High concern, ${newTotal} first published in 24h.`
       : 'AIskimo hourly AI-tool threat gauge.',
     path,
     origin,
     body,
     active: 'home',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     noindex,
     breadcrumbs: [
       { name: 'Home', path: '/' },
@@ -2150,7 +2405,7 @@ ${cveSection}
   });
 }
 
-/** Crawlable index of completed gauge archive days with previous/next links. */
+/** Crawlable index of completed gauge archive days with prev/next context. */
 export function renderGaugeArchiveIndex(
   origin: string,
   days: Array<{ dayKey: string; changeCount: number }>,
@@ -2165,20 +2420,16 @@ export function renderGaugeArchiveIndex(
         next ? `<a href="${escapeHtml(gaugeDayPath(next))}">Next</a>` : '',
       ]
         .filter(Boolean)
-        .join(' · ');
-      return `<li><a href="${escapeHtml(gaugeDayPath(d.dayKey))}">${escapeHtml(d.dayKey)}</a> — ${d.changeCount} meaningful changes${nav ? ` · ${nav}` : ''}</li>`;
+        .join(', ');
+      return `<li><a href="${escapeHtml(gaugeDayPath(d.dayKey))}">${escapeHtml(d.dayKey)}</a>: ${d.changeCount} meaningful changes${nav ? ` (${nav})` : ''}</li>`;
     })
     .join('');
   const body = `
-${masthead({
-  kicker: 'Threat gauge · archives',
-  title: 'AI threat gauge archives',
-  lede: 'Completed UTC days with meaningful catalogue changes. Incomplete or empty days stay out of the index.',
-  actions: `<a class="btn-ghost" href="/threat-gauge">Live gauge</a>`,
-})}
-<section class="section">
+<header class="tp"><div><p class="eye">THREAT GAUGE · ARCHIVES</p><h1>AI threat gauge archives</h1><p class="sub">Completed UTC days with meaningful catalogue changes. Incomplete or empty days stay out of the index.</p>
+<div class="tb2"><a class="btn bl" href="/threat-gauge">Live gauge</a><a class="btn" href="/checked">Checked listings</a></div></div></header>
+<section class="lim">
   <h2>Archive days</h2>
-  <ul class="limitations">${items || '<li>No indexable archive days yet.</li>'}</ul>
+  <ul>${items || '<li>No indexable archive days yet.</li>'}</ul>
 </section>
 `;
   return layout({
@@ -2188,6 +2439,11 @@ ${masthead({
     origin,
     body,
     active: 'home',
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
     noindex: days.length === 0,
     breadcrumbs: [
       { name: 'Home', path: '/' },

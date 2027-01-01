@@ -153,11 +153,47 @@ export function parseGaugeDayPath(pathname: string): string | null {
   return m ? m[1] : null;
 }
 
+/** True when `iso` is in [now - hours, now] (rejects future / invalid timestamps). */
 function withinHours(iso: string | undefined, now: Date, hours: number): boolean {
   if (!iso) return false;
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return false;
-  return now.getTime() - t <= hours * 3600_000;
+  const ageMs = now.getTime() - t;
+  return ageMs >= 0 && ageMs <= hours * 3600_000;
+}
+
+/**
+ * Hours (UTC `YYYY-MM-DDTHH`) where this many listings share a createdAt are
+ * treated as bulk catalogue imports, not organic first-publishes.
+ */
+const BULK_CREATED_HOUR_THRESHOLD = 50;
+
+/** UTC hour keys that look like a bulk import (not first-publish signal). */
+function bulkCreatedHours(listings: Listing[]): Set<string> {
+  const counts = new Map<string, number>();
+  for (const l of listings) {
+    if (!l.createdAt) continue;
+    const hour = l.createdAt.slice(0, 13);
+    if (hour.length < 13) continue;
+    counts.set(hour, (counts.get(hour) ?? 0) + 1);
+  }
+  const bulk = new Set<string>();
+  for (const [hour, n] of counts) {
+    if (n >= BULK_CREATED_HOUR_THRESHOLD) bulk.add(hour);
+  }
+  return bulk;
+}
+
+function isFirstPublishedInWindow(
+  listing: Listing,
+  now: Date,
+  hours: number,
+  bulkHours: Set<string>,
+): boolean {
+  if (!withinHours(listing.createdAt, now, hours)) return false;
+  const hour = listing.createdAt.slice(0, 13);
+  if (bulkHours.has(hour)) return false;
+  return true;
 }
 
 function ref(listing: Listing): GaugeListingRef {
@@ -216,6 +252,7 @@ export function buildThreatGaugeSnapshot(
   const newlyCaution: GaugeListingRef[] = [];
   const newlyHighConcern: GaugeListingRef[] = [];
   const advisories: GaugeAdvisory[] = [];
+  const bulkHours = bulkCreatedHours(published);
 
   for (const l of published) {
     const label = l.trust?.label ?? 'not_checked';
@@ -226,7 +263,7 @@ export function buildThreatGaugeSnapshot(
     else if (label === 'insufficient_evidence') totals.limitedEvidence += 1;
     else totals.notChecked += 1;
 
-    if (withinHours(l.createdAt, now, 24)) newTools.push(ref(l));
+    if (isFirstPublishedInWindow(l, now, 24, bulkHours)) newTools.push(ref(l));
     const changed = l.trust?.lastChangedAt || l.trust?.checkedAt;
     if (label === 'caution' && withinHours(changed, now, 24)) newlyCaution.push(ref(l));
     if (label === 'high_concern' && withinHours(changed, now, 24)) newlyHighConcern.push(ref(l));

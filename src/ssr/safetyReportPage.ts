@@ -436,6 +436,7 @@ export function renderSafetyReportBody(
   origin: string,
   listing: Listing,
   pool: Listing[],
+  opts?: { overviewHtml?: string },
 ): string {
   const base = origin.replace(/\/$/, '');
   const type = toolTypeForListing(listing);
@@ -559,10 +560,13 @@ export function renderSafetyReportBody(
     })
     .join('');
 
+  const overview = opts?.overviewHtml ?? '';
+
   return `
 <a class="bk" href="/directory">${ICON_BACK}Directory</a>
-<header class="tp"><div><p class="eye">SAFETY REPORT · ${escapeHtml(typeLabel.toUpperCase())}</p><h1>Is ${escapeHtml(listing.name)} safe?</h1><p class="sub">${verdictSub(listing, warns, unknowns)}</p></div>
-<div class="tb2"><a class="btn bl" href="/l/${encodeURIComponent(listing.slug)}">Full listing</a><a class="btn" href="/methodology">How scoring works</a></div></header>
+${overview}
+<header class="tp"><div><p class="eye">SAFETY REPORT · ${escapeHtml(typeLabel.toUpperCase())}</p><h2>Is ${escapeHtml(listing.name)} safe?</h2><p class="sub">${verdictSub(listing, warns, unknowns)}</p></div>
+<div class="tb2"><a class="btn" href="/methodology">How scoring works</a></div></header>
 <div class="bn">
 <section class="wd2 w-s" aria-label="Scores"><div class="rgs"><div class="slab ${type}" style="--v:${trustV}"><span>Trust</span><b>${escapeHtml(trustDisp)}</b></div><div class="slab sc${sec == null ? ' none' : ''}" style="--v:${secV}"><span>Security</span><b>${escapeHtml(sec == null ? 'Not scored' : secDisp)}</b></div></div><div class="sr2">${statusPillHtml(listing)}<div class="cov "><div class="covh"><span>Evidence</span><b>${covPct}% coverage</b></div><div class="bar" role="img" aria-label="Evidence coverage ${covPct} percent. Below 60 percent is limited evidence."><i style="width:${covPct}%"></i><u></u></div></div></div></section>
 <section class="wd2 w-m"><div class="wh"><h2>What the scores are made of</h2><p>Bigger blocks count for more</p></div><div class="halves"><span>Security</span><span>Trust</span></div><div class="map" role="group" aria-label="Open a check. Block size shows how much each check counts.">${mapButtons}</div></section>

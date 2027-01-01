@@ -78,12 +78,12 @@ describe('imported listing index gates', () => {
     const locs = listingSitemapEntries('https://aiskimo.com', [thin, rich], ['saas']).map(
       (u) => u.loc,
     );
-    expect(locs).not.toContain('https://aiskimo.com/l/thin');
-    expect(locs).toContain('https://aiskimo.com/l/rich');
+    expect(locs).not.toContain('https://aiskimo.com/tools/thin/safety');
+    expect(locs).toContain('https://aiskimo.com/tools/rich/safety');
     expect(locs).not.toContain('https://aiskimo.com/alternatives/thin');
   });
 
-  it('indexes Limited evidence /l with known checks; keeps safety/alts noindex', () => {
+  it('indexes Limited evidence tools via safety URL; keeps alts gated on full scans', () => {
     const limited = listing('limited', scored('insufficient_evidence', 35));
     expect(isListingIndexable(limited)).toBe(true);
     expect(isSafetyIndexable(limited)).toBe(false);
@@ -91,8 +91,9 @@ describe('imported listing index gates', () => {
     const locs = listingSitemapEntries('https://aiskimo.com', [limited], ['saas']).map(
       (u) => u.loc,
     );
-    expect(locs).toContain('https://aiskimo.com/l/limited');
-    expect(locs).not.toContain('https://aiskimo.com/tools/limited/safety');
+    expect(locs).toContain('https://aiskimo.com/tools/limited/safety');
+    expect(locs).not.toContain('https://aiskimo.com/l/limited');
+    expect(locs).not.toContain('https://aiskimo.com/alternatives/limited');
   });
 
   it('requires the alternatives subject itself to be scanned', () => {

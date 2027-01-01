@@ -164,6 +164,11 @@ export function canonicalRedirect(origin: string, pathname: string, search: stri
   if (!preserveCase && /[A-Z]/.test(next)) {
     next = next.toLowerCase();
   }
+  // Legacy listing HTML consolidates into the merged tool page.
+  const listingHtml = next.match(/^\/l\/([^/]+)$/);
+  if (listingHtml && !/\.(md|json)$/i.test(listingHtml[1]!)) {
+    next = `/tools/${listingHtml[1]}/safety`;
+  }
   if (next === pathname) return null;
   return `${origin}${next}${search}`;
 }

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EDGE_HTML_TTL_SECONDS,
   getCachedSsrPage,
   mosaicCacheBucket,
   mosaicCacheRequest,
   ssrCacheHeaders,
+  ssrEdgeCacheHeaders,
 } from './mosaicCache';
 
 function memoryCache() {
@@ -51,5 +53,16 @@ describe('SSR page cache HIT skips rebuild', () => {
       'x-aiskimo-cache': 'MISS',
       'server-timing': 'cache;desc=miss',
     });
+  });
+
+  it('edge headers advertise s-maxage and stale-while-revalidate', () => {
+    const headers = ssrEdgeCacheHeaders('MISS', {
+      noindex: true,
+      serverTiming: 'kv;dur=1.2, render;dur=3.4',
+    });
+    expect(headers['cache-control']).toContain(`s-maxage=${EDGE_HTML_TTL_SECONDS}`);
+    expect(headers['cache-control']).toContain('stale-while-revalidate=86400');
+    expect(headers['X-Robots-Tag']).toBe('noindex, follow');
+    expect(headers['server-timing']).toContain('kv;dur=1.2');
   });
 });

@@ -1,7 +1,7 @@
 import { LISTING_CATEGORIES } from './types';
 import { categoryDisplayName } from './categoryLabels';
 import type { Listing } from './types';
-import { isListingIndexable, isSafetyIndexable } from './seoIndexability';
+import { isListingIndexable } from './seoIndexability';
 import {
   PERMISSION_TAGS,
   buildComparePairs,
@@ -116,7 +116,7 @@ export function renderLlmsTxt(origin: string, listings: Listing[]): string {
     const secText = sec == null ? 'Not scored yet' : `${sec}/100`;
     const truText = tru == null ? 'Not scored yet' : `${tru}/100`;
     lines.push(
-      `- [${l.name}](${base}/l/${l.slug}): ${l.kind}; ${label}; security ${secText}; trust ${truText}; coverage ${cov ?? 'n/a'}%; safety ${base}/tools/${l.slug}/safety`,
+      `- [${l.name}](${base}/tools/${l.slug}/safety): ${l.kind}; ${label}; security ${secText}; trust ${truText}; coverage ${cov ?? 'n/a'}%`,
     );
   }
 
@@ -167,8 +167,7 @@ export function renderLlmsFullTxt(
   for (const l of slice) {
     lines.push(`### ${l.name}`);
     lines.push(`- URL: ${l.url}`);
-    lines.push(`- Page: ${base}/l/${l.slug}`);
-    if (isSafetyIndexable(l)) lines.push(`- Safety: ${base}/tools/${l.slug}/safety`);
+    lines.push(`- Page: ${base}/tools/${l.slug}/safety`);
     lines.push(`- Alternatives: ${base}/alternatives/${l.slug}`);
     lines.push(`- Kind: ${l.kind}`);
     lines.push(`- Label: ${l.trust?.labelText ?? 'Not checked'}`);

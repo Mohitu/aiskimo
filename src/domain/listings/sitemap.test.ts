@@ -54,9 +54,9 @@ describe('sitemap', () => {
     const locs = entries.map((e) => e.loc);
     expect(locs).toContain('https://aiskimo.com/');
     expect(locs).toContain('https://aiskimo.com/directory');
-    expect(locs).toContain('https://aiskimo.com/l/demo-tool');
-    expect(locs).toContain('https://aiskimo.com/alternatives/demo-tool');
     expect(locs).toContain('https://aiskimo.com/tools/demo-tool/safety');
+    expect(locs).toContain('https://aiskimo.com/alternatives/demo-tool');
+    expect(locs).not.toContain('https://aiskimo.com/l/demo-tool');
     expect(locs).toContain('https://aiskimo.com/category/saas');
     expect(locs).toContain('https://aiskimo.com/built-with/openai');
     expect(locs).toContain('https://aiskimo.com/threat-gauge');
@@ -91,8 +91,8 @@ describe('sitemap', () => {
     };
     const locs = listingSitemapEntries('https://aiskimo.com', [unchecked], []).map((e) => e.loc);
     // Unscanned / not_checked listings stay out of the sitemap entirely.
-    expect(locs).not.toContain('https://aiskimo.com/l/ocean');
     expect(locs).not.toContain('https://aiskimo.com/tools/ocean/safety');
+    expect(locs).not.toContain('https://aiskimo.com/l/ocean');
     expect(locs).not.toContain('https://aiskimo.com/alternatives/ocean');
   });
 
@@ -102,7 +102,7 @@ describe('sitemap', () => {
     );
     expect(xml).toContain('<?xml version="1.0"');
     expect(xml).toContain('<urlset');
-    expect(xml).toContain('<loc>https://aiskimo.com/l/demo-tool</loc>');
+    expect(xml).toContain('<loc>https://aiskimo.com/tools/demo-tool/safety</loc>');
     const index = renderSitemapIndex('https://aiskimo.com', [sample]);
     expect(index).toContain('/sitemaps/listings.xml');
     expect(index).toContain('/sitemaps/categories.xml');
@@ -117,7 +117,7 @@ describe('sitemap', () => {
 
   it('splits child sitemaps before soft URL limits', () => {
     const many = Array.from({ length: 5 }, (_, i) => ({
-      loc: `https://aiskimo.com/l/item-${i}`,
+      loc: `https://aiskimo.com/tools/item-${i}/safety`,
       lastmod: '2026-06-01',
     }));
     const chunks = splitSitemapEntries(many, { maxUrls: 2 });

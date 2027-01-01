@@ -195,7 +195,7 @@ describe('v4 use/category ranking + count', () => {
     const tileOrder = (html: string) => {
       const gridStart = html.search(/class="ug"/);
       const grid = gridStart >= 0 ? html.slice(gridStart) : html;
-      const hrefs = [...grid.matchAll(/\/l\/([a-z0-9-]+)/g)].map((m) => m[1]!);
+      const hrefs = [...grid.matchAll(/\/tools\/([a-z0-9-]+)\/safety/g)].map((m) => m[1]!);
       const seen = new Set<string>();
       const order: string[] = [];
       for (const slug of hrefs) {

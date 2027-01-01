@@ -91,7 +91,7 @@ describe('badge SVG', () => {
     const svg = renderListingBadgeSvg(row, 'https://aiskimo.com');
     expect(svg).toContain('Strong');
     expect(svg).toContain('Trust 88');
-    expect(svg).toContain('https://aiskimo.com/l/botpress');
+    expect(svg).toContain('https://aiskimo.com/tools/botpress/safety');
     expect(svg).not.toContain('Not rated');
   });
 
@@ -108,7 +108,7 @@ describe('badge SVG', () => {
 
   it('exposes an embed snippet that links the badge back to the listing', () => {
     const snippet = badgeEmbedSnippet('https://aiskimo.com', 'botpress', 'Botpress');
-    expect(snippet).toContain('href="https://aiskimo.com/l/botpress"');
+    expect(snippet).toContain('href="https://aiskimo.com/tools/botpress/safety"');
     expect(snippet).toContain('src="https://aiskimo.com/badge/botpress.svg"');
     const html = renderListing(
       'https://aiskimo.com',
@@ -116,7 +116,7 @@ describe('badge SVG', () => {
       [],
     );
     expect(html).toContain('/badge/botpress.svg');
-    expect(html).toContain('/l/botpress');
+    expect(html).toContain('/tools/botpress/safety');
   });
 });
 
@@ -125,7 +125,7 @@ describe('IndexNow and host allowlist', () => {
     expect(INDEXNOW_KEY).toMatch(/^[0-9a-f]{32}$/);
     expect(isIndexNowKeyPath(`/${INDEXNOW_KEY}.txt`)).toBe(true);
     expect(isWorkerStaticAssetPath(`/${INDEXNOW_KEY}.txt`)).toBe(false);
-    const payload = indexNowPayload({ urls: ['https://aiskimo.com/l/botpress'] });
+    const payload = indexNowPayload({ urls: ['https://aiskimo.com/tools/botpress/safety'] });
     expect(payload.keyLocation).toBe(`https://aiskimo.com/${INDEXNOW_KEY}.txt`);
     expect(payload.host).toBe('aiskimo.com');
   });

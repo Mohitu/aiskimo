@@ -11,7 +11,7 @@ import {
   DIRECTORY_PAGE_SIZE,
   useTagPagePath,
 } from './pagination';
-import { indexableAlternativesSlugs, isListingIndexable, isSafetyIndexable } from './seoIndexability';
+import { indexableAlternativesSlugs, isListingIndexable } from './seoIndexability';
 import {
   USE_TAGS,
   isUseTagPageIndexable,
@@ -178,21 +178,13 @@ export function listingSitemapEntries(
 
   for (const listing of published) {
     const lastmod = listingLastmod(listing);
-    // Unscanned / insufficient-evidence listings stay out of the sitemap.
+    // Merged tool page (/tools/<slug>/safety). Legacy /l URLs are not listed.
     if (isListingIndexable(listing)) {
-      urls.push({
-        loc: `${base}/l/${encodeURIComponent(listing.slug)}`,
-        lastmod,
-        changefreq: 'weekly',
-        priority: '0.8',
-      });
-    }
-    if (isSafetyIndexable(listing)) {
       urls.push({
         loc: `${base}/tools/${encodeURIComponent(listing.slug)}/safety`,
         lastmod,
         changefreq: 'weekly',
-        priority: '0.7',
+        priority: '0.8',
       });
     }
     if (altSlugs.has(listing.slug)) {
@@ -294,8 +286,7 @@ export function sitemapByType(
     listings: all.filter(
       (u) =>
         !isScaleLoc(u.loc) &&
-        (u.loc.includes(`${base}/l/`) ||
-          u.loc.includes('/tools/') ||
+        (u.loc.includes('/tools/') ||
           u.loc.includes('/alternatives/') ||
           u.loc.includes('/built-with/')),
     ),
@@ -309,7 +300,6 @@ export function sitemapByType(
     resources: all.filter(
       (u) =>
         !isScaleLoc(u.loc) &&
-        !u.loc.includes(`${base}/l/`) &&
         !u.loc.includes('/tools/') &&
         !u.loc.includes('/alternatives/') &&
         !u.loc.includes('/built-with/') &&

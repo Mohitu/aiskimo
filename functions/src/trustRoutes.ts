@@ -270,7 +270,7 @@ export async function handleTrustRoute(req: Request, res: Response): Promise<boo
       return true;
     }
     if (isForm) {
-      res.redirect(303, `/l/${result.listing.slug}`);
+      res.redirect(303, `/tools/${result.listing.slug}/safety`);
       return true;
     }
     res.status(201).json({ listing: result.listing });

@@ -54,7 +54,7 @@ describe('archive redirects', () => {
       'https://aiskimo.com/methodology',
     );
     expect(canonicalRedirect('https://aiskimo.com', '/l/ChatGPT', '')).toBe(
-      'https://aiskimo.com/l/chatgpt',
+      'https://aiskimo.com/tools/chatgpt/safety',
     );
     expect(canonicalRedirect('https://aiskimo.com', '/api/agents/profiles/AbC', '')).toBeNull();
     expect(canonicalRedirect('https://aiskimo.com', '/archive/Does-Not-Exist/', '')).toBe(

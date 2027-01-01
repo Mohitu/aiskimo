@@ -102,13 +102,15 @@ describe('SEO round 12 launch fixes', () => {
     expect(isListingIndexable(low)).toBe(false);
 
     const safety = renderSafetyPage('https://aiskimo.com', mid, pool);
-    expect(safety).toContain('name="robots" content="noindex,follow"');
+    expect(safety).not.toContain('name="robots" content="noindex');
+    expect(safety).toContain('class="lh"');
+    expect(safety).toContain('How scoring works');
+    expect(safety).not.toContain('Full listing');
 
     const locs = listingSitemapEntries('https://aiskimo.com', pool, ['saas']).map((e) => e.loc);
-    expect(locs).toContain('https://aiskimo.com/l/insuff-1');
-    expect(locs).not.toContain('https://aiskimo.com/l/insuff-2');
-    expect(locs).not.toContain('https://aiskimo.com/tools/insuff-1/safety');
+    expect(locs).toContain('https://aiskimo.com/tools/insuff-1/safety');
     expect(locs).not.toContain('https://aiskimo.com/tools/insuff-2/safety');
+    expect(locs).not.toContain('https://aiskimo.com/l/insuff-1');
     expect(locs).not.toContain('https://aiskimo.com/alternatives/insuff-1');
 
     // Peers that are only insufficient_evidence do not satisfy the 3-scanned rule.
