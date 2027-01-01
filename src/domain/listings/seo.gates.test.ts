@@ -233,6 +233,7 @@ describe('threat gauge gates', () => {
 
     const archive = renderThreatGaugePage('https://aiskimo.com', snap, {
       dayKey: snap.dayKey,
+      now: new Date('2026-12-31T15:00:00.000Z'),
     });
     expect(archive).toContain('noindex');
   });

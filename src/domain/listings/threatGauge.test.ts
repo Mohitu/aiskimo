@@ -54,7 +54,12 @@ describe('threat gauge', () => {
     const snap = buildThreatGaugeSnapshot(
       [
         listing({ slug: 'fresh', name: 'Fresh', createdAt: now.toISOString() }),
-        listing({ slug: 'careful', name: 'Careful', trust: caution }),
+        listing({
+          slug: 'careful',
+          name: 'Careful',
+          trust: caution,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        }),
       ],
       { now, publicCves: [{ id: 'CVE-2026-1', summary: 'AI tool issue', url: 'https://nvd.nist.gov' }] },
     );
@@ -84,7 +89,10 @@ describe('threat gauge', () => {
     expect(html).toContain('rel="canonical" href="https://aiskimo.com/threat-gauge"');
     expect(html).not.toContain('rel="canonical" href="https://aiskimo.com/gauge/');
 
-    const archive = renderThreatGaugePage('https://aiskimo.com', snap, { dayKey: snap.dayKey });
+    const archive = renderThreatGaugePage('https://aiskimo.com', snap, {
+      dayKey: snap.dayKey,
+      now,
+    });
     expect(archive).toContain('noindex');
     expect(archive).toContain('class="pg np"');
     expect(archive).not.toContain('aria-label="Primary"');

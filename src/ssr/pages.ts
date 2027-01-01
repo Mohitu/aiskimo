@@ -2269,7 +2269,12 @@ function gaugeSectionLead(total: number, shown: number, empty: string, noun: str
 export function renderThreatGaugePage(
   origin: string,
   snapshot: ThreatGaugeSnapshot | null,
-  opts?: { dayKey?: string; prevDay?: string | null; nextDay?: string | null },
+  opts?: {
+    dayKey?: string;
+    prevDay?: string | null;
+    nextDay?: string | null;
+    now?: Date;
+  },
 ): string {
   // Live page must keep its own path/canonical even when the snapshot has a dayKey.
   const isArchive = Boolean(opts?.dayKey);
@@ -2284,7 +2289,9 @@ export function renderThreatGaugePage(
   const highTotal =
     snapshot?.newlyHighConcernTotal ?? snapshot?.newlyHighConcern.length ?? 0;
   const advisoryTotal = snapshot?.advisoriesTotal ?? snapshot?.advisories.length ?? 0;
-  const archiveIndexable = snapshot ? isGaugeArchiveIndexable(snapshot) : false;
+  const archiveIndexable = snapshot
+    ? isGaugeArchiveIndexable(snapshot, opts?.now ?? new Date())
+    : false;
   const noindex = isArchive ? !archiveIndexable : false;
   const prev = opts?.prevDay;
   const next = opts?.nextDay;
