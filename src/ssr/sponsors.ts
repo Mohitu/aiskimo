@@ -14,6 +14,16 @@ import {
 import { resolvePlacements } from '@/domain/sponsors/config';
 import { sponsoredChipHtml } from '@/ssr/liveAiStats';
 import { escapeHtml } from '@/ssr/layout';
+import { statusPillHtml } from '@/ssr/designComponents';
+import {
+  SAMPLE_AI_STATS_HTML,
+  SAMPLE_CATEGORY_HTML,
+  SAMPLE_FRONT_ROW_HTML,
+  SAMPLE_SPONSORED_ROW_HTML,
+} from '@/ssr/sampleSponsors';
+
+const VISIT_ICON = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V12.5H12.5V10M9 3H13V7M13 3 7.5 8.5"></path></svg>`;
+const FRONT_CHIP = `<span class="spc"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5v3h2.2L11 12.7V3.3L4.7 6.5zM5 9.7l.8 3.3M13.5 6.7v2.6"></path></svg>Sponsored · Front Row</span>`;
 
 const PLUS = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"></path></svg>`;
 const ARROW = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg>`;
@@ -39,9 +49,8 @@ function initial(name: string): string {
 function trustRing(listing: Listing): string {
   const score = listing.trust?.trust.score;
   const v = typeof score === 'number' ? Math.max(0, Math.min(100, score)) : 0;
-  const label = listing.trust?.labelText || (v >= 85 ? 'Strong' : v >= 70 ? 'Good' : 'Limited evidence');
   const ty = listingTypeKey(listing);
-  return `<div class="slab ${ty}" style="--v:${v}"><span>Trust</span><b>${typeof score === 'number' ? score : '—'}</b></div><span class="st ${statusClass(listing)}">${escapeHtml(label)}</span>`;
+  return `<div class="slab ${ty}" style="--v:${v}"><span>Trust</span><b>${typeof score === 'number' ? score : '—'}</b></div>${statusPillHtml(listing)}`;
 }
 
 function statusClass(listing: Listing): string {
@@ -115,7 +124,7 @@ function filledFrontRow(listing: Listing): string {
   const href = listing.url || `/tools/${encodeURIComponent(listing.slug)}/safety`;
   const score = listing.trust?.trust.score;
   const v = typeof score === 'number' ? score : 0;
-  return `<article class="sp8 wd8 ${ty} fr8">${sponsoredChipHtml()}<span class="lo8" aria-hidden="true">${initial(listing.name)}</span><div class="tx8"><h3><a href="${escapeHtml(href)}" target="_blank" rel="sponsored noopener">${escapeHtml(listing.name)}</a></h3><p>${escapeHtml(listing.description || '')}</p></div><div class="sc8"><div class="slab ${ty}" style="--v:${v}"><span>Trust</span><b>${typeof score === 'number' ? score : '—'}</b></div><span class="st ${statusClass(listing)}">${escapeHtml(listing.trust?.labelText || '')}</span><a class="btn" href="/tools/${encodeURIComponent(listing.slug)}/safety">View report</a></div></article>`;
+  return `<article class="sp8 wd8 ${ty} fr8"><span class="lo8" aria-hidden="true">${initial(listing.name)}</span><div class="tx8">${FRONT_CHIP}<h3>${escapeHtml(listing.name)}</h3><p>${escapeHtml(listing.description || '')}</p></div><div class="sc8"><div class="slab ${ty}" style="--v:${v}"><span>Trust</span><b>${typeof score === 'number' ? score : '—'}</b></div>${statusPillHtml(listing)}</div><a class="btn bl" href="${escapeHtml(href)}" target="_blank" rel="sponsored noopener" aria-label="Visit ${escapeHtml(listing.name)}, sponsored">Visit ${VISIT_ICON}</a></article>`;
 }
 
 function emptyRowCard(): string {
@@ -127,26 +136,37 @@ function filledRowCard(listing: Listing): string {
   const href = listing.url || `/tools/${encodeURIComponent(listing.slug)}/safety`;
   const score = listing.trust?.trust.score;
   const v = typeof score === 'number' ? score : 0;
-  return `<article class="sp8 sm8 ${ty}">${sponsoredChipHtml()}<div class="rw8"><span class="lo8" aria-hidden="true">${initial(listing.name)}</span><div class="slab ${ty}" style="--v:${v}"><span>Trust</span><b>${typeof score === 'number' ? score : '—'}</b></div></div><h3><a href="${escapeHtml(href)}" target="_blank" rel="sponsored noopener">${escapeHtml(listing.name)}</a></h3><span class="st ${statusClass(listing)}">${escapeHtml(listing.trust?.labelText || '')}</span></article>`;
+  return `<article class="sp8 sm8 ${ty}">${sponsoredChipHtml()}<div class="rw8"><span class="lo8" aria-hidden="true">${initial(listing.name)}</span><div class="slab ${ty}" style="--v:${v}"><span>Trust</span><b>${typeof score === 'number' ? score : '—'}</b></div></div><h3><a href="${escapeHtml(href)}" target="_blank" rel="sponsored noopener">${escapeHtml(listing.name)}</a></h3>${statusPillHtml(listing)}</article>`;
 }
 
 function emptyCategory(typeKey: SponsorTypeKey): string {
   return `<a class="sp8 wd8 em8 c-${typeKey}" href="/advertise"><span class="lo8">${PLUS}</span><span class="tx8"><strong>Your tool here</strong><span>Sponsor ${escapeHtml(TYPE_LABEL[typeKey])}, US$3 a week</span></span><span class="go8">Advertise ${ARROW}</span></a>`;
 }
 
+function emptySearch(typeKey: SponsorTypeKey): string {
+  return `<a class="sp8 wd8 em8 c-${typeKey}" href="/advertise"><span class="lo8">${PLUS}</span><span class="tx8"><strong>Your tool here</strong><span>Sponsor search in ${escapeHtml(TYPE_LABEL[typeKey])}, US$3 a week</span></span><span class="go8">Advertise ${ARROW}</span></a>`;
+}
+
 function filledCategory(listing: Listing, typeKey: SponsorTypeKey): string {
   const ty = listingTypeKey(listing);
   const href = listing.url || `/tools/${encodeURIComponent(listing.slug)}/safety`;
-  return `<article class="sp8 wd8 ${ty} c-${typeKey}">${sponsoredChipHtml()}<span class="lo8" aria-hidden="true">${initial(listing.name)}</span><div class="tx8"><h3><a href="${escapeHtml(href)}" target="_blank" rel="sponsored noopener">${escapeHtml(listing.name)}</a></h3><p>${escapeHtml(listing.description || '')}</p></div><div class="sc8">${trustRing(listing)}</div></article>`;
+  return `<article class="sp8 wd8 ${ty} c-${typeKey}"><span class="lo8" aria-hidden="true">${initial(listing.name)}</span><div class="tx8"><span class="spc"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5v3h2.2L11 12.7V3.3L4.7 6.5zM5 9.7l.8 3.3M13.5 6.7v2.6"></path></svg>Sponsored · ${escapeHtml(TYPE_LABEL[typeKey])}</span><h3>${escapeHtml(listing.name)}</h3><p>${escapeHtml(listing.description || '')}</p></div><div class="sc8">${trustRing(listing)}</div><a class="btn bl" href="${escapeHtml(href)}" target="_blank" rel="sponsored noopener" aria-label="Visit ${escapeHtml(listing.name)}, sponsored">Visit ${VISIT_ICON}</a></article>`;
 }
 
 export function renderFrontRowAndSponsored(opts: {
   listings: Listing[];
   includeSamples?: boolean;
 }): string {
-  const placements = resolvePlacements({ includeSamples: opts.includeSamples });
-  const allow = Boolean(opts.includeSamples);
-  const front = activeFilled(placements, 'front_row', opts.listings, { allowIneligibleSample: allow });
+  if (opts.includeSamples) {
+    return `<section class="wrap ps8" aria-labelledby="ps-t">
+<div class="sph"><h2 id="ps-t">Sponsored</h2><p>Paid spots never change a score or a rank. <a href="/advertise">How it works</a></p></div>
+${SAMPLE_FRONT_ROW_HTML}
+${SAMPLE_SPONSORED_ROW_HTML}
+</section>`;
+  }
+
+  const placements = resolvePlacements({ includeSamples: false });
+  const front = activeFilled(placements, 'front_row', opts.listings);
   const frontHtml = front ? filledFrontRow(front) : emptyFrontRow();
 
   const rowFilled: Listing[] = [];
@@ -155,7 +175,7 @@ export function renderFrontRowAndSponsored(opts: {
     const listing = findListing(opts.listings, p.listingSlug);
     if (!listing) continue;
     const elig = listingSponsorEligibility(listing);
-    if (!isSponsorEligible(elig) && !(allow && p.sample)) continue;
+    if (!isSponsorEligible(elig)) continue;
     if (rowFilled.length >= 6) break;
     rowFilled.push(listing);
   }
@@ -165,10 +185,10 @@ export function renderFrontRowAndSponsored(opts: {
     ...Array.from({ length: empties }, () => `<div role="listitem">${emptyRowCard()}</div>`),
   ].join('');
 
-  return `<section class="ps8 wrap" aria-label="Sponsored placements">
-<div class="sph"><h2 class="vh">Sponsored</h2><p>Paid spots. Never part of the Trust Score ranking.</p></div>
+  return `<section class="wrap ps8" aria-labelledby="ps-t">
+<div class="sph"><h2 id="ps-t">Sponsored</h2><p>Paid spots never change a score or a rank. <a href="/advertise">How it works</a></p></div>
 ${frontHtml}
-<div class="row8" role="list">${rowItems}</div>
+<div class="row8" role="list" aria-label="Sponsored tools">${rowItems}</div>
 </section>`;
 }
 
@@ -179,8 +199,9 @@ export function renderCategorySponsorSlots(opts: {
   /** When set (use-case page), only that type's card is emitted as a single slot. */
   onlyType?: SponsorTypeKey;
 }): string {
-  const placements = resolvePlacements({ includeSamples: opts.includeSamples });
-  const allow = Boolean(opts.includeSamples);
+  if (opts.includeSamples && !opts.onlyType) return SAMPLE_CATEGORY_HTML;
+  const placements = resolvePlacements({ includeSamples: false });
+  const allow = false;
   const keys = opts.onlyType ? [opts.onlyType] : TYPE_KEYS;
   const cards = keys
     .map((typeKey) => {
@@ -205,23 +226,22 @@ export function renderSearchSponsor(opts: {
   if (!opts.typeKey) {
     return `<a class="sp8 wd8 em8" href="/advertise"><span class="lo8">${PLUS}</span><span class="tx8"><strong>Your tool here</strong><span>Search sponsor, US$3 a week per category</span></span><span class="go8">Advertise ${ARROW}</span></a>`;
   }
-  const placements = resolvePlacements({ includeSamples: opts.includeSamples });
+  // No real sponsors yet: sample preview still shows the empty search card.
+  const placements = resolvePlacements({ includeSamples: false });
   const filled = activeFilled(placements, 'search', opts.listings, {
     typeKey: opts.typeKey,
-    allowIneligibleSample: Boolean(opts.includeSamples),
   });
   if (filled) return filledCategory(filled, opts.typeKey);
-  return emptyCategory(opts.typeKey);
+  return emptySearch(opts.typeKey);
 }
 
 export function renderAiStatsSponsorLine(opts: {
   listings: Listing[];
   includeSamples?: boolean;
 }): string | undefined {
-  const placements = resolvePlacements({ includeSamples: opts.includeSamples });
-  const filled = activeFilled(placements, 'ai_stats', opts.listings, {
-    allowIneligibleSample: Boolean(opts.includeSamples),
-  });
+  if (opts.includeSamples) return SAMPLE_AI_STATS_HTML;
+  const placements = resolvePlacements({ includeSamples: false });
+  const filled = activeFilled(placements, 'ai_stats', opts.listings);
   if (!filled) return undefined;
   const href = filled.url || `/tools/${encodeURIComponent(filled.slug)}/safety`;
   const score = filled.trust?.trust.score;

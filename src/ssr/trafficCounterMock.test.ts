@@ -68,17 +68,17 @@ describe('traffic counter mockup', () => {
     expect(html).not.toMatch(/\u2014/);
   });
 
-  it('sits on the home page between featured and wall', () => {
+  it('is not on the approved v6 homepage, which leads with Live AI stats', () => {
     const html = renderHome('https://aiskimo.com', [listing()], { totalPublished: 1 });
+    const stats = html.indexOf('data-live="/api/trust/visits"');
     const featured = html.indexOf('id="featured"');
-    const traffic = html.indexOf('id="edge-traffic"');
-    const house = html.indexOf('id="house-placement"');
     const wall = html.indexOf('id="wall"');
-    expect(featured).toBeGreaterThan(-1);
-    expect(traffic).toBeGreaterThan(featured);
-    expect(house).toBeGreaterThan(traffic);
-    expect(wall).toBeGreaterThan(house);
-    expect(html).toContain(TRAFFIC_COUNTER_MOCK_CSS.slice(0, 40));
+    expect(stats).toBeGreaterThan(-1);
+    expect(featured).toBeGreaterThan(stats);
+    expect(wall).toBeGreaterThan(featured);
+    expect(html).not.toContain('id="edge-traffic"');
+    expect(html).not.toContain('id="house-placement"');
     expect(renderHomeTrafficMockBlock()).toContain('edge-traffic');
+    expect(TRAFFIC_COUNTER_MOCK_CSS.length).toBeGreaterThan(40);
   });
 });

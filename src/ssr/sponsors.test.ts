@@ -79,6 +79,7 @@ describe('paid spots', () => {
     });
     // Samples may force-fill for screenshots; live eligibility stays false.
     expect(listingSponsorEligibility(l).hasDeepReview).toBe(false);
+    expect(html).toContain('Larkspur');
     expect(html).toContain('Sponsored');
   });
 
@@ -88,7 +89,7 @@ describe('paid spots', () => {
       typeKey: 'code',
     });
     expect(html).toContain('Your tool here');
-    expect(html).toContain('Coding tools');
+    expect(html).toContain('Sponsor search in Coding tools');
     expect(html).toContain('/advertise');
   });
 });

@@ -25,7 +25,8 @@ const {
   renderAdvertise,
   renderSafetyPage,
 } = await import('../src/ssr/pages.ts');
-const { layout } = await import('../src/ssr/layout.ts');
+const { AISKIMO_UI_JS } = await import('../src/ssr/clientUi.ts');
+const { toolsPayloadFromListings } = await import('../src/ssr/toolsPayload.ts');
 
 const tools = JSON.parse(readFileSync(resolve(handoff, 'tools.json'), 'utf8'));
 const listingsRaw = JSON.parse(readFileSync(resolve(handoff, 'listings.json'), 'utf8'));
@@ -234,6 +235,17 @@ const routes = {
 const server = createServer((req, res) => {
   const url = new URL(req.url || '/', origin);
   const key = url.pathname + (url.search || '');
+  if (url.pathname === '/aiskimo-ui.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+    res.end(AISKIMO_UI_JS);
+    return;
+  }
+  if (url.pathname === '/api/trust/tools-ui.json') {
+    const payload = toolsPayloadFromListings(pool);
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(payload));
+    return;
+  }
   if (routes[key] || routes[url.pathname]) {
     const body = routes[key] || routes[url.pathname];
     const isJson = url.pathname.startsWith('/api/');
@@ -322,31 +334,17 @@ for (const [name, path] of shotPages) {
   await page.goto(`${origin}/`, { waitUntil: 'networkidle' });
   await page.setViewportSize({ width: 1440, height: 900 });
   await waitReady(page, true);
-  await page.click('.mos .tile, .mos a.open, .tile.lg, [data-id], .p1').catch(() => {});
-  // Prefer design open handlers
-  const opened = await page.evaluate(() => {
-    const tile = document.querySelector('.mos .tile, .mos .lg, .p1');
-    if (!tile) return false;
-    tile.click();
-    return true;
-  });
-  await page.waitForTimeout(700);
-  const visible = await page.evaluate(() => {
-    const ov = document.querySelector('.ov');
-    return ov && !ov.hidden;
-  });
-  if (!opened || !visible) {
-    // Force-open via script if needed
-    await page.evaluate(() => {
-      const ov = document.querySelector('.ov');
-      const fold = document.querySelector('.fold');
-      if (ov && fold) {
-        ov.hidden = false;
-        fold.innerHTML =
-          '<button type="button" class="cl" aria-label="Close">x</button><div class="pn l"><div class="mt"><p class="ey">#1 · Agents</p><h2 id="mdt">Botpress</h2><p class="de">Platform for building AI agents.</p></div><a class="dp8" href="/tools/botpress/safety#contact"><b>Deep review</b><span>Maker? Get the US$10 package</span></a><div class="mf"><a class="btn bl" href="/tools/botpress/safety">View safety report</a></div></div>';
-      }
-    });
-    await page.waitForTimeout(200);
+  const opener = page.locator('#featured [data-open]').first();
+  await opener.click();
+  await page.waitForSelector('.ov:not([hidden]) .fold #mdt', { timeout: 15000 });
+  await page.waitForSelector('.fold .dp8', { timeout: 10000 });
+  await page.waitForFunction(() => {
+    const fold = document.querySelector('.fold');
+    return fold && (fold.classList.contains('one') || fold.querySelector('.pn.r'));
+  }, null, { timeout: 15000 });
+  const modalText = await page.locator('.fold').innerText();
+  if (!modalText.includes('Maker? Get the US$10 package')) {
+    throw new Error('modal missing Maker deep-review line: ' + modalText.slice(0, 240));
   }
   for (const s of sizes) {
     await page.setViewportSize({ width: s.w, height: s.h });
@@ -370,7 +368,7 @@ Captured ${new Date().toISOString()} from SSR fixtures (v6 handoff tools/listing
 - Homepage page order: Live AI stats → hero → paid spots → Featured (1–23 desktop, 1–8 mobile) → More from the directory → deeper review → footer.
 - Dual-line AI stats chart (AI solid white, human dashed #8FF3E4) + daily averages; empty AI stats sponsor line → /advertise.
 - Paid spots empty by default (“Your tool here”); sample-filled homepage only via preview flag \`?sponsors=sample\` / capture \`home-sample-sponsors\`.
-- Category sponsor on use-case; search sponsor above results; Deep review modal line “Maker? Get the US$10 package” → safety \`#contact\`.
+- Category sponsor on use-case; search sponsor above results (“Sponsor search in …, US$3 a week”); Deep review modal line “Maker? Get the US$10 package” → safety \`#contact\`.
 - Temporary /advertise (submit layout + slot prices + sponsorship review-leads form).
 
 ## Could not match / intentional differences
