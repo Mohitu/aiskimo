@@ -164,12 +164,67 @@ describe('SEO cache rebuild write budget (Round 10b)', () => {
 
   it('writeRequestSpeedCachesOnly puts compare/home/llms/scale-hub keys and never sitemap/alts/lists/seo', async () => {
     const kv = createMemoryCacheKv();
-    const listings = Array.from({ length: 12 }, (_, i) => listing(i + 1));
+    const listings = Array.from({ length: 12 }, (_, i) => listing(i + 1)).map((row, i) => {
+      if (i >= 2) return row;
+      const checks: DualTrustReport['checks'] = [
+        {
+          id: 'transport_security',
+          pillar: 'security',
+          status: 'pass',
+          summary: 'HTTPS ok',
+          evidence: {},
+          points: 10,
+          maxPoints: 10,
+          scoringNote: 'pass',
+        },
+        {
+          id: 'permissions',
+          pillar: 'security',
+          status: i === 0 ? 'pass' : 'warn',
+          summary: i === 0 ? 'Clean permissions.' : 'Declares shell.',
+          evidence: i === 0 ? { risky: [] } : { risky: ['shell'], toolNames: ['shell'] },
+          points: i === 0 ? 20 : 10,
+          maxPoints: 20,
+          scoringNote: i === 0 ? 'pass' : 'warn',
+        },
+        {
+          id: 'privacy_policy',
+          pillar: 'trust',
+          status: 'pass',
+          summary: 'Privacy policy found.',
+          evidence: {},
+          points: 15,
+          maxPoints: 15,
+          scoringNote: 'pass',
+        },
+      ];
+      return {
+        ...row,
+        kind: 'mcp_server' as const,
+        categories: ['mcp'],
+        trust: {
+          ...row.trust!,
+          label: (i === 0 ? 'strong' : 'good') as DualTrustReport['label'],
+          labelText: i === 0 ? 'Strong' : 'Good',
+          coverage: 80,
+          checks,
+          security: { ...row.trust!.security, score: i === 0 ? 90 : 70, coverage: 80 },
+          trust: { ...row.trust!.trust, score: i === 0 ? 88 : 72, coverage: 80 },
+        },
+      } satisfies Listing;
+    });
     const result = await writeRequestSpeedCachesOnly(kv, 'https://aiskimo.com', listings);
     expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.compareIndex);
     expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.homeHtml);
     expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.llmsTxt);
     expect(result.keys).toContain(REQUEST_SPEED_CACHE_KEYS.scaleHubsHtml);
+    expect(result.keys.some((k) => k.startsWith(REQUEST_SPEED_CACHE_KEYS.compareListingPrefix))).toBe(
+      true,
+    );
+    expect(result.keys.some((k) => k.startsWith(REQUEST_SPEED_CACHE_KEYS.comparePairPrefix))).toBe(
+      true,
+    );
+    expect(result.compareListings).toBeGreaterThan(0);
     expect(result.keys.every((k) => k.startsWith('compare:v1:') || k.startsWith('text:v1:'))).toBe(
       true,
     );

@@ -29,11 +29,13 @@ import {
 import { getPublishedCatalogue } from '../../src/db/catalogueCache';
 import { asCacheKv } from '../../src/domain/listings/cacheKv';
 import {
+  EDGE_HTML_TTL_SECONDS,
   getCachedSsrPage,
   mosaicCacheBucket,
   mosaicCacheRequest,
   SSR_CACHE_TTL_SECONDS,
   ssrCacheHeaders,
+  ssrEdgeCacheHeaders,
 } from '../../src/domain/listings/mosaicCache';
 import {
   loadPeerPoolForListing,
@@ -50,9 +52,12 @@ import {
 } from '../../src/domain/listings/seoCacheRebuild';
 import {
   isAllowedComparePairFromKv,
+  loadCompareListingShard,
   loadCompareListingsBySlug,
+  loadComparePairShard,
   loadComparePeerSlugs,
 } from '../../src/domain/listings/comparePairsCache';
+import { createTimingTracker } from '../../src/domain/listings/serverTiming';
 import {
   loadHomeHtml,
   loadLlmsFullTxt,
@@ -771,9 +776,7 @@ export default {
         path.startsWith('/category/') ||
         path.startsWith('/built-with/') ||
         path.startsWith('/badge/') ||
-        path.startsWith('/compare/') ||
         path.startsWith('/permissions/') ||
-        Boolean(parseIsSafePath(path)) ||
         Boolean(parseCategoryPermissionsPath(path)) ||
         path.startsWith('/archive') ||
         path === '/agent-security' ||
@@ -1957,29 +1960,67 @@ export default {
 
         const isSafeSlug = !isSeoTwinPath ? parseIsSafePath(path) : null;
         if (isSafeSlug) {
-          const listing = await getBySlug(sql!, isSafeSlug);
-          if (!listing || listing.status !== 'published') {
+          const timing = createTimingTracker();
+          const kv = asCacheKv(env.AISKIMO_CACHE);
+          const cache = edgeCache();
+          const cached = await getCachedSsrPage(
+            cache,
+            `page:url:${path}`,
+            async () => {
+              timing.mark('kv');
+              const shard = await loadCompareListingShard(kv, isSafeSlug);
+              timing.end('kv');
+              if (shard && shard.listing.status === 'published') {
+                timing.mark('render');
+                const htmlBody = renderIsSafePage(pub, shard.listing, [
+                  shard.listing,
+                  ...shard.peers,
+                ]);
+                timing.end('render');
+                return htmlBody;
+              }
+              // Cold fallback: Hyperdrive only when shards are missing.
+              timing.mark('db');
+              const db = requireSql();
+              const listing = await getBySlug(db, isSafeSlug);
+              if (!listing || listing.status !== 'published') {
+                timing.end('db');
+                return '';
+              }
+              const peerSlugs = await loadComparePeerSlugs(kv, listing.slug);
+              let pool: Awaited<ReturnType<typeof getPublishedCatalogue>>;
+              if (peerSlugs && peerSlugs.length) {
+                const fromKv = await loadCompareListingsBySlug(kv, peerSlugs);
+                pool =
+                  fromKv && fromKv.length
+                    ? [listing, ...fromKv.filter((l) => l.slug !== listing.slug)]
+                    : await listPublishedBySlugs(db, [listing.slug, ...peerSlugs]);
+              } else if (peerSlugs) {
+                pool = [listing];
+              } else {
+                pool = await getPublishedCatalogue(db);
+              }
+              timing.end('db');
+              timing.mark('render');
+              const htmlBody = renderIsSafePage(pub, listing, pool);
+              timing.end('render');
+              return htmlBody;
+            },
+            EDGE_HTML_TTL_SECONDS,
+          );
+          if (!cached.body) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          // Prefer precomputed compare-index listings so peers skip Postgres.
-          const kv = asCacheKv(env.AISKIMO_CACHE);
-          const peerSlugs = await loadComparePeerSlugs(kv, listing.slug);
-          let pool: Awaited<ReturnType<typeof getPublishedCatalogue>>;
-          if (peerSlugs && peerSlugs.length) {
-            const fromKv = await loadCompareListingsBySlug(kv, peerSlugs);
-            pool =
-              fromKv && fromKv.length
-                ? [listing, ...fromKv.filter((l) => l.slug !== listing.slug)]
-                : await listPublishedBySlugs(sql!, [listing.slug, ...peerSlugs]);
-          } else if (peerSlugs) {
-            pool = [listing];
-          } else {
-            pool = await getPublishedCatalogue(sql!);
-          }
-          const body = renderIsSafePage(pub, listing, pool);
-          const res = page(body, 200, 120);
+          timing.setCache(cached.cacheStatus === 'HIT' ? 'hit' : 'miss');
+          const res = new Response(injectAnalytics(cached.body, env), {
+            status: 200,
+            headers: ssrEdgeCacheHeaders(cached.cacheStatus, {
+              noindex: true,
+              serverTiming: timing.header(),
+            }),
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -1996,75 +2037,116 @@ export default {
             await logRequest(env, req, path, 301, 'ssr');
             return secure(Response.redirect(`${pub}${canonicalCompare}`, 301));
           }
+          const timing = createTimingTracker();
           const kv = asCacheKv(env.AISKIMO_CACHE);
-          const allowedKv = await isAllowedComparePairFromKv(
-            kv,
-            compareSlugs.a,
-            compareSlugs.b,
+          const cache = edgeCache();
+          const cached = await getCachedSsrPage(
+            cache,
+            `page:url:${path}`,
+            async () => {
+              timing.mark('kv');
+              const shard = await loadComparePairShard(kv, compareSlugs.a, compareSlugs.b);
+              timing.end('kv');
+              if (shard) {
+                timing.mark('render');
+                const htmlBody = renderComparePage(pub, shard.a, shard.b, [
+                  shard.a,
+                  shard.b,
+                  ...shard.related,
+                ]);
+                timing.end('render');
+                return htmlBody;
+              }
+              const allowedKv = await isAllowedComparePairFromKv(
+                kv,
+                compareSlugs.a,
+                compareSlugs.b,
+              );
+              if (allowedKv === false) return '';
+              timing.mark('db');
+              const db = requireSql();
+              const left = await getBySlug(db, compareSlugs.a);
+              const right = await getBySlug(db, compareSlugs.b);
+              if (
+                !left ||
+                !right ||
+                left.status !== 'published' ||
+                right.status !== 'published'
+              ) {
+                timing.end('db');
+                return '';
+              }
+              let pool: Awaited<ReturnType<typeof getPublishedCatalogue>>;
+              if (allowedKv === true) {
+                const peerSlugs = [
+                  ...new Set<string>([
+                    left.slug,
+                    right.slug,
+                    ...((await loadComparePeerSlugs(kv, left.slug)) ?? []),
+                    ...((await loadComparePeerSlugs(kv, right.slug)) ?? []),
+                  ]),
+                ];
+                const fromKv = await loadCompareListingsBySlug(kv, peerSlugs);
+                if (fromKv && fromKv.length >= 2) {
+                  const bySlug = new Map(fromKv.map((l) => [l.slug, l]));
+                  bySlug.set(left.slug, left);
+                  bySlug.set(right.slug, right);
+                  pool = [...bySlug.values()];
+                } else {
+                  pool = await listPublishedBySlugs(db, peerSlugs);
+                }
+              } else {
+                pool = await getPublishedCatalogue(db);
+                if (!isAllowedComparePair(left, right, pool)) {
+                  timing.end('db');
+                  return '';
+                }
+              }
+              timing.end('db');
+              timing.mark('render');
+              const htmlBody = renderComparePage(pub, left, right, pool);
+              timing.end('render');
+              return htmlBody;
+            },
+            EDGE_HTML_TTL_SECONDS,
           );
-          // Disallowed pairs 404 without loading the catalogue when the KV index is warm.
-          if (allowedKv === false) {
+          if (!cached.body) {
             const res = page(renderNotFound(pub, path), 404);
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
-          const left = await getBySlug(sql!, compareSlugs.a);
-          const right = await getBySlug(sql!, compareSlugs.b);
-          if (
-            !left ||
-            !right ||
-            left.status !== 'published' ||
-            right.status !== 'published'
-          ) {
-            const res = page(renderNotFound(pub, path), 404);
-            await logRequest(env, req, path, 404, 'ssr');
-            return secure(res);
-          }
-          let pool: Awaited<ReturnType<typeof getPublishedCatalogue>>;
-          if (allowedKv === true) {
-            const peerSlugs = [
-              ...new Set<string>([
-                left.slug,
-                right.slug,
-                ...((await loadComparePeerSlugs(kv, left.slug)) ?? []),
-                ...((await loadComparePeerSlugs(kv, right.slug)) ?? []),
-              ]),
-            ];
-            const fromKv = await loadCompareListingsBySlug(kv, peerSlugs);
-            if (fromKv && fromKv.length >= 2) {
-              const bySlug = new Map(fromKv.map((l) => [l.slug, l]));
-              bySlug.set(left.slug, left);
-              bySlug.set(right.slug, right);
-              pool = [...bySlug.values()];
-            } else {
-              pool = await listPublishedBySlugs(sql!, peerSlugs);
-            }
-          } else {
-            pool = await getPublishedCatalogue(sql!);
-            if (!isAllowedComparePair(left, right, pool)) {
-              const res = page(renderNotFound(pub, path), 404);
-              await logRequest(env, req, path, 404, 'ssr');
-              return secure(res);
-            }
-          }
-          const body = renderComparePage(pub, left, right, pool);
-          const res = page(body, 200, 120);
+          timing.setCache(cached.cacheStatus === 'HIT' ? 'hit' : 'miss');
+          const res = new Response(injectAnalytics(cached.body, env), {
+            status: 200,
+            headers: ssrEdgeCacheHeaders(cached.cacheStatus, {
+              serverTiming: timing.header(),
+            }),
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
 
         const permTag = !isSeoTwinPath ? parsePermissionTagPath(path) : null;
         if (permTag) {
+          const cache = edgeCache();
           const kv = asCacheKv(env.AISKIMO_CACHE);
           if (permTag.page === 1) {
-            const cached = await loadScaleHubHtml(kv, path);
-            if (cached) {
-              const res = page(cached, 200, 300);
+            const cached = await getCachedSsrPage(
+              cache,
+              `page:url:${path}`,
+              async () => (await loadScaleHubHtml(kv, path)) || '',
+              EDGE_HTML_TTL_SECONDS,
+            );
+            if (cached.body) {
+              const res = new Response(injectAnalytics(cached.body, env), {
+                status: 200,
+                headers: ssrEdgeCacheHeaders(cached.cacheStatus),
+              });
               await logRequest(env, req, path, 200, 'ssr');
               return secure(res);
             }
           }
-          const pool = await getPublishedCatalogue(sql!);
+          const pool = await getPublishedCatalogue(requireSql());
           const matched = listingsForPermissionTag(pool, permTag.tag).length;
           if (matched > 0 && !isPageInRange(permTag.page, matched, DIRECTORY_PAGE_SIZE)) {
             const res = page(renderNotFound(pub, path), 404);
@@ -2075,7 +2157,25 @@ export default {
             page: permTag.page,
             pageSize: DIRECTORY_PAGE_SIZE,
           });
-          const res = page(body, 200, 300);
+          if (permTag.page === 1 && cache) {
+            try {
+              await cache.put(
+                mosaicCacheRequest(`page:url:${path}`),
+                new Response(body, {
+                  headers: {
+                    'content-type': 'text/html; charset=utf-8',
+                    'cache-control': `public, max-age=${EDGE_HTML_TTL_SECONDS}`,
+                  },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+          }
+          const res = new Response(injectAnalytics(body, env), {
+            status: 200,
+            headers: ssrEdgeCacheHeaders('MISS'),
+          });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }
@@ -2087,16 +2187,25 @@ export default {
             await logRequest(env, req, path, 404, 'ssr');
             return secure(res);
           }
+          const cache = edgeCache();
           const kv = asCacheKv(env.AISKIMO_CACHE);
           if (catPerm.page === 1) {
-            const cached = await loadScaleHubHtml(kv, path);
-            if (cached) {
-              const res = page(cached, 200, 300);
+            const cached = await getCachedSsrPage(
+              cache,
+              `page:url:${path}`,
+              async () => (await loadScaleHubHtml(kv, path)) || '',
+              EDGE_HTML_TTL_SECONDS,
+            );
+            if (cached.body) {
+              const res = new Response(injectAnalytics(cached.body, env), {
+                status: 200,
+                headers: ssrEdgeCacheHeaders(cached.cacheStatus),
+              });
               await logRequest(env, req, path, 200, 'ssr');
               return secure(res);
             }
           }
-          const wide = await getPublishedCatalogue(sql!);
+          const wide = await getPublishedCatalogue(requireSql());
           const matched = listingsWithPermissionEvidence(wide).filter((l) =>
             l.categories.includes(catPerm.category),
           ).length;
@@ -2109,55 +2218,14 @@ export default {
             page: catPerm.page,
             pageSize: DIRECTORY_PAGE_SIZE,
           });
-          const res = page(body, 200, 300);
-          await logRequest(env, req, path, 200, 'ssr');
-          return secure(res);
-        }
-
-        const altMatch = !isSeoTwinPath ? path.match(/^\/alternatives\/([^/]+)$/) : null;
-        if (altMatch) {
-          const slug = decodeURIComponent(altMatch[1]);
-          const cache = edgeCache();
-          const cacheKey = `page:alts:${slug}:${mosaicCacheBucket()}`;
-          if (cache) {
-            try {
-              const hit = await cache.match(mosaicCacheRequest(cacheKey));
-              if (hit) {
-                const body = await hit.text();
-                if (body) {
-                  const noindex = /name="robots" content="noindex/i.test(body);
-                  const res = new Response(injectAnalytics(body, env), {
-                    status: 200,
-                    headers: {
-                      ...ssrCacheHeaders('HIT', 120),
-                      ...(noindex ? { 'X-Robots-Tag': 'noindex, follow' } : {}),
-                    },
-                  });
-                  await logRequest(env, req, path, 200, 'ssr');
-                  return secure(res);
-                }
-              }
-            } catch {
-              /* fall through */
-            }
-          }
-          const listing = await getBySlug(sql!, slug);
-          if (!listing || listing.status !== 'published') {
-            const res = page(renderNotFound(pub, path), 404);
-            await logRequest(env, req, path, 404, 'ssr');
-            return secure(res);
-          }
-          const pool = await altsPeerPoolForListing(env, sql!, listing);
-          const noindex = !isAlternativesIndexable(listing, pool);
-          const body = renderAlternatives(pub, listing, pool, { noindex });
-          if (cache) {
+          if (catPerm.page === 1 && cache) {
             try {
               await cache.put(
-                mosaicCacheRequest(cacheKey),
+                mosaicCacheRequest(`page:url:${path}`),
                 new Response(body, {
                   headers: {
                     'content-type': 'text/html; charset=utf-8',
-                    'cache-control': `public, max-age=${SSR_CACHE_TTL_SECONDS}`,
+                    'cache-control': `public, max-age=${EDGE_HTML_TTL_SECONDS}`,
                   },
                 }),
               );
@@ -2167,10 +2235,40 @@ export default {
           }
           const res = new Response(injectAnalytics(body, env), {
             status: 200,
-            headers: {
-              ...ssrCacheHeaders('MISS', 120),
-              ...(noindex ? { 'X-Robots-Tag': 'noindex, follow' } : {}),
+            headers: ssrEdgeCacheHeaders('MISS'),
+          });
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+
+        const altMatch = !isSeoTwinPath ? path.match(/^\/alternatives\/([^/]+)$/) : null;
+        if (altMatch) {
+          const slug = decodeURIComponent(altMatch[1]);
+          const cache = edgeCache();
+          let noindex = false;
+          const cached = await getCachedSsrPage(
+            cache,
+            `page:url:${path}`,
+            async () => {
+              const listing = await getBySlug(requireSql(), slug);
+              if (!listing || listing.status !== 'published') return '';
+              const pool = await altsPeerPoolForListing(env, requireSql(), listing);
+              noindex = !isAlternativesIndexable(listing, pool);
+              return renderAlternatives(pub, listing, pool, { noindex });
             },
+            EDGE_HTML_TTL_SECONDS,
+          );
+          if (!cached.body) {
+            const res = page(renderNotFound(pub, path), 404);
+            await logRequest(env, req, path, 404, 'ssr');
+            return secure(res);
+          }
+          if (cached.cacheStatus === 'HIT') {
+            noindex = /name="robots" content="noindex/i.test(cached.body);
+          }
+          const res = new Response(injectAnalytics(cached.body, env), {
+            status: 200,
+            headers: ssrEdgeCacheHeaders(cached.cacheStatus, { noindex }),
           });
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);

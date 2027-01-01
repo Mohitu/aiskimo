@@ -38,7 +38,9 @@ import { listIndexableGaugeDayKeys } from './threatGauge';
  * Does not touch sitemap:v1:*, alts:v1:*, lists:v1:*, or seo:v1:* that production reads.
  *
  * Keys written:
- * - compare:v1:index  (includes slim listings for is-safe / compare peers)
+ * - compare:v1:index  (light pairs + byListing; no listing bodies)
+ * - compare:v1:listing:<slug>  (subject + peer bodies for is-safe)
+ * - compare:v1:pair:<a>-vs-<b>  (both sides + related peers for compare)
  * - text:v1:home:html
  * - text:v1:llms.txt
  * - text:v1:llms-full:<page>  (one key per llms-full page)
@@ -46,6 +48,8 @@ import { listIndexableGaugeDayKeys } from './threatGauge';
  */
 export const REQUEST_SPEED_CACHE_KEYS = {
   compareIndex: COMPARE_KV_INDEX,
+  compareListingPrefix: 'compare:v1:listing:',
+  comparePairPrefix: 'compare:v1:pair:',
   homeHtml: HOME_KV_HTML,
   llmsTxt: LLMS_KV_TXT,
   llmsFullPrefix: LLMS_FULL_KV_PREFIX,
@@ -129,7 +133,10 @@ export async function rebuildSeoCaches(
   );
   const alts = await buildAndStoreAltsCandidateIndex(kv, listings, opened.gate);
   const lists = await buildAndStoreOrderedListIds(kv, listings, opened.gate);
-  const compare = await buildAndStoreComparePairsIndex(kv, listings, opened.gate);
+  // Index-only under the SEO write gate (shards would blow Free-plan KV puts).
+  const compare = await buildAndStoreComparePairsIndex(kv, listings, opened.gate, {
+    shards: false,
+  });
   const text = await buildAndStoreTextPages(kv, origin, listings, opened.gate);
   const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings, opened.gate);
   const fin = await opened.finalize({
@@ -158,13 +165,14 @@ export async function rebuildSeoCaches(
 export type RequestSpeedCacheWriteResult = {
   keys: string[];
   comparePairs: number;
+  compareListings: number;
   llmsFullPages: number;
   scaleHubPaths: number;
   puts: number;
 };
 
 /**
- * Preview / timing helper: write only compare + home/llms + scale-hub caches.
+ * Preview / timing helper: write compare shards + home/llms + scale-hub caches.
  * Never opens the SEO write gate and never puts sitemap/alts/lists/seo meta.
  */
 export async function writeRequestSpeedCachesOnly(
@@ -172,13 +180,16 @@ export async function writeRequestSpeedCachesOnly(
   origin: string,
   listings: Listing[],
 ): Promise<RequestSpeedCacheWriteResult> {
-  const compare = await buildAndStoreComparePairsIndex(kv, listings);
+  const compare = await buildAndStoreComparePairsIndex(kv, listings, undefined, {
+    shards: true,
+  });
   const text = await buildAndStoreTextPages(kv, origin, listings);
   const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings);
   const keys = [...compare.keys, ...text.keys, ...scaleHubs.keys];
   return {
     keys,
     comparePairs: compare.pairs,
+    compareListings: compare.listings,
     llmsFullPages: text.llmsFullPages,
     scaleHubPaths: scaleHubs.paths,
     puts: compare.puts + text.puts + scaleHubs.puts,

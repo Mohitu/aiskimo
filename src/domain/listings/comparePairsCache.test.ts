@@ -7,9 +7,14 @@ import {
   buildAndStoreComparePairsIndex,
   buildComparePairsIndex,
   clearComparePairsMemo,
+  compareListingKvKey,
+  comparePairKvKey,
   isAllowedComparePairFromKv,
+  loadCompareListingShard,
   loadCompareListingsBySlug,
+  loadComparePairShard,
   loadComparePeerSlugs,
+  slimListingForCompare,
 } from './comparePairsCache';
 import { buildComparePairs, comparePairKey, isAllowedComparePair } from './scalePages';
 
@@ -52,7 +57,7 @@ function scored(
         pillar: 'security',
         status: 'pass',
         summary: 'HTTPS ok',
-        evidence: {},
+        evidence: { bulky: 'x'.repeat(5000) },
         points: 10,
         maxPoints: 10,
         scoringNote: 'pass',
@@ -85,7 +90,7 @@ function scored(
 }
 
 describe('comparePairsCache', () => {
-  it('stores the same allowed pairs the live helper would accept', async () => {
+  it('stores light index plus pair/listing shards for zero-DB reads', async () => {
     clearComparePairsMemo();
     const a = listing('alpha', scored('strong', 88, 'pass'));
     const b = listing('beta', scored('good', 70, 'warn'));
@@ -94,20 +99,40 @@ describe('comparePairsCache', () => {
     expect(live.length).toBeGreaterThan(0);
     const index = buildComparePairsIndex(pool);
     expect(index.pairs.length).toBe(live.length);
+    expect(index.listings).toBeUndefined();
     for (const pair of live) {
       expect(index.pairs).toContain(comparePairKey(pair.a, pair.b));
     }
     const kv = createMemoryCacheKv();
-    await buildAndStoreComparePairsIndex(kv, pool);
+    const stored = await buildAndStoreComparePairsIndex(kv, pool, undefined, { shards: true });
+    expect(stored.pairs).toBe(live.length);
+    expect(stored.listings).toBeGreaterThan(0);
     expect(await isAllowedComparePairFromKv(kv, 'alpha', 'beta')).toBe(true);
     expect(isAllowedComparePair(a, b, pool)).toBe(true);
     expect(await isAllowedComparePairFromKv(kv, 'alpha', 'missing-tool')).toBe(false);
+
+    const pair = await loadComparePairShard(kv, 'alpha', 'beta');
+    expect(pair?.a.slug).toBe('alpha');
+    expect(pair?.b.slug).toBe('beta');
+    expect(pair?.a.trust?.checks?.some((c) => c.id === 'permissions')).toBe(true);
+    expect(await kv.get(comparePairKvKey('alpha', 'beta'))).toBeTruthy();
+
+    const shard = await loadCompareListingShard(kv, 'alpha');
+    expect(shard?.listing.slug).toBe('alpha');
+    expect(shard?.peers.some((p) => p.slug === 'beta')).toBe(true);
+    expect(await kv.get(compareListingKvKey('alpha'))).toBeTruthy();
+
     const peers = await loadComparePeerSlugs(kv, 'alpha');
     expect(peers).toContain('beta');
-    expect(index.listings.alpha?.slug).toBe('alpha');
-    expect(index.listings.beta?.slug).toBe('beta');
     const hydrated = await loadCompareListingsBySlug(kv, ['alpha', 'beta', 'missing']);
     expect(hydrated?.map((l) => l.slug).sort()).toEqual(['alpha', 'beta']);
+  });
+
+  it('keeps check summaries but drops bulky evidence in compare slim bodies', () => {
+    const row = slimListingForCompare(listing('alpha', scored('strong', 88, 'pass')));
+    const check = row.trust?.checks?.find((c) => c.id === 'transport_security');
+    expect(check?.summary).toBe('HTTPS ok');
+    expect(check?.evidence?.bulky).toBeUndefined();
   });
 
   it('answers disallowed pairs without needing listing bodies', async () => {
@@ -117,7 +142,21 @@ describe('comparePairsCache', () => {
       listing('beta', scored('good', 70, 'warn')),
     ];
     const kv = createMemoryCacheKv();
-    await buildAndStoreComparePairsIndex(kv, pool);
+    await buildAndStoreComparePairsIndex(kv, pool, undefined, { shards: true });
     expect(await isAllowedComparePairFromKv(kv, 'nope-a', 'nope-b')).toBe(false);
+    expect(await loadComparePairShard(kv, 'nope-a', 'nope-b')).toBeNull();
+  });
+
+  it('index-only store skips shards when shards:false', async () => {
+    clearComparePairsMemo();
+    const pool = [
+      listing('alpha', scored('strong', 88, 'pass')),
+      listing('beta', scored('good', 70, 'warn')),
+    ];
+    const kv = createMemoryCacheKv();
+    const stored = await buildAndStoreComparePairsIndex(kv, pool, undefined, { shards: false });
+    expect(stored.keys).toEqual(['compare:v1:index']);
+    expect(await loadComparePairShard(kv, 'alpha', 'beta')).toBeNull();
+    expect(await isAllowedComparePairFromKv(kv, 'alpha', 'beta')).toBe(true);
   });
 });
