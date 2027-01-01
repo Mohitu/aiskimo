@@ -127,8 +127,9 @@ describe('SSR pages (existing Aiskimo look)', () => {
     expect(html).toContain('/server.json');
     expect(html).toContain('aiskimo.com/api/mcp');
     expect(html).not.toContain('npx -y aiskimo-mcp');
-    expect(html).toContain('Listed on:');
-    expect(html).toContain('fazier.com');
+    // v5 design footer: Directory → /search; no Listed-on strip.
+    expect(html).toContain('href="/search">Directory</a>');
+    expect(html).not.toContain('Listed on:');
   });
 
   it('archive detail renders payload content and correct post API link', () => {
