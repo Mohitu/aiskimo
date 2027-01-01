@@ -9,6 +9,12 @@
  *
  * Preview policy: do not write remote KV unless explicitly enabled
  * (AISKIMO_VISITS_KV_WRITE=1). Reads still merge any seeded rollup.
+ *
+ * There is no Cloudflare Analytics GraphQL / zone-history seed path in this
+ * repo. Until a rollup exists in KV (or memory after the first flush with
+ * writes enabled), GET /api/trust/visits stays empty and the homepage keeps
+ * the Sample data label. With AISKIMO_VISITS_KV_WRITE on, counts appear in
+ * the API after one successful flushVisitsIfNeeded.
  */
 
 import {

@@ -31,11 +31,11 @@ import { asCacheKv } from '../../src/domain/listings/cacheKv';
 import {
   EDGE_HTML_TTL_SECONDS,
   getCachedSsrPage,
-  mosaicCacheBucket,
   mosaicCacheRequest,
   SSR_CACHE_TTL_SECONDS,
   ssrCacheHeaders,
   ssrEdgeCacheHeaders,
+  ssrPageCacheKey,
 } from '../../src/domain/listings/mosaicCache';
 import {
   loadPeerPoolForListing,
@@ -256,6 +256,10 @@ export interface Env {
   AISKIMO_VISITS_KV_WRITE?: string;
   /** Preview-only: fill invented sample sponsors on `/` (never default). */
   AISKIMO_SPONSORS_SAMPLE?: string;
+  /** Optional deploy/build id appended to SSR Cache API keys (preview/production uploads). */
+  AISKIMO_DEPLOY_ID?: string;
+  /** Cloudflare Workers version metadata binding when configured in wrangler. */
+  CF_VERSION_METADATA?: { id?: string; tag?: string };
   /** Optional GitHub token for authenticated advisories / repo API (5k req/hr). */
   GITHUB_TOKEN?: string;
 }
@@ -276,6 +280,15 @@ function withSecurity(res: Response, requestHost: string): Response {
   if (robotsNoindexForHost(requestHost)) headers.set('X-Robots-Tag', 'noindex');
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
+
+function ssrDeployId(env: Env): string | null {
+  const fromEnv = env.AISKIMO_DEPLOY_ID?.trim();
+  if (fromEnv) return fromEnv;
+  const meta = env.CF_VERSION_METADATA;
+  const id = meta?.id?.trim() || meta?.tag?.trim();
+  return id || null;
+}
+
 
 function relativeRedirect(location: string, status: 301 | 308): Response {
   return new Response(null, { status, headers: { Location: location } });
@@ -959,7 +972,7 @@ export default {
 
       if (path === '/api/trust/suggest.json' && method === 'GET') {
         const cache = edgeCache();
-        const cacheKey = `api:suggest:v2:${mosaicCacheBucket()}`;
+        const cacheKey = ssrPageCacheKey(['api', 'suggest', 'v2'], { deployId: ssrDeployId(env) });
         const cached = await getCachedSsrPage(
           cache,
           cacheKey,
@@ -1585,7 +1598,7 @@ export default {
           // Prefer cron-built KV HTML, then edge cache, then Postgres.
           const cached = await getCachedSsrPage(
             cache,
-            `page:home:${mosaicCacheBucket()}`,
+            ssrPageCacheKey(['page', 'home'], { deployId: ssrDeployId(env) }),
             async () => {
               const fromKv = await loadHomeHtml(asCacheKv(env.AISKIMO_CACHE));
               if (fromKv) return fromKv;
@@ -1639,7 +1652,7 @@ export default {
             return secure(res);
           }
           const cache = edgeCache();
-          const cacheKey = `page:use:${rawTag}:${pageNum}:${mosaicCacheBucket()}`;
+          const cacheKey = ssrPageCacheKey(['page', 'use', rawTag, pageNum], { deployId: ssrDeployId(env) });
           if (cache) {
             try {
               const hit = await cache.match(mosaicCacheRequest(cacheKey));
@@ -1734,7 +1747,7 @@ export default {
             return secure(res);
           }
           const cache = edgeCache();
-          const cacheKey = `page:dir:${pageNum}:${mosaicCacheBucket()}`;
+          const cacheKey = ssrPageCacheKey(['page', 'dir', pageNum], { deployId: ssrDeployId(env) });
           // Cache lookup BEFORE connecting to Postgres so HIT skips the DB entirely.
           if (cache) {
             try {
@@ -1972,8 +1985,8 @@ export default {
           const wantFragment = url.searchParams.get('fragment') === '1';
           const cache = edgeCache();
           const cacheKey = wantFragment
-            ? `page:safety-frag:${slug}:${mosaicCacheBucket()}`
-            : `page:safety:${slug}:${mosaicCacheBucket()}`;
+            ? ssrPageCacheKey(['page', 'safety-frag', slug], { deployId: ssrDeployId(env) })
+            : ssrPageCacheKey(['page', 'safety', slug], { deployId: ssrDeployId(env) });
           if (cache) {
             try {
               const hit = await cache.match(mosaicCacheRequest(cacheKey));
@@ -2047,7 +2060,7 @@ export default {
           timing.end('kv');
           const cached = await getCachedSsrPage(
             cache,
-            `page:url:${path}:g:${gen}`,
+            ssrPageCacheKey(['page', 'url', path, 'g', gen], { deployId: ssrDeployId(env) }),
             async () => {
               timing.mark('kv');
               const loaded = await loadCompareListingShardDetailed(kv, isSafeSlug);
@@ -2130,7 +2143,7 @@ export default {
           timing.end('kv');
           const cached = await getCachedSsrPage(
             cache,
-            `page:url:${path}:g:${gen}`,
+            ssrPageCacheKey(['page', 'url', path, 'g', gen], { deployId: ssrDeployId(env) }),
             async () => {
               timing.mark('kv');
               const loaded = await loadComparePairShardDetailed(kv, compareSlugs.a, compareSlugs.b);
@@ -2224,7 +2237,7 @@ export default {
           if (permTag.page === 1) {
             const cached = await getCachedSsrPage(
               cache,
-              `page:url:${path}`,
+              ssrPageCacheKey(['page', 'url', path], { deployId: ssrDeployId(env) }),
               async () => (await loadScaleHubHtml(kv, path)) || '',
               EDGE_HTML_TTL_SECONDS,
             );
@@ -2251,7 +2264,7 @@ export default {
           if (permTag.page === 1 && cache) {
             try {
               await cache.put(
-                mosaicCacheRequest(`page:url:${path}`),
+                mosaicCacheRequest(ssrPageCacheKey(['page', 'url', path], { deployId: ssrDeployId(env) })),
                 new Response(body, {
                   headers: {
                     'content-type': 'text/html; charset=utf-8',
@@ -2283,7 +2296,7 @@ export default {
           if (catPerm.page === 1) {
             const cached = await getCachedSsrPage(
               cache,
-              `page:url:${path}`,
+              ssrPageCacheKey(['page', 'url', path], { deployId: ssrDeployId(env) }),
               async () => (await loadScaleHubHtml(kv, path)) || '',
               EDGE_HTML_TTL_SECONDS,
             );
@@ -2312,7 +2325,7 @@ export default {
           if (catPerm.page === 1 && cache) {
             try {
               await cache.put(
-                mosaicCacheRequest(`page:url:${path}`),
+                mosaicCacheRequest(ssrPageCacheKey(['page', 'url', path], { deployId: ssrDeployId(env) })),
                 new Response(body, {
                   headers: {
                     'content-type': 'text/html; charset=utf-8',
@@ -2339,7 +2352,7 @@ export default {
           let noindex = false;
           const cached = await getCachedSsrPage(
             cache,
-            `page:url:${path}`,
+            ssrPageCacheKey(['page', 'url', path], { deployId: ssrDeployId(env) }),
             async () => {
               const listing = await getBySlug(requireSql(), slug);
               if (!listing || listing.status !== 'published') return '';
@@ -2382,7 +2395,7 @@ export default {
             return secure(res);
           }
           const cache = edgeCache();
-          const cacheKey = `page:cat:${category}:${pageNum}:${mosaicCacheBucket()}`;
+          const cacheKey = ssrPageCacheKey(['page', 'cat', category, pageNum], { deployId: ssrDeployId(env) });
           if (cache) {
             try {
               const hit = await cache.match(mosaicCacheRequest(cacheKey));
@@ -2470,7 +2483,7 @@ export default {
           }
           const toolKey = tool.trim().toLowerCase();
           const cache = edgeCache();
-          const cacheKey = `page:bw:${toolKey}:${pageNum}:${mosaicCacheBucket()}`;
+          const cacheKey = ssrPageCacheKey(['page', 'bw', toolKey, pageNum], { deployId: ssrDeployId(env) });
           if (cache) {
             try {
               const hit = await cache.match(mosaicCacheRequest(cacheKey));

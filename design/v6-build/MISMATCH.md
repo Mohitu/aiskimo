@@ -13,7 +13,7 @@ Captured 2027-01-01T01:26:59.676Z from SSR fixtures (v6 handoff tools/listings) 
 - **/advertise** and **/pricing** are not designed yet. /advertise is a temporary page using the submit layout; **/pricing is omitted** (no link).
 - Invented handoff sponsors are never on the default homepage (empty slots only). Sample-filled shots are preview-only.
 - No tool has a deep review yet, so every pop-up shows the Maker package line (not “Unlock for 1 credit”).
-- CF Analytics / human visit history not seeded here → Sample data label on Live AI stats; no remote KV writes (`AISKIMO_VISITS_KV_WRITE` off).
+- CF Analytics / human visit history not seeded here → Sample data label on Live AI stats; no remote KV writes (`AISKIMO_VISITS_KV_WRITE` off). There is no Cloudflare zone-history seed path in the repo; with writes enabled, counts appear after one `flushVisitsIfNeeded`.
 - Self-hosted Geist instead of Google Fonts.
 - Use-case/search catalogues are fixture pools, not live production order/counts.
 - Homepage featured order follows Trust Score of the capture fixtures, so the sample ranks in the handoff (Botpress at #1) are not frozen.

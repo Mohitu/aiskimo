@@ -6,6 +6,7 @@
 import type { Listing } from './types';
 import type { CacheKv } from './cacheKv';
 import type { KvWriteGate } from './kvWriteGate';
+import { SSR_DESIGN_CACHE_VERSION } from './mosaicCache';
 import { renderHome } from '@/ssr/pages';
 import {
   LLMS_FULL_PAGE_SIZE,
@@ -16,7 +17,8 @@ import {
 import { isListingIndexable } from './seoIndexability';
 import { sortByTrustScore } from './mosaic';
 
-export const TEXT_KV_PREFIX = 'text:v1:';
+/** Includes design version so a new homepage never reads a previous deploy's KV HTML. */
+export const TEXT_KV_PREFIX = `text:${SSR_DESIGN_CACHE_VERSION}:`;
 export const HOME_KV_HTML = `${TEXT_KV_PREFIX}home:html`;
 export const LLMS_KV_TXT = `${TEXT_KV_PREFIX}llms.txt`;
 export const LLMS_FULL_KV_PREFIX = `${TEXT_KV_PREFIX}llms-full:`;

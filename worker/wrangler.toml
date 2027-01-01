@@ -91,10 +91,15 @@ binding = "AISKIMO_CACHE"
 id = "e63e8f8ddc504976a681f47e97b15abb"
 preview_id = "c7d45dfdfc3d4bc184afd218b0ffc936"
 
+# Unique id per Worker upload; folded into SSR Cache API keys with the design version.
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
 [vars]
 PUBLIC_ORIGIN = "https://aiskimo.com"
 # Preview default: leave unset so visits counters stay memory-only (no remote KV puts).
 # AISKIMO_VISITS_KV_WRITE = "1"
+# Optional override when version_metadata is unavailable: AISKIMO_DEPLOY_ID = "preview-1"
 # Raise in steps without a code change (clamped 1..500; default 10 when unset).
 # SCHEDULED_RESCAN_LIMIT = "10"
 # Optional until agent API moves off Firebase:

@@ -153,7 +153,7 @@
     const el=(t,a,p)=>{ const e=document.createElementNS(NS,t); for(const k in a) e.setAttribute(k,a[k]); p&&p.append(e); return e; };
     // huge number: each digit rolls
     const od=$('[data-od]'), strip=()=>{ const s=document.createElement('span'), i=document.createElement('span'); for(let d=0;d<10;d++){ const b=document.createElement('b'); b.textContent=d; i.append(b); } s.append(i); return s; };
-    const roll=n=>{ const t=f(n), sh=t.replace(/d/g,'0'), fresh=sh!==shape, ds=t.replace(/D/g,'');
+    const roll=n=>{ const t=f(n), sh=t.replace(/\d/g,'0'), fresh=sh!==shape, ds=t.replace(/\D/g,'');
       if(fresh){ shape=sh; od.textContent=''; od.classList.remove('live'); for(const c of t){ if(c===','){ const e=document.createElement('em'); e.textContent=','; od.append(e); } else od.append(strip()); } od.style.setProperty('--len',Math.max(4,ds.length+(t.split(',').length-1)*.42).toFixed(2)); }
       const set=()=>[...od.querySelectorAll(':scope>span>span')].forEach((e,i)=>{ e.style.transitionDelay=fresh?i*70+'ms':'0ms'; e.style.transform='translateY(-'+ds[i]+'em)'; });
       if(fresh&&!calm){ od.offsetHeight; requestAnimationFrame(()=>requestAnimationFrame(set)); setTimeout(()=>od.classList.add('live'),2700); } else set(); $('[data-total]').textContent=t; };

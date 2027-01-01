@@ -77,6 +77,20 @@ describe('visits store', () => {
     expect(kv.store.has('visits:v1:rollup')).toBe(true);
   });
 
+  it('surfaces counts from KV after a single write-enabled flush', async () => {
+    const kv = memKv();
+    expect(bufferVisit('/api/mcp', 'ClaudeBot')).toBe(true);
+    expect(bufferVisit('/llms.txt', 'GPTBot')).toBe(true);
+    expect(bufferVisit('/', 'Mozilla/5.0 Chrome')).toBe(true); // human: not in total
+    expect(await flushVisitsIfNeeded(kv, { AISKIMO_VISITS_KV_WRITE: '1' }, { force: true })).toBe(
+      true,
+    );
+    resetVisitsBufferForTests();
+    const payload = await readVisitsPayload(kv);
+    expect(payload.total).toBe(2);
+    expect(payload.hours.some((n) => n > 0)).toBe(true);
+  });
+
   it('builds a client-valid payload once days exist', async () => {
     bufferVisit('/llms.txt', 'OAI-SearchBot');
     bufferVisit('/', 'Claude-User');

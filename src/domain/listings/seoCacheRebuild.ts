@@ -42,10 +42,10 @@ import { listIndexableGaugeDayKeys } from './threatGauge';
  * - compare:v2:index  (pairs + byListing + catalogue generation; no listing bodies)
  * - compare:v2:listing-b:<0-31>  (is-safe shards, hash buckets)
  * - compare:v2:pair-b:<0-31>  (compare shards, hash buckets)
- * - text:v1:home:html
- * - text:v1:llms.txt
- * - text:v1:llms-full:<page>  (one key per llms-full page)
- * - text:v1:scale-hubs:html  (category permissions + permission tag page 1)
+ * - text:<designVersion>:home:html
+ * - text:<designVersion>:llms.txt
+ * - text:<designVersion>:llms-full:<page>  (one key per llms-full page)
+ * - text:<designVersion>:scale-hubs:html  (category permissions + permission tag page 1)
  */
 export const REQUEST_SPEED_CACHE_KEYS = {
   compareIndex: COMPARE_KV_INDEX,

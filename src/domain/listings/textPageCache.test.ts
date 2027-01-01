@@ -5,9 +5,11 @@ import { createMemoryCacheKv } from './cacheKv';
 import {
   buildAndStoreTextPages,
   clearTextPageMemo,
+  HOME_KV_HTML,
   loadHomeHtml,
   loadLlmsTxt,
 } from './textPageCache';
+import { SSR_DESIGN_CACHE_VERSION } from './mosaicCache';
 
 function listing(i: number): Listing {
   const slug = `tool-${i}`;
@@ -42,6 +44,8 @@ describe('textPageCache', () => {
     const pool = Array.from({ length: 5 }, (_, i) => listing(i + 1));
     const built = await buildAndStoreTextPages(kv, 'https://aiskimo.com', pool);
     expect(built.puts).toBeGreaterThan(0);
+    expect(HOME_KV_HTML).toBe(`text:${SSR_DESIGN_CACHE_VERSION}:home:html`);
+    expect(HOME_KV_HTML).toContain('text:v6:');
     const home = await loadHomeHtml(kv);
     expect(home).toContain('AIskimo');
     expect(home).toContain('Tool 1');

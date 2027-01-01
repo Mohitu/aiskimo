@@ -228,7 +228,7 @@ describe('SEO cache rebuild write budget (Round 10b)', () => {
     const again = await writeRequestSpeedCachesOnly(kv, 'https://aiskimo.com', listings);
     expect(again.puts).toBe(0);
     expect(result.compareListings).toBeGreaterThan(0);
-    expect(result.keys.every((k) => k.startsWith('compare:v2:') || k.startsWith('text:v1:'))).toBe(
+    expect(result.keys.every((k) => k.startsWith('compare:v2:') || k.startsWith('text:v6:'))).toBe(
       true,
     );
     expect(await kv.get(REQUEST_SPEED_CACHE_KEYS.compareIndex)).toBeTruthy();

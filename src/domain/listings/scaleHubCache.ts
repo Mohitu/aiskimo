@@ -16,8 +16,9 @@ import {
 } from './scalePages';
 import { renderCategoryPermissionsPage, renderPermissionTagPage } from '@/ssr/pages';
 import { DIRECTORY_PAGE_SIZE } from './pagination';
+import { SSR_DESIGN_CACHE_VERSION } from './mosaicCache';
 
-export const SCALE_HUB_KV_PREFIX = 'text:v1:';
+export const SCALE_HUB_KV_PREFIX = `text:${SSR_DESIGN_CACHE_VERSION}:`;
 export const SCALE_HUB_KV_HTML = `${SCALE_HUB_KV_PREFIX}scale-hubs:html`;
 
 const ISOLATE_TTL_MS = 5 * 60 * 1000;

@@ -3,6 +3,12 @@
  * Lookups happen *before* DB work so hits skip Postgres entirely.
  */
 
+/**
+ * Bump when SSR HTML, DESIGN_CSS, or served UI scripts change.
+ * Included in Cache API + text KV keys so a new deploy never serves old design HTML.
+ */
+export const SSR_DESIGN_CACHE_VERSION = 'v6';
+
 /** Edge Cache API TTL for SSR HTML (~10 minutes). */
 export const SSR_CACHE_TTL_SECONDS = 600;
 
@@ -22,6 +28,27 @@ export function mosaicCacheRequest(key: string): Request {
 /** Time-bucket so keys rotate with TTL without needing invalidation writes. */
 export function mosaicCacheBucket(nowMs = Date.now(), ttlSeconds = SSR_CACHE_TTL_SECONDS): number {
   return Math.floor(nowMs / (ttlSeconds * 1000));
+}
+
+/**
+ * Optional per-deploy id (Workers version metadata or AISKIMO_DEPLOY_ID).
+ * Combined with {@link SSR_DESIGN_CACHE_VERSION} so each upload gets a fresh key space.
+ */
+export function ssrDesignCacheToken(deployId?: string | null): string {
+  const id = (deployId || '').trim();
+  return id ? `${SSR_DESIGN_CACHE_VERSION}.${id}` : SSR_DESIGN_CACHE_VERSION;
+}
+
+/** Cache API / logical key for an SSR page: parts + design/deploy version + time bucket. */
+export function ssrPageCacheKey(
+  parts: Array<string | number>,
+  opts?: { nowMs?: number; deployId?: string | null; ttlSeconds?: number },
+): string {
+  return [
+    ...parts.map(String),
+    ssrDesignCacheToken(opts?.deployId),
+    String(mosaicCacheBucket(opts?.nowMs, opts?.ttlSeconds)),
+  ].join(':');
 }
 
 export const MOSAIC_CACHE_TTL_SECONDS = SSR_CACHE_TTL_SECONDS;
