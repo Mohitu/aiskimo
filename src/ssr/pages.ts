@@ -78,6 +78,7 @@ import {
   stripEmDashes,
   type NavActive,
 } from '@/ssr/layout';
+import { renderHomeTrafficMockBlock, TRAFFIC_COUNTER_MOCK_CSS } from '@/ssr/trafficCounterMock';
 import {
   coverageBarHtml,
   designEvidenceMapHtml,
@@ -746,6 +747,7 @@ export function renderHome(
       </div>
       ${mosaicHtml}
     </section>
+    ${renderHomeTrafficMockBlock()}
     <section class="band wrap" id="wall">
       <div class="sh">
         <div><h2>More from the directory</h2><p>Colour shows the type of tool. Deeper colour means a higher Trust Score. Select any tile for its evidence.</p></div>
@@ -770,6 +772,7 @@ export function renderHome(
     active: 'home',
     noindex: opts?.noindex,
     shell: 'home',
+    extraCss: TRAFFIC_COUNTER_MOCK_CSS,
     toolsBootstrap: toolsBootstrapScript(tools, { lazySlugs: toolsListings.map((l) => l.slug) }),
     jsonLd: [
       {
