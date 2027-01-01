@@ -12,6 +12,7 @@ import {
   submitListing,
 } from '@/db/listingsRepo';
 import type { Listing, ListingSubmission } from '@/domain/listings/types';
+import { listingUrlsMatch } from '@/domain/listings/importSources';
 import {
   MCP_PREFERRED_PROTOCOL_VERSION,
   MCP_REGISTRY_NAME,
@@ -124,15 +125,27 @@ function summarizeListing(l: Listing) {
   };
 }
 
+function findPublishedByInstallUrl(listings: Listing[], target: string): Listing | null {
+  return (
+    listings.find(
+      (l) =>
+        listingUrlsMatch(l.url, target) ||
+        listingUrlsMatch(l.githubUrl, target) ||
+        listingUrlsMatch(l.mcpEndpoint, target),
+    ) ?? null
+  );
+}
+
 export async function checkBeforeInstallVerdict(
   sql: Sql,
   opts: { url?: string; slug?: string },
 ): Promise<Record<string, unknown>> {
   const target = (opts.url || opts.slug || '').trim();
   let listing: Listing | null = null;
-  if (target.includes('://')) {
+  if (target.includes('://') || /^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(target)) {
+    // Full URL, bare domain, or host/path without scheme — normalised match.
     const all = await listPublished(sql, 5000);
-    listing = all.find((l) => l.url === target) ?? null;
+    listing = findPublishedByInstallUrl(all, target);
   } else if (target) {
     listing = await getBySlug(sql, target);
   }

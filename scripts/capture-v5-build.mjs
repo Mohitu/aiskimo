@@ -331,10 +331,18 @@ async function waitForChrome(page, isStats) {
   }
 }
 
+const only = process.env.CAPTURE_ONLY
+  ? new Set(process.env.CAPTURE_ONLY.split(',').map((s) => s.trim()).filter(Boolean))
+  : null;
 const context = await browser.newContext();
 for (const [name, path] of shotPages) {
+  if (only && !only.has(name)) continue;
   const page = await context.newPage();
   const isStats = name === 'live-ai-stats';
+  // Prefer settled final digits/charts; page.emulateMedia (not context).
+  if (isStats) {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+  }
   await page.goto(`${origin}${path}`, { waitUntil: 'networkidle' });
   for (const s of sizes) {
     await page.setViewportSize({ width: s.w, height: s.h });
@@ -387,7 +395,7 @@ Captured ${new Date().toISOString()} from SSR fixtures (handoff tools/listings) 
 - Status label rules and tool-type colours come from handoff CSS; Geist / Geist Mono self-hosted.
 - Submit posts to existing \`POST /api/trust/listings\` with field errors + success panel.
 - Search empty state for \`?q=invoice robot\`.
-- Live AI stats drop-in component (\`.st8\`) + \`GET /api/trust/visits\` (sample label until days exist); capture waits for digit roll + charts.
+- Live AI stats drop-in component (\`.st8\`) + \`GET /api/trust/visits\` (sample label until days exist); stats shots use \`page.emulateMedia({ reducedMotion: 'reduce' })\` so digits/charts are final (not mid-roll).
 - Homepage held (no Front Row / sponsor rows yet).
 
 ## Could not match / intentional differences

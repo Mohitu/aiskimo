@@ -1,6 +1,6 @@
 # v5 build mismatch report
 
-Captured 2027-01-01T01:02:19.038Z from SSR fixtures (handoff tools/listings) at full-page 1440 and 390.
+Captured 2027-01-01T01:04:44.035Z from SSR fixtures (handoff tools/listings) at full-page 1440 and 390.
 
 ## Matched
 - Header / footer structure and copy from handoff (logo + search + Submit / Connect; footer columns).
@@ -9,7 +9,7 @@ Captured 2027-01-01T01:02:19.038Z from SSR fixtures (handoff tools/listings) at 
 - Status label rules and tool-type colours come from handoff CSS; Geist / Geist Mono self-hosted.
 - Submit posts to existing `POST /api/trust/listings` with field errors + success panel.
 - Search empty state for `?q=invoice robot`.
-- Live AI stats drop-in component (`.st8`) + `GET /api/trust/visits` (sample label until days exist); capture waits for digit roll + charts.
+- Live AI stats drop-in component (`.st8`) + `GET /api/trust/visits` (sample label until days exist); stats shots use `page.emulateMedia({ reducedMotion: 'reduce' })` so digits/charts are final (not mid-roll).
 - Homepage held (no Front Row / sponsor rows yet).
 
 ## Could not match / intentional differences
