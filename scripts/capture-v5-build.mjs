@@ -3,7 +3,7 @@
  * Preview only — local static server, no deploy / remote KV.
  */
 import { chromium } from 'playwright';
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -166,7 +166,17 @@ const listingPool = (Array.isArray(listingsRaw) ? listingsRaw : listingsRaw.list
   .map(listingRowToListing);
 const searchPool = listingPool.length ? listingPool : pool;
 
-const origin = 'http://127.0.0.1:8793';
+const PORT = 8797;
+const origin = `http://127.0.0.1:${PORT}`;
+
+/** Absolute origin URLs break when the capture port changes; keep assets same-origin relative. */
+function relativize(html) {
+  return html
+    .replaceAll(`${origin}/`, '/')
+    .replaceAll(origin, '')
+    .replace(/https?:\/\/127\.0\.0\.1:\d+\//g, '/');
+}
+
 const pages = {
   safety: renderSafetyPage(origin, botpress, pool),
   'use-case': renderUseTag(origin, 'programming', listingPool.length ? listingPool : pool, {
@@ -196,8 +206,15 @@ const pages = {
 
 const htmlCache = {};
 for (const [k, html] of Object.entries(pages)) {
-  htmlCache[k] = html;
-  writeFileSync(resolve(outDir, `${k}.html`), html);
+  const body = relativize(html);
+  htmlCache[k] = body;
+  writeFileSync(resolve(outDir, `${k}.html`), body);
+  if (!body.includes('/aiskimo-logo.png')) {
+    throw new Error(`${k} missing relative logo path`);
+  }
+  if (/127\.0\.0\.1:\d+\/aiskimo-logo/.test(body)) {
+    throw new Error(`${k} still has absolute logo URL`);
+  }
 }
 
 const mime = {
@@ -233,7 +250,6 @@ const routes = {
   }),
 };
 
-const PORT = 8793;
 const server = createServer((req, res) => {
   const url = new URL(req.url || '/', origin);
   const key = url.pathname + (url.search || '');
@@ -248,6 +264,9 @@ const server = createServer((req, res) => {
   }
   let file = resolve(root, 'public', url.pathname.slice(1));
   if (url.pathname.startsWith('/fonts/')) file = resolve(root, 'public/fonts', url.pathname.slice(7));
+  if (url.pathname === '/aiskimo-logo.png' && !existsSync(file)) {
+    file = resolve(root, 'dist/aiskimo-logo.png');
+  }
   if (!existsSync(file)) {
     res.writeHead(404);
     res.end('missing ' + url.pathname);
@@ -285,17 +304,59 @@ const shotPages = [
   ['live-ai-stats', '/design/v5/live-ai-stats'],
 ];
 
+async function waitForChrome(page, isStats) {
+  await page.waitForFunction(() => {
+    const img = document.querySelector('.hdr .logo img, header .logo img, .logo img');
+    return img && img.complete && img.naturalWidth > 8;
+  }, null, { timeout: 15000 });
+  await page.evaluate('document.fonts.ready');
+  if (isStats) {
+    await page.waitForFunction(() => {
+      const od = document.querySelector('[data-od]');
+      const chart = document.querySelector('[data-chart] svg');
+      const spark = document.querySelector('[data-spark] svg');
+      const hours = document.querySelector('[data-hours] svg');
+      if (!od || !chart || !spark || !hours) return false;
+      const h = od.getBoundingClientRect().height;
+      return od.children.length > 0 && h > 40 && chart.querySelectorAll('path').length > 0;
+    }, null, { timeout: 20000 });
+    // Digit roll settles (~1.9s) and .od.live is applied at 2.7s.
+    await page.waitForFunction(() => {
+      const od = document.querySelector('[data-od]');
+      return od && (od.classList.contains('live') || od.getBoundingClientRect().height > 40);
+    }, null, { timeout: 10000 });
+    await page.waitForTimeout(400);
+  } else {
+    await page.waitForTimeout(500);
+  }
+}
+
 const context = await browser.newContext();
 for (const [name, path] of shotPages) {
   const page = await context.newPage();
+  const isStats = name === 'live-ai-stats';
   await page.goto(`${origin}${path}`, { waitUntil: 'networkidle' });
   for (const s of sizes) {
     await page.setViewportSize({ width: s.w, height: s.h });
-    await page.waitForTimeout(700);
-    await page.evaluate('document.fonts.ready');
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(200);
+    // Nudge layout so Live AI stats container queries + chart widths resolve.
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+    await waitForChrome(page, isStats);
+    const logoOk = await page.evaluate(() => {
+      const img = document.querySelector('.hdr .logo img, .logo img');
+      return !!(img && img.naturalWidth > 8);
+    });
+    if (!logoOk) throw new Error(`broken logo on ${name} @ ${s.name}`);
+    if (isStats) {
+      const ok = await page.evaluate(() => {
+        const od = document.querySelector('[data-od]');
+        const chart = document.querySelector('[data-chart] svg path');
+        return !!(od && od.children.length && od.getBoundingClientRect().height > 40 && chart);
+      });
+      if (!ok) throw new Error(`live AI stats not settled on ${s.name}`);
+    }
     const dest = resolve(outDir, `${name}-${s.name}.png`);
-    await page.screenshot({ path: dest, fullPage: false });
+    await page.screenshot({ path: dest, fullPage: true });
     console.log('wrote', dest);
   }
   await page.close();
@@ -304,11 +365,20 @@ for (const [name, path] of shotPages) {
 await browser.close();
 server.close();
 
+const storeDir = '/cursor/stores/self/design/v5-build';
+mkdirSync(storeDir, { recursive: true });
+for (const [name] of shotPages) {
+  for (const s of sizes) {
+    const file = `${name}-${s.name}.png`;
+    copyFileSync(resolve(outDir, file), resolve(storeDir, file));
+  }
+}
+
 writeFileSync(
   resolve(outDir, 'MISMATCH.md'),
   `# v5 build mismatch report
 
-Captured ${new Date().toISOString()} from SSR fixtures (handoff tools/listings) at 1440×900 and 390×844.
+Captured ${new Date().toISOString()} from SSR fixtures (handoff tools/listings) at full-page 1440 and 390.
 
 ## Matched
 - Header / footer structure and copy from handoff (logo + search + Submit / Connect; footer columns).
@@ -317,7 +387,7 @@ Captured ${new Date().toISOString()} from SSR fixtures (handoff tools/listings) 
 - Status label rules and tool-type colours come from handoff CSS; Geist / Geist Mono self-hosted.
 - Submit posts to existing \`POST /api/trust/listings\` with field errors + success panel.
 - Search empty state for \`?q=invoice robot\`.
-- Live AI stats drop-in component (\`.st8\`) + \`GET /api/trust/visits\` (sample label until days exist).
+- Live AI stats drop-in component (\`.st8\`) + \`GET /api/trust/visits\` (sample label until days exist); capture waits for digit roll + charts.
 - Homepage held (no Front Row / sponsor rows yet).
 
 ## Could not match / intentional differences
@@ -330,5 +400,6 @@ Captured ${new Date().toISOString()} from SSR fixtures (handoff tools/listings) 
 - Design Google Fonts import replaced with self-hosted OFL Geist files (required).
 `,
 );
+copyFileSync(resolve(outDir, 'MISMATCH.md'), resolve(storeDir, 'MISMATCH.md'));
 
-console.log('done', outDir);
+console.log('done', outDir, '→', storeDir);

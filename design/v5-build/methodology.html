@@ -6,20 +6,20 @@
   <title>How scoring works | AIskimo</title>
   <meta name="description" content="How AIskimo calculates Security Score and Trust Score. Weights, evidence, and what is not checked." />
   
-  <link rel="canonical" href="http://127.0.0.1:8793/methodology" />
+  <link rel="canonical" href="/methodology" />
   <meta property="og:site_name" content="AIskimo" />
   <meta property="og:title" content="How scoring works | AIskimo" />
   <meta property="og:description" content="How AIskimo calculates Security Score and Trust Score. Weights, evidence, and what is not checked." />
-  <meta property="og:url" content="http://127.0.0.1:8793/methodology" />
+  <meta property="og:url" content="/methodology" />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="http://127.0.0.1:8793/og-share.png" />
+  <meta property="og:image" content="/og-share.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="How scoring works | AIskimo" />
   <meta name="twitter:description" content="How AIskimo calculates Security Score and Trust Score. Weights, evidence, and what is not checked." />
-  <meta name="twitter:image" content="http://127.0.0.1:8793/og-share.png" />
-  <link rel="icon" type="image/png" href="http://127.0.0.1:8793/aiskimo-logo.png" />
+  <meta name="twitter:image" content="/og-share.png" />
+  <link rel="icon" type="image/png" href="/aiskimo-logo.png" />
   
   <link rel="preload" href="/fonts/geist-400.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/geist-600.woff2" as="font" type="font/woff2" crossorigin />
@@ -421,12 +421,12 @@ a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-inde
 .nf{padding:34px 0 10px}.n4{gap:14px;margin-bottom:38px}.dg{grid-template-columns:repeat(3,30px);grid-template-rows:repeat(5,30px);gap:4px}.dg i{border-radius:9px}.loose{width:30px;height:30px;border-radius:9px;bottom:-16px}.np .nf h1{font-size:40px;line-height:43px}.nl{grid-template-columns:minmax(0,1fr);gap:10px}.nl a{padding:16px 20px}}
 @media (prefers-reduced-motion:reduce){.pg *,.pg *::before,.pg *::after{animation:none!important;transition:none!important}}
 </style>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"http://127.0.0.1:8793/"},{"@type":"ListItem","position":2,"name":"Methodology","item":"http://127.0.0.1:8793/methodology"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"/"},{"@type":"ListItem","position":2,"name":"Methodology","item":"/methodology"}]}</script>
 </head>
 <body>
 <div class="pg np" id="top">
   <header class="hdr"><div class="wrap">
-    <a class="logo" href="/" aria-label="AIskimo home"><img src="http://127.0.0.1:8793/aiskimo-logo.png" alt="">AIskimo</a>
+    <a class="logo" href="/" aria-label="AIskimo home"><img src="/aiskimo-logo.png" alt="">AIskimo</a>
     <form class="hs" action="/search" method="get" role="search" data-typeahead data-header-search>
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path></svg><input type="search" name="q" placeholder="Search tools" aria-label="Search tools" autocomplete="off" />
     </form>
@@ -448,7 +448,7 @@ a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-inde
 <label class="rn"><span>Trust Score <b data-tv>88</b></span><input type="range" min="50" max="100" data-t></label><label class="rn"><span>Evidence coverage <b data-cv>80%</b></span><input type="range" min="0" max="100" data-c></label><label class="sw"><span>A check has failed</span><input type="checkbox" role="switch" data-x></label></section>
 <section class="wd2 lbl"><div class="wh"><h2>Checked in this order</h2></div><ol><li><span class="st high"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5.300 1.800H10.700L14.200 5.300V10.700L10.700 14.200H5.300L1.800 10.700V5.300Z"></path><path d="M5.800 5.800 10.200 10.200M10.200 5.800 5.800 10.200"></path></svg>High concern</span><span>Any check fails</span></li><li><span class="st limited"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="8" cy="8" r="6" stroke-dasharray="2.600 2.200"></circle><path d="M5.500 8H10.500"></path></svg>Limited evidence</span><span>Coverage under 60%</span></li><li><span class="st strong"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M8 1.5 13.5 3.6V7.6c0 3.3-2.3 5.7-5.5 6.9C4.8 13.300 2.500 10.900 2.500 7.600V3.600Z"></path><path d="M5.500 7.900 7.300 9.700 10.700 6.200"></path></svg>Strong</span><span>85 to 100</span></li><li><span class="st good"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8.500 6.400 11.800 13 4.800"></path></svg>Good</span><span>70 to 84</span></li><li><span class="st caution"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M8 2 14.500 13.500H1.500Z"></path><path d="M8 6.500V9.500M8 11.500V11.600"></path></svg>Caution</span><span>50 to 69</span></li></ol><p class="nt2">Coverage is the share of check points we could verify. We use the lower of Security and Trust coverage.</p></section></div></section>
 <section class="lim"><h2>What a score cannot tell you</h2><ul><li>We do not run penetration tests, sign in to products or audit source code.</li><li>We do not test how safe a model is, or how easily it can be jailbroken.</li><li>Checks only see public pages, repositories, package details and advisories.</li><li>A high score is not a guarantee, certification or insurance.</li></ul></section></main>
-  <footer class="foot"><div class="wrap"><div><a class="logo" href="/"><img src="http://127.0.0.1:8793/aiskimo-logo.png" alt="">AIskimo</a><p>Operated by AI×CYBER. Automated scores with evidence. Not a penetration test or certification.</p></div><nav class="fl4" aria-label="Footer"><div><a href="/search">Directory</a><a href="/checked">Checked</a><a href="/agent-security">Agent security</a><a href="/security-skills">Security skills</a></div><div><a href="/threat-gauge">Threat gauge</a><a href="/check">Check</a><a href="/about">About</a><a href="/methodology">Methodology</a></div><div><a href="/connect">MCP setup</a><a href="/archive">Archive</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div><div><a href="https://aixcyber.com" target="_blank" rel="noopener">aixcyber.com</a><a href="https://www.linkedin.com/company/aixcyber/" target="_blank" rel="noopener">LinkedIn</a><a href="/sitemap.xml">Sitemap</a><a href="/llms.txt">llms.txt</a></div></nav></div></footer>
+  <footer class="foot"><div class="wrap"><div><a class="logo" href="/"><img src="/aiskimo-logo.png" alt="">AIskimo</a><p>Operated by AI×CYBER. Automated scores with evidence. Not a penetration test or certification.</p></div><nav class="fl4" aria-label="Footer"><div><a href="/search">Directory</a><a href="/checked">Checked</a><a href="/agent-security">Agent security</a><a href="/security-skills">Security skills</a></div><div><a href="/threat-gauge">Threat gauge</a><a href="/check">Check</a><a href="/about">About</a><a href="/methodology">Methodology</a></div><div><a href="/connect">MCP setup</a><a href="/archive">Archive</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div><div><a href="https://aixcyber.com" target="_blank" rel="noopener">aixcyber.com</a><a href="https://www.linkedin.com/company/aixcyber/" target="_blank" rel="noopener">LinkedIn</a><a href="/sitemap.xml">Sitemap</a><a href="/llms.txt">llms.txt</a></div></nav></div></footer>
   <div class="ov" hidden><div class="fold" role="dialog" aria-modal="true" aria-labelledby="mdt" tabindex="-1"></div></div>
 </div>
 

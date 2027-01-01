@@ -30,15 +30,20 @@ ov.addEventListener('keydown',e=>{
   if(e.key==='Tab'){ const f=$$('button,a[href]',box),a=document.activeElement; if(e.shiftKey&&(a===f[0]||a===box)){e.preventDefault();f[f.length-1].focus();} else if(!e.shiftKey&&a===f[f.length-1]){e.preventDefault();f[0].focus();} }
 });
 const res=$('.res'), q=$('.sb input');
-q.addEventListener('input',()=>{ const v=q.value.trim().toLowerCase(); res.hidden=!v; if(!v) return;
-  const h=Object.entries(TOOLS).filter(([,t])=>(t.n+' '+t.d+' '+t.u+' '+TYPE[t.ty]).toLowerCase().includes(v)).slice(0,5);
-  res.innerHTML=h.length?h.map(([k,t])=>'<button type="button" class="'+t.ty+'" data-open="'+k+'"><i></i><span>'+esc(t.n)+'</span><b>'+t.s+'</b></button>').join(''):'<p>No match in this preview. The full directory has 1,167 listings.</p>'; });
-$$('form').forEach(f=>f.addEventListener('submit',e=>e.preventDefault())); // connect to your endpoint
-$('.use .more').addEventListener('click',e=>{ const on=$('.use').classList.toggle('all'); e.target.textContent=on?'Fewer':'More'; e.target.setAttribute('aria-expanded',on); });
+// Homepage-only chrome: skip safely on other pages so Live AI stats still boots.
+if(q){
+  q.addEventListener('input',()=>{ const v=q.value.trim().toLowerCase(); if(res) res.hidden=!v; if(!v||!res) return;
+    const h=Object.entries(TOOLS).filter(([,t])=>(t.n+' '+t.d+' '+t.u+' '+TYPE[t.ty]).toLowerCase().includes(v)).slice(0,5);
+    res.innerHTML=h.length?h.map(([k,t])=>'<button type="button" class="'+t.ty+'" data-open="'+k+'"><i></i><span>'+esc(t.n)+'</span><b>'+t.s+'</b></button>').join(''):'<p>No match in this preview. The full directory has 1,167 listings.</p>'; });
+}
+$$('form.sf').forEach(f=>{ if(!f.action||f.action.endsWith('/search')||f.getAttribute('action')==='/search') return; f.addEventListener('submit',e=>e.preventDefault()); });
+const more=$('.use .more'); if(more) more.addEventListener('click',e=>{ const on=$('.use').classList.toggle('all'); e.target.textContent=on?'Fewer':'More'; e.target.setAttribute('aria-expanded',on); });
 const w=$('.w2');
-$$('.key button').forEach(b=>b.addEventListener('click',()=>{ const on=b.getAttribute('aria-pressed')==='true'&&b.dataset.type!=='all', t=on?'all':b.dataset.type;
-  $$('.key button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.type===t)); w.className='w2 on-'+t+(w.classList.contains('in')?' in':''); }));
-new IntersectionObserver((es,o)=>{ if(es.some(x=>x.isIntersecting)){ o.disconnect(); w.classList.add('in'); } }).observe(w);
+if(w){
+  $$('.key button').forEach(b=>b.addEventListener('click',()=>{ const on=b.getAttribute('aria-pressed')==='true'&&b.dataset.type!=='all', t=on?'all':b.dataset.type;
+    $$('.key button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.type===t)); w.className='w2 on-'+t+(w.classList.contains('in')?' in':''); }));
+  new IntersectionObserver((es,o)=>{ if(es.some(x=>x.isIntersecting)){ o.disconnect(); w.classList.add('in'); } }).observe(w);
+}
 const AI_SAMPLE={"total":1234567,"days":[["2026-11-02",7795,933,2494,1395],["2026-11-03",8118,994,2345,1450],["2026-11-04",8465,1076,2392,1444],["2026-11-05",7611,1074,2550,1349],["2026-11-06",8201,1070,2433,1394],["2026-11-07",6200,813,2043,1091],["2026-11-08",6140,848,1889,1140],["2026-11-09",8232,1221,2643,1511],["2026-11-10",8626,1267,2744,1493],["2026-11-11",9498,1394,3000,1632],["2026-11-12",8426,1248,2728,1452],["2026-11-13",8558,1247,2833,1450],["2026-11-14",7458,1150,2151,1201],["2026-11-15",7318,1100,2456,1218],["2026-11-16",8428,1486,3120,1549],["2026-11-17",8788,1513,3353,1726],["2026-11-18",9098,1569,3086,1611],["2026-11-19",9762,1544,3237,1661],["2026-11-20",8560,1623,2927,1630],["2026-11-21",7198,1346,2537,1314],["2026-11-22",8010,1427,2558,1414],["2026-11-23",9344,1778,3603,1774],["2026-11-24",9571,2043,3455,1749],["2026-11-25",10850,1956,3630,1755],["2026-11-26",9608,2011,3538,1846],["2026-11-27",9558,1917,3755,1734],["2026-11-28",8361,1752,2886,1406],["2026-11-29",8643,1748,2899,1397],["2026-11-30",10951,2338,3754,2011],["2026-12-01",11621,2362,4064,1861],["2026-12-02",10637,2594,4108,2089],["2026-12-03",10712,2521,4243,1931],["2026-12-04",10107,2410,3781,1972],["2026-12-05",9075,2127,3500,2334],["2026-12-06",9411,1997,3197,2919],["2026-12-07",11434,2766,4279,3025],["2026-12-08",12119,3277,4626,2449],["2026-12-09",13238,3888,5065,2243],["2026-12-10",11655,3335,4576,2275],["2026-12-11",12656,3307,4488,2093],["2026-12-12",11681,2565,4119,1867],["2026-12-13",12847,2439,4480,1820],["2026-12-14",21276,3259,6081,2363],["2026-12-15",22295,3440,6649,2444],["2026-12-16",21818,3695,6996,2421],["2026-12-17",18810,3572,6651,2472],["2026-12-18",14057,3812,6699,3164],["2026-12-19",11697,3433,5410,3251],["2026-12-20",10564,3913,4666,2608],["2026-12-21",12734,5104,5825,2427],["2026-12-22",14753,5149,5693,2666],["2026-12-23",14933,4664,5873,2654],["2026-12-24",15437,4360,6782,2580],["2026-12-25",15771,4466,6395,2512],["2026-12-26",12496,3720,6233,2682],["2026-12-27",12681,4111,6359,3045],["2026-12-28",14135,6187,8767,3396],["2026-12-29",15696,7296,8267,2640],["2026-12-30",15540,6548,7970,2761],["2026-12-31",15502,5849,7375,2850]],"hours":[1890,1710,1604,1522,1688,1930,2204,2410,2655,2380,2291],"bots":{"7":[["GPTBot","OpenAI",39710],["ChatGPT-User","OpenAI",26710],["ClaudeBot","Anthropic",24437],["OAI-SearchBot","OpenAI",14255],["Claude-User","Anthropic",13869],["PerplexityBot","Perplexity",6109]],"30":[["GPTBot","OpenAI",162149],["ClaudeBot","Anthropic",99784],["ChatGPT-User","OpenAI",87960],["OAI-SearchBot","OpenAI",58207],["Claude-User","Anthropic",45671],["PerplexityBot","Perplexity",24946]]},"checks":{"7":{"pass":11491,"caution":4505,"block":1413,"unknown":2443},"30":{"pass":34857,"caution":13665,"block":4285,"unknown":7411}}};
 // Live AI stats. Uses AI_SAMPLE (marked "Sample data") until data-live returns real numbers.
 // The small ticks only run on sample data: real figures are never simulated.
@@ -86,7 +91,13 @@ function aiStats(r){
   const ok=j=>j&&Number.isFinite(j.total)&&Array.isArray(j.days)&&j.days.length&&j.days.every(x=>x.length===5)&&Array.isArray(j.hours)&&j.hours.length&&j.bots&&j.checks&&j.checks[7]&&j.checks[30];
   const load=async()=>{ if(!/^http/.test(location.protocol)) return; try{ const x=await fetch(r.dataset.live,{headers:{accept:'application/json'}}); if(!x.ok) return; const j=await x.json(); if(!ok(j)) return; if(sample){ sample=false; start=j.total; $('[data-sample]').style.display='none'; } D=j; roll(D.total); draw(); since(); }catch(e){} };
   roll(D.total); draw(); setTimeout(()=>{ first=false; },1900); if(r.dataset.live) load();
-  let w=r.clientWidth; new ResizeObserver(()=>{ if(Math.abs(r.clientWidth-w)>1){ w=r.clientWidth; charts(); } }).observe(r); addEventListener('scroll',hush,{passive:true});
+  // Re-draw after fonts/layout so container-query digit size and chart width are real.
+  const settle=()=>{ if(!r.isConnected) return; roll(D.total); draw(); };
+  if(document.fonts&&document.fonts.ready) document.fonts.ready.then(settle);
+  requestAnimationFrame(()=>requestAnimationFrame(settle));
+  setTimeout(settle,120);
+  setTimeout(settle,480);
+  let w=r.clientWidth; new ResizeObserver(()=>{ if(Math.abs(r.clientWidth-w)>1){ w=r.clientWidth; settle(); } }).observe(r); addEventListener('scroll',hush,{passive:true});
   const id=setInterval(()=>{ if(!r.isConnected) return clearInterval(id); if(document.hidden||!sample||calm) return; const n=1+Math.floor(Math.random()*3); D.total+=n; D.hours[D.hours.length-1]+=n; roll(D.total); since(); mile(); if(tip.hidden) hours(); },3200);
   if(r.dataset.live) setInterval(()=>{ if(r.isConnected&&!document.hidden&&!sample) load(); },20000);
 }

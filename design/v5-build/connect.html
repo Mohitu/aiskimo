@@ -6,20 +6,20 @@
   <title>Connect an agent | AIskimo</title>
   <meta name="description" content="Point Claude Code, Cursor, Codex, or ChatGPT at AIskimo remote MCP for scores, check-before-install, and listing submit." />
   
-  <link rel="canonical" href="http://127.0.0.1:8793/connect" />
+  <link rel="canonical" href="/connect" />
   <meta property="og:site_name" content="AIskimo" />
   <meta property="og:title" content="Connect an agent | AIskimo" />
   <meta property="og:description" content="Point Claude Code, Cursor, Codex, or ChatGPT at AIskimo remote MCP for scores, check-before-install, and listing submit." />
-  <meta property="og:url" content="http://127.0.0.1:8793/connect" />
+  <meta property="og:url" content="/connect" />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="http://127.0.0.1:8793/og-share.png" />
+  <meta property="og:image" content="/og-share.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Connect an agent | AIskimo" />
   <meta name="twitter:description" content="Point Claude Code, Cursor, Codex, or ChatGPT at AIskimo remote MCP for scores, check-before-install, and listing submit." />
-  <meta name="twitter:image" content="http://127.0.0.1:8793/og-share.png" />
-  <link rel="icon" type="image/png" href="http://127.0.0.1:8793/aiskimo-logo.png" />
+  <meta name="twitter:image" content="/og-share.png" />
+  <link rel="icon" type="image/png" href="/aiskimo-logo.png" />
   
   <link rel="preload" href="/fonts/geist-400.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/geist-600.woff2" as="font" type="font/woff2" crossorigin />
@@ -421,13 +421,13 @@ a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-inde
 .nf{padding:34px 0 10px}.n4{gap:14px;margin-bottom:38px}.dg{grid-template-columns:repeat(3,30px);grid-template-rows:repeat(5,30px);gap:4px}.dg i{border-radius:9px}.loose{width:30px;height:30px;border-radius:9px;bottom:-16px}.np .nf h1{font-size:40px;line-height:43px}.nl{grid-template-columns:minmax(0,1fr);gap:10px}.nl a{padding:16px 20px}}
 @media (prefers-reduced-motion:reduce){.pg *,.pg *::before,.pg *::after{animation:none!important;transition:none!important}}
 </style>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","name":"Connect an agent to AIskimo","url":"http://127.0.0.1:8793/connect","description":"MCP and API setup for the AIskimo Trust Index"}</script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"http://127.0.0.1:8793/"},{"@type":"ListItem","position":2,"name":"Connect an agent","item":"http://127.0.0.1:8793/connect"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","name":"Connect an agent to AIskimo","url":"/connect","description":"MCP and API setup for the AIskimo Trust Index"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"/"},{"@type":"ListItem","position":2,"name":"Connect an agent","item":"/connect"}]}</script>
 </head>
 <body>
 <div class="pg np" id="top">
   <header class="hdr"><div class="wrap">
-    <a class="logo" href="/" aria-label="AIskimo home"><img src="http://127.0.0.1:8793/aiskimo-logo.png" alt="">AIskimo</a>
+    <a class="logo" href="/" aria-label="AIskimo home"><img src="/aiskimo-logo.png" alt="">AIskimo</a>
     <form class="hs" action="/search" method="get" role="search" data-typeahead data-header-search>
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path></svg><input type="search" name="q" placeholder="Search tools" aria-label="Search tools" autocomplete="off" />
     </form>
@@ -455,7 +455,7 @@ a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-inde
   &quot;stale&quot;: false
 }</code></pre><button type="button" class="cp" data-copy><span>Copy</span></button></div></div></div></div><div class="tp2 hide" data-pane="list"><div class="ap1"><div><h4>Request</h4><div class="cb"><pre tabindex="0"><code>curl &quot;https://aiskimo.com/api/trust/listings.json?q=memory&quot;</code></pre><button type="button" class="cp" data-copy><span>Copy</span></button></div><p class="nt2">Returns published listings as JSON. Use listings.md for Markdown.</p></div></div></div><div class="tp2 hide" data-pane="one"><div class="ap1"><div><h4>Request</h4><div class="cb"><pre tabindex="0"><code>curl &quot;https://aiskimo.com/api/trust/listings/botpress&quot;</code></pre><button type="button" class="cp" data-copy><span>Copy</span></button></div><p class="nt2">Use the last part of the listing address as the name.</p></div></div></div></div></section>
 <section class="fls"><div class="sh"><div><h2>Files for machines</h2><p>Give an assistant one of these to read</p></div></div><div class="fg"><a href="https://aiskimo.com/llms.txt" target="_blank" rel="noopener"><strong>llms.txt</strong><span>A short guide to the site for AI assistants</span><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.500H3.500V12.500H12.500V10M9 3H13V7M13 3 7.500 8.500"></path></svg></a><a href="https://aiskimo.com/llms-full.txt" target="_blank" rel="noopener"><strong>llms-full.txt</strong><span>The longer version</span><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.500H3.500V12.500H12.500V10M9 3H13V7M13 3 7.500 8.500"></path></svg></a><a href="https://aiskimo.com/openapi.json" target="_blank" rel="noopener"><strong>openapi.json</strong><span>Every API request</span><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.500H3.500V12.500H12.500V10M9 3H13V7M13 3 7.500 8.500"></path></svg></a><a href="https://aiskimo.com/server.json" target="_blank" rel="noopener"><strong>server.json</strong><span>MCP registry details</span><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.500H3.500V12.500H12.500V10M9 3H13V7M13 3 7.500 8.500"></path></svg></a></div></section></main>
-  <footer class="foot"><div class="wrap"><div><a class="logo" href="/"><img src="http://127.0.0.1:8793/aiskimo-logo.png" alt="">AIskimo</a><p>Operated by AI×CYBER. Automated scores with evidence. Not a penetration test or certification.</p></div><nav class="fl4" aria-label="Footer"><div><a href="/search">Directory</a><a href="/checked">Checked</a><a href="/agent-security">Agent security</a><a href="/security-skills">Security skills</a></div><div><a href="/threat-gauge">Threat gauge</a><a href="/check">Check</a><a href="/about">About</a><a href="/methodology">Methodology</a></div><div><a href="/connect">MCP setup</a><a href="/archive">Archive</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div><div><a href="https://aixcyber.com" target="_blank" rel="noopener">aixcyber.com</a><a href="https://www.linkedin.com/company/aixcyber/" target="_blank" rel="noopener">LinkedIn</a><a href="/sitemap.xml">Sitemap</a><a href="/llms.txt">llms.txt</a></div></nav></div></footer>
+  <footer class="foot"><div class="wrap"><div><a class="logo" href="/"><img src="/aiskimo-logo.png" alt="">AIskimo</a><p>Operated by AI×CYBER. Automated scores with evidence. Not a penetration test or certification.</p></div><nav class="fl4" aria-label="Footer"><div><a href="/search">Directory</a><a href="/checked">Checked</a><a href="/agent-security">Agent security</a><a href="/security-skills">Security skills</a></div><div><a href="/threat-gauge">Threat gauge</a><a href="/check">Check</a><a href="/about">About</a><a href="/methodology">Methodology</a></div><div><a href="/connect">MCP setup</a><a href="/archive">Archive</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div><div><a href="https://aixcyber.com" target="_blank" rel="noopener">aixcyber.com</a><a href="https://www.linkedin.com/company/aixcyber/" target="_blank" rel="noopener">LinkedIn</a><a href="/sitemap.xml">Sitemap</a><a href="/llms.txt">llms.txt</a></div></nav></div></footer>
   <div class="ov" hidden><div class="fold" role="dialog" aria-modal="true" aria-labelledby="mdt" tabindex="-1"></div></div>
 </div>
 
