@@ -1,21 +1,23 @@
 /**
  * Live AI stats visit classification + payload shape for GET /api/trust/visits.
- * Spec: design/v5 handoff START-HERE.md ("Live AI stats").
+ * Spec: design/v6 handoff START-HERE.md ("Live AI stats").
  *
  * Groups (one per request):
  * - mcp: /api/mcp
  * - api: /api/trust/* (except /api/trust/visits), llms.txt, llms-full.txt, openapi.json
  * - assistants: page requests from ChatGPT-User, Claude-User, and similar
  * - crawlers: GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, CCBot, and similar
+ * - human: real-browser HTML page views that are not AI and not automated (never in total)
  *
  * Exclude AIskimo's own scanners and test browsers.
  */
 
-export type VisitGroup = 'crawlers' | 'mcp' | 'assistants' | 'api';
+export type VisitGroup = 'crawlers' | 'mcp' | 'assistants' | 'api' | 'human';
 
 export type CheckVerdict = 'pass' | 'caution' | 'block' | 'unknown';
 
-export type DayRow = [string, number, number, number, number]; // date, crawlers, mcp, assistants, api
+/** date, crawlers, mcp, assistants, api, human */
+export type DayRow = [string, number, number, number, number, number];
 
 export type BotRow = [string, string, number]; // ua name, vendor, count
 
@@ -111,8 +113,31 @@ export function sydneyDayRange(days: number, endExclusive: Date = new Date()): s
   return out.sort();
 }
 
+/** True for document/page routes (not API/assets) that can count as human visits. */
+export function isHumanPagePath(path: string): boolean {
+  const p = path.split('?')[0] || '/';
+  if (p.startsWith('/api/') || p.startsWith('/mcp')) return false;
+  if (
+    p === '/llms.txt' ||
+    p === '/llms-full.txt' ||
+    p === '/openapi.json' ||
+    p === '/server.json' ||
+    p === '/favicon.ico' ||
+    p === '/robots.txt' ||
+    p === '/sitemap.xml'
+  ) {
+    return false;
+  }
+  if (/\.(js|css|map|png|jpe?g|gif|webp|svg|woff2?|ttf|ico|json|txt|xml)$/i.test(p)) return false;
+  return true;
+}
+
+const AUTOMATED_UA =
+  /bot|crawl|spider|slurp|facebookexternalhit|embedly|quora link preview|outbrain|pinterest|vkshare|whatsapp|telegram|discordbot|preview|monitor|uptime|wget|curl|python-requests|go-http|java\/|okhttp|httpclient|libwww|scrapy|feedfetcher|reader/i;
+
 /**
  * Classify a request into one Live AI stats group, or null if it should not count.
+ * Human visits are page views from real browsers that are not AI and not automated.
  */
 export function classifyVisit(path: string, ua: string): { group: VisitGroup; bot: string | null; vendor: string | null } | null {
   if (isExcludedVisitor(ua)) return null;
@@ -137,11 +162,18 @@ export function classifyVisit(path: string, ua: string): { group: VisitGroup; bo
   }
 
   const bot = matchKnownBot(ua);
-  if (!bot) return null;
-  if (bot.kind === 'assistant') {
-    return { group: 'assistants', bot: bot.name, vendor: bot.vendor };
+  if (bot) {
+    if (bot.kind === 'assistant') {
+      return { group: 'assistants', bot: bot.name, vendor: bot.vendor };
+    }
+    return { group: 'crawlers', bot: bot.name, vendor: bot.vendor };
   }
-  return { group: 'crawlers', bot: bot.name, vendor: bot.vendor };
+
+  // Human: real-browser HTML pages only. Never AI, never automated.
+  if (isHumanPagePath(p) && ua && !AUTOMATED_UA.test(ua) && /mozilla\/\d/i.test(ua)) {
+    return { group: 'human', bot: null, vendor: null };
+  }
+  return null;
 }
 
 export function emptyPayload(): VisitsPayload {
@@ -162,7 +194,13 @@ export function isValidVisitsPayload(j: unknown): j is VisitsPayload {
     Number.isFinite(o.total) &&
     Array.isArray(o.days) &&
     o.days.length > 0 &&
-    o.days.every((x) => Array.isArray(x) && x.length === 5) &&
+    o.days.every(
+      (x) =>
+        Array.isArray(x) &&
+        x.length >= 5 &&
+        x.length <= 6 &&
+        typeof x[0] === 'string',
+    ) &&
     Array.isArray(o.hours) &&
     o.hours.length > 0 &&
     !!o.bots &&

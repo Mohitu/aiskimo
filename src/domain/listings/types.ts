@@ -63,7 +63,7 @@ export interface ReviewLead {
   email: string;
   company?: string;
   message?: string;
-  source: 'listing' | 'vendor' | 'methodology' | 'other';
+  source: 'listing' | 'vendor' | 'methodology' | 'sponsorship' | 'other';
   createdAt: string;
   /** Always false in-app — follow-up is manual by AI×CYBER. */
   emailed: false;

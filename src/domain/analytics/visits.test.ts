@@ -39,7 +39,14 @@ describe('visit classification', () => {
     });
     expect(classifyVisit('/', 'Mozilla GPTBot')).toMatchObject({ group: 'crawlers', bot: 'GPTBot' });
     expect(classifyVisit('/api/trust/visits', 'GPTBot')).toBeNull();
-    expect(classifyVisit('/', 'Mozilla/5.0 Chrome')).toBeNull();
+    expect(classifyVisit('/', 'Mozilla/5.0 Chrome')).toMatchObject({ group: 'human' });
+    expect(classifyVisit('/aiskimo-ui.js', 'Mozilla/5.0 Chrome')).toBeNull();
+  });
+
+  it('never counts human visits toward AI total', () => {
+    resetVisitsBufferForTests();
+    expect(bufferVisit('/', 'Mozilla/5.0 (Macintosh) Chrome/120')).toBe(true);
+    expect(peekPendingForTests().totalDelta).toBe(0);
   });
 
   it('excludes own scanners and test browsers', () => {
@@ -84,7 +91,7 @@ describe('visits store', () => {
     // Force a past day row by buffering with a mocked clock is hard; instead
     // inject via pending after reset pattern: put yesterday manually.
     const p = peekPendingForTests();
-    p.days['2026-12-30'] = [1, 0, 0, 0];
+    p.days['2026-12-30'] = [1, 0, 0, 0, 0];
     p.dirty = true;
     const full = await readVisitsPayload(undefined);
     expect(isValidVisitsPayload(full)).toBe(true);

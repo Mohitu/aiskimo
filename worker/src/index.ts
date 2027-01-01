@@ -198,6 +198,7 @@ import {
   renderSafetyPage,
   renderScaffoldPage,
   renderSubmit,
+  renderAdvertise,
   renderTerms,
   renderGaugeArchiveIndex,
   renderThreatGaugePage,
@@ -253,6 +254,8 @@ export interface Env {
    * Unset / 0 = memory-only (default for preview). Set to 1 to flush rollups.
    */
   AISKIMO_VISITS_KV_WRITE?: string;
+  /** Preview-only: fill invented sample sponsors on `/` (never default). */
+  AISKIMO_SPONSORS_SAMPLE?: string;
   /** Optional GitHub token for authenticated advisories / repo API (5k req/hr). */
   GITHUB_TOKEN?: string;
 }
@@ -466,6 +469,19 @@ function toSubmission(body: Record<string, unknown>): ListingSubmission {
 function toLead(body: Record<string, unknown>): ReviewLeadSubmission & {
   consent?: string;
 } {
+  const topic = body.topic ? String(body.topic).trim() : '';
+  const rawMessage = body.message ? String(body.message) : undefined;
+  const message =
+    topic && rawMessage
+      ? `[topic:${topic}] ${rawMessage}`
+      : topic
+        ? `[topic:${topic}]`
+        : rawMessage;
+  const sourceRaw = body.source ? String(body.source) : undefined;
+  const source =
+    sourceRaw === 'sponsorship' || topic === 'sponsorship'
+      ? 'sponsorship'
+      : (sourceRaw as ReviewLeadSubmission['source'] | undefined);
   return {
     name: String(body.name ?? ''),
     email: String(body.email ?? ''),
@@ -475,9 +491,9 @@ function toLead(body: Record<string, unknown>): ReviewLeadSubmission & {
       : body.url
         ? String(body.url)
         : undefined,
-    message: body.message ? String(body.message) : undefined,
+    message,
     listingSlug: body.listingSlug ? String(body.listingSlug) : undefined,
-    source: body.source as ReviewLeadSubmission['source'],
+    source,
     website: body.website ? String(body.website) : undefined,
     consent: body.consent ? String(body.consent) : undefined,
   };
@@ -1551,6 +1567,20 @@ export default {
             // Prefer dedicated /search so GET forms and crawlers share one URL.
             return secure(Response.redirect(`${pub}/search?q=${encodeURIComponent(q)}`, 302));
           }
+          const sampleSponsors =
+            url.searchParams.get('sponsors') === 'sample' ||
+            env.AISKIMO_SPONSORS_SAMPLE === '1' ||
+            env.AISKIMO_SPONSORS_SAMPLE === 'true';
+          if (sampleSponsors) {
+            // Preview-only filled inventeds; never cache into the live homepage key.
+            const db = requireSql();
+            const totalPublished = await countPublished(db);
+            const listings = await listPublished(db, 120);
+            const html = renderHome(pub, listings, { totalPublished, sampleSponsors: true });
+            const res = page(html, 200, 0);
+            await logRequest(env, req, path, 200, 'ssr');
+            return secure(res);
+          }
           const cache = edgeCache();
           // Prefer cron-built KV HTML, then edge cache, then Postgres.
           const cached = await getCachedSsrPage(
@@ -1800,6 +1830,11 @@ export default {
         }
         if (path === '/submit') {
           const res = page(renderSubmit(pub), 200, 300);
+          await logRequest(env, req, path, 200, 'ssr');
+          return secure(res);
+        }
+        if (path === '/advertise') {
+          const res = page(renderAdvertise(pub), 200, 300);
           await logRequest(env, req, path, 200, 'ssr');
           return secure(res);
         }

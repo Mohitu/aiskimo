@@ -60,7 +60,8 @@ export const AISKIMO_UI_JS = `(() => {
     }
     const checked = t.checked || 'Unknown';
     box.className = 'fold' + (t.c ? '' : ' one');
-    box.innerHTML = '<button type="button" class="cl" aria-label="Close">' + X + '</button><div class="pn l"><div class="mt"><p class="ey">' + (t.r ? '#' + t.r + ' · ' : '') + (TYPE[t.ty] || '') + '</p><h2 id="mdt">' + esc(t.n) + '</h2><p class="de">' + esc(t.d || '') + '</p>' + (t.c ? ((t.cov == null || t.cov < 60) ? LIMITED : STRONG) : '') + '</div><div class="card rgs">' + rings + '</div>' + mid + '<div class="mf"><a class="btn bl" href="' + url + '">View safety report</a><p>Last checked ' + esc(checked) + '. Automated checks, not a penetration test or certification.</p></div></div>' + right;
+    const deep = '<a class="dp8" href="' + url + '#contact"><b>Deep review</b><span>Maker? Get the US$10 package</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 8H13M9 4 13 8 9 12"></path></svg></a>';
+    box.innerHTML = '<button type="button" class="cl" aria-label="Close">' + X + '</button><div class="pn l"><div class="mt"><p class="ey">' + (t.r ? '#' + t.r + ' · ' : '') + (TYPE[t.ty] || '') + '</p><h2 id="mdt">' + esc(t.n) + '</h2><p class="de">' + esc(t.d || '') + '</p>' + (t.c ? ((t.cov == null || t.cov < 60) ? LIMITED : STRONG) : '') + '</div><div class="card rgs">' + rings + '</div>' + mid + deep + '<div class="mf"><a class="btn bl" href="' + url + '">View safety report</a><p>Last checked ' + esc(checked) + '. Automated checks, not a penetration test or certification.</p></div></div>' + right;
     ov.hidden = false;
     box.scrollTop = 0;
     box.focus();

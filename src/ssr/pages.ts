@@ -78,7 +78,17 @@ import {
   stripEmDashes,
   type NavActive,
 } from '@/ssr/layout';
-import { renderHomeTrafficMockBlock, TRAFFIC_COUNTER_MOCK_CSS } from '@/ssr/trafficCounterMock';
+import { renderLiveAiStatsSection } from '@/ssr/liveAiStats';
+import {
+  dominantTypeKey,
+  renderAiStatsSponsorLine,
+  renderCategorySponsorSlots,
+  renderFrontRowAndSponsored,
+  renderSearchSponsor,
+  useCaseTypeKeyFromPath,
+} from '@/ssr/sponsors';
+import { wantSampleSponsors } from '@/domain/sponsors/config';
+// wantSampleSponsors used by renderSearch preview flag
 import {
   coverageBarHtml,
   designEvidenceMapHtml,
@@ -702,6 +712,8 @@ export function renderHome(
     totalPublished?: number;
     /** Pre-rendered mosaic HTML (e.g. from Cache API). */
     mosaicHtml?: string;
+    /** Preview-only: fill invented sample sponsors for screenshots. */
+    sampleSponsors?: boolean;
   },
 ): string {
   const published = listings.filter((l) => l.status === 'published');
@@ -711,8 +723,10 @@ export function renderHome(
   const teaser = q ? top : top.slice(0, HOME_DIRECTORY_TEASER);
   const more = q ? [] : top.slice(HOME_DIRECTORY_TEASER, HOME_DIRECTORY_TEASER + HOME_MORE_PILLS);
   const mosaicHtml = opts?.mosaicHtml ?? mosaicGrid(teaser, origin);
+  const includeSamples = Boolean(opts?.sampleSponsors);
 
   const wallSource = top.slice(0, Math.max(HERO_WALL_COUNT, HOME_DIRECTORY_TEASER + HOME_MORE_PILLS));
+  const statsSponsor = renderAiStatsSponsorLine({ listings: published, includeSamples });
   const body = q
     ? `
     <section class="hero"><div class="stack">
@@ -730,6 +744,7 @@ export function renderHome(
       ${mosaicHtml}
     </section>`
     : `
+    ${renderLiveAiStatsSection({ statsSponsorHtml: statsSponsor })}
     <section class="hero"><div class="stack">
       <div class="copy">
         <p class="eye">TRUST INDEX · AI×CYBER</p>
@@ -740,6 +755,7 @@ export function renderHome(
       </div>
       ${heroTagWallHtml(wallSource, origin)}
     </div></section>
+    ${renderFrontRowAndSponsored({ listings: published, includeSamples })}
     <section class="band wrap" id="featured">
       <div class="sh">
         <div><h2>Featured tools</h2><p>${totalPublished.toLocaleString('en-US')} published listings, ranked by Trust Score</p></div>
@@ -747,12 +763,12 @@ export function renderHome(
       </div>
       ${mosaicHtml}
     </section>
-    ${renderHomeTrafficMockBlock()}
     <section class="band wrap" id="wall">
       <div class="sh">
         <div><h2>More from the directory</h2><p>Colour shows the type of tool. Deeper colour means a higher Trust Score. Select any tile for its evidence.</p></div>
       </div>
       ${typeFilterPills()}
+      ${renderCategorySponsorSlots({ listings: published, includeSamples })}
       ${directoryPillsHtml(more, origin)}
       <div class="more2"><a class="btn" href="/directory">View full directory</a></div>
     </section>
@@ -770,9 +786,8 @@ export function renderHome(
     origin,
     body,
     active: 'home',
-    noindex: opts?.noindex,
+    noindex: opts?.noindex || includeSamples,
     shell: 'home',
-    extraCss: TRAFFIC_COUNTER_MOCK_CSS,
     toolsBootstrap: toolsBootstrapScript(tools, { lazySlugs: toolsListings.map((l) => l.slug) }),
     jsonLd: [
       {
@@ -870,9 +885,16 @@ export function renderSearch(
   const top3 = sortByTrustScore(
     listings.filter((l) => l.status === 'published' && l.trust?.trust.score != null),
   ).slice(0, 3);
+  const searchType = dominantTypeKey(shown);
+  const searchSponsor = renderSearchSponsor({
+    listings: ranked,
+    typeKey: searchType,
+    includeSamples: wantSampleSponsors({ query: q }),
+  });
   const body = `
 <section class="shd"><h1 class="vh">Search results</h1>
 <form class="sf" role="search" action="/search" method="get"><div class="sb">${ICON_SEARCH}<input type="search" name="q" value="${escapeHtml(q)}" placeholder="Search name, description, category, or tags" aria-label="Search name, description, category, or tags" autocomplete="off"><button class="btn bl" type="submit">Search</button></div></form>
+<div class="ss8" style="margin:14px 0 18px">${searchSponsor}</div>
 <div class="shr"><p><b data-n>${shown.length}</b> <span data-w>${shown.length === 1 ? 'result' : 'results'}</span> for “<span data-q>${escapeHtml(q || 'everything')}</span>”${truncated ? ` · showing top ${shown.length}` : ''}</p>
 <div class="key" role="group" aria-label="Filter by type"><button type="button" data-f="all" aria-pressed="true">All <em>${shown.length}</em></button>${['agent','code','mcp','plat','data','sec','media','prod'].map((k) => {
   const n = shown.filter((l) => toolTypeForListing(l) === k).length;
@@ -936,9 +958,18 @@ export function renderUseTag(
     })
     .join('');
   const range = pageRangeCount(opts.page, pageSize, ranked.length, opts.total);
+  const catType = useCaseTypeKeyFromPath(tag);
+  const catSponsor = catType
+    ? renderCategorySponsorSlots({
+        listings: ranked,
+        onlyType: catType,
+        includeSamples: false,
+      })
+    : '';
   const body = `
 <a class="bk" href="/"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Home</a>
 <header class="tp"><div><p class="eye">USE CASE</p><h1>${escapeHtml(title)}</h1><p class="sub">${escapeHtml(label)} tools, agents and MCP servers, ranked by Trust Score, then Security Score. Tools with limited evidence come last.${pages > 1 ? ` Page ${opts.page} of ${pages}.` : ''}</p></div></header>
+${catSponsor}
 ${typeFilterPills()}
 <p class="cnt" data-cnt aria-live="polite">${escapeHtml(range)}</p>
 <div class="ug">${tiles || '<p class="nt2">No tools in this use case yet.</p>'}</div>
@@ -2075,6 +2106,60 @@ export function renderSubmit(origin: string): string {
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Submit', path: '/submit' },
+    ],
+  });
+}
+
+/**
+ * Temporary /advertise page (v6): submit-page layout, slot prices from START-HERE,
+ * and the review-leads form with source/topic sponsorship. /pricing is not designed yet.
+ */
+export function renderAdvertise(origin: string): string {
+  const body = `
+<a class="bk" href="/"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8 10 13"></path></svg>Home</a>
+<header class="tp"><div><p class="eye">SPONSORSHIP</p><h1>Advertise on AIskimo</h1><p class="sub">Paid spots sit outside the Trust Score ranking. Only tools with a current deep review and no open critical findings can buy a slot. This page is temporary until /advertise and /pricing are designed.</p></div></header>
+<section class="wd2"><div class="wh"><h2>Slot prices</h2><p>From the approved v6 handoff</p></div>
+<table class="card" style="width:100%;border-collapse:collapse">
+<thead><tr><th scope="col" style="text-align:left;padding:12px">Spot</th><th scope="col" style="text-align:left;padding:12px">Where</th><th scope="col" style="text-align:left;padding:12px">Price</th></tr></thead>
+<tbody>
+<tr><td style="padding:12px">Front Row</td><td style="padding:12px">Homepage, between search and Featured tools</td><td style="padding:12px">Weekly auction from US$10</td></tr>
+<tr><td style="padding:12px">Sponsored row</td><td style="padding:12px">Under the Front Row, up to 6 cards</td><td style="padding:12px">US$5 a week each</td></tr>
+<tr><td style="padding:12px">Category sponsor</td><td style="padding:12px">Homepage type filter and use-case pages</td><td style="padding:12px">US$3 a week per category</td></tr>
+<tr><td style="padding:12px">AI stats sponsor</td><td style="padding:12px">Last line of the blue AI visits widget</td><td style="padding:12px">US$10 a week</td></tr>
+<tr><td style="padding:12px">Search sponsor</td><td style="padding:12px">Above search results</td><td style="padding:12px">US$3 a week per category</td></tr>
+</tbody></table>
+<p class="nt2" style="margin-top:14px">Links use <code>rel="sponsored noopener"</code>. Empty slots always say “Your tool here” and point here.</p>
+</section>
+<section class="wd2" id="contact"><div class="wh"><h2>Ask about a sponsorship</h2><p>Stored as a review lead with topic sponsorship. Follow-up is manual from ${CONTACT_EMAIL}.</p></div>
+<form class="frm" method="post" action="/api/trust/review-leads">
+<input type="hidden" name="source" value="sponsorship" />
+<input type="hidden" name="topic" value="sponsorship" />
+<label class="hp" aria-hidden="true" style="position:absolute;left:-9999px;height:1px;width:1px;overflow:hidden">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
+<label>Name<input type="text" name="name" autocomplete="name" required minlength="2" /></label>
+<label>Email<input type="email" name="email" autocomplete="email" required /></label>
+<label class="wd">Tool URL<input type="url" name="url" placeholder="https://" /></label>
+<label class="wd">Message<textarea name="message" required placeholder="Which slot, and for which listing?"></textarea></label>
+<label class="wd ck"><input type="checkbox" name="consent" value="yes" required /><span>I agree that AIskimo and AI×CYBER may store my contact details and message to follow up on this sponsorship request.</span></label>
+<div class="wd fb"><button class="btn bl" type="submit">Contact us</button><p>We'll follow up from ${CONTACT_EMAIL}. No automated emails.</p></div>
+</form>
+</section>`;
+  return layout({
+    title: 'Advertise | AIskimo',
+    description:
+      'Temporary AIskimo advertise page: paid spot prices and a sponsorship enquiry form.',
+    path: '/advertise',
+    origin,
+    body,
+    active: 'home',
+    noindex: true,
+    shell: 'home',
+    pgClass: 'pg np',
+    mainClass: 'wrap',
+    pagesCss: true,
+    pagesJs: true,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Advertise', path: '/advertise' },
     ],
   });
 }

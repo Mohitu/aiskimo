@@ -5,7 +5,7 @@
  * KV keys on a timer / threshold — never one KV put per request.
  *
  * Keys (AISKIMO_CACHE):
- * - visits:v1:rollup  — { total, days: {YYYY-MM-DD: [c,m,a,p]}, hoursDay, hours:[], bots:{day:{name:n}}, checks:{day:{...}}, updatedAt }
+ * - visits:v1:rollup  — { total, days: {YYYY-MM-DD: [c,m,a,p,h]}, hoursDay, hours:[], bots:{day:{name:n}}, checks:{day:{...}}, updatedAt }
  *
  * Preview policy: do not write remote KV unless explicitly enabled
  * (AISKIMO_VISITS_KV_WRITE=1). Reads still merge any seeded rollup.
@@ -33,7 +33,7 @@ export type VisitsKv = {
   put: (key: string, value: string, opts?: { expirationTtl?: number }) => Promise<void>;
 };
 
-type DayCounts = [number, number, number, number]; // c,m,a,p
+type DayCounts = [number, number, number, number, number]; // c,m,a,p,human
 
 type Rollup = {
   total: number;
@@ -56,12 +56,22 @@ type Pending = {
   lastFlush: number;
 };
 
-const GROUP_INDEX: Record<VisitGroup, 0 | 1 | 2 | 3> = {
+const GROUP_INDEX: Record<VisitGroup, 0 | 1 | 2 | 3 | 4> = {
   crawlers: 0,
   mcp: 1,
   assistants: 2,
   api: 3,
+  human: 4,
 };
+
+function blankDay(): DayCounts {
+  return [0, 0, 0, 0, 0];
+}
+
+function normalizeDay(cur: number[] | undefined): DayCounts {
+  const c = cur ?? blankDay();
+  return [c[0] || 0, c[1] || 0, c[2] || 0, c[3] || 0, c[4] || 0];
+}
 
 const BOT_VENDOR = new Map(KNOWN_AI_BOTS.map((b) => [b.name, b.vendor]));
 
@@ -91,8 +101,7 @@ function pending(): Pending {
 }
 
 function addDay(map: Record<string, DayCounts>, day: string, group: VisitGroup, n = 1): void {
-  const cur = map[day] ?? [0, 0, 0, 0];
-  const next: DayCounts = [cur[0], cur[1], cur[2], cur[3]];
+  const next = normalizeDay(map[day]);
   next[GROUP_INDEX[group]] += n;
   map[day] = next;
 }
@@ -151,8 +160,9 @@ function mergeIntoRollup(base: Rollup, delta: Pending): Rollup {
   const { day, hour } = sydneyParts();
   const days = { ...base.days };
   for (const [d, counts] of Object.entries(delta.days)) {
-    const cur = days[d] ?? [0, 0, 0, 0];
-    days[d] = [cur[0] + counts[0], cur[1] + counts[1], cur[2] + counts[2], cur[3] + counts[3]];
+    const cur = normalizeDay(days[d]);
+    const add = normalizeDay(counts);
+    days[d] = [cur[0] + add[0], cur[1] + add[1], cur[2] + add[2], cur[3] + add[3], cur[4] + add[4]];
   }
 
   let hoursDay = base.hoursDay;
@@ -231,8 +241,8 @@ function rollupToPayload(r: Rollup, now: Date = new Date()): VisitsPayload {
   const dayRows: DayRow[] = past
     .filter((d) => r.days[d])
     .map((d) => {
-      const c = r.days[d] ?? [0, 0, 0, 0];
-      return [d, c[0], c[1], c[2], c[3]];
+      const c = normalizeDay(r.days[d]);
+      return [d, c[0], c[1], c[2], c[3], c[4]];
     });
 
   const hours =
@@ -255,7 +265,7 @@ function rollupToPayload(r: Rollup, now: Date = new Date()): VisitsPayload {
   };
 }
 
-/** Record one AI visit into the isolate buffer (no KV write). */
+/** Record one visit into the isolate buffer (no KV write). Human never increments total/hours. */
 export function bufferVisit(path: string, ua: string, now: Date = new Date()): boolean {
   const classified = classifyVisit(path, ua);
   if (!classified) return false;
@@ -265,9 +275,11 @@ export function bufferVisit(path: string, ua: string, now: Date = new Date()): b
     p.hoursDay = day;
     p.hours = blankHours();
   }
-  p.totalDelta += 1;
   addDay(p.days, day, classified.group, 1);
-  p.hours[hour] = (p.hours[hour] ?? 0) + 1;
+  if (classified.group !== 'human') {
+    p.totalDelta += 1;
+    p.hours[hour] = (p.hours[hour] ?? 0) + 1;
+  }
   if (classified.bot) addBot(p.bots, day, classified.bot, 1);
   p.dirty = true;
   return true;
@@ -329,7 +341,7 @@ export function seedPendingFromPayload(payload: VisitsPayload): void {
   const p = emptyPending();
   p.totalDelta = payload.total;
   for (const row of payload.days) {
-    p.days[row[0]] = [row[1], row[2], row[3], row[4]];
+    p.days[row[0]] = [row[1], row[2], row[3], row[4], row[5] ?? 0];
   }
   const { day } = sydneyParts();
   p.hoursDay = day;
