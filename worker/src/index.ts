@@ -556,6 +556,7 @@ async function rebuildSeoCacheJob(
     debounce: opts?.debounce ?? true,
     archiveCounts: { agents, feed },
     gaugeDays,
+    deployId: ssrDeployId(env),
   });
   if (result.warned || result.writesToday >= SEO_CACHE_WRITE_WARN) {
     console.warn(
@@ -1442,7 +1443,7 @@ export default {
 
       if (path === '/llms.txt' && method === 'GET') {
         const kv = asCacheKv(env.AISKIMO_CACHE);
-        const cached = await loadLlmsTxt(kv);
+        const cached = await loadLlmsTxt(kv, ssrDeployId(env));
         const body =
           cached ??
           renderLlmsTxt(pub, await getPublishedCatalogue(sql!));
@@ -1465,7 +1466,7 @@ export default {
           return secure(res);
         }
         const kv = asCacheKv(env.AISKIMO_CACHE);
-        const cached = await loadLlmsFullTxt(kv, page);
+        const cached = await loadLlmsFullTxt(kv, page, ssrDeployId(env));
         if (cached) {
           const res = new Response(cached, {
             headers: {
@@ -1600,7 +1601,7 @@ export default {
             cache,
             ssrPageCacheKey(['page', 'home'], { deployId: ssrDeployId(env) }),
             async () => {
-              const fromKv = await loadHomeHtml(asCacheKv(env.AISKIMO_CACHE));
+              const fromKv = await loadHomeHtml(asCacheKv(env.AISKIMO_CACHE), ssrDeployId(env));
               if (fromKv) return fromKv;
               const db = requireSql();
               const totalPublished = await countPublished(db);
@@ -2238,7 +2239,7 @@ export default {
             const cached = await getCachedSsrPage(
               cache,
               ssrPageCacheKey(['page', 'url', path], { deployId: ssrDeployId(env) }),
-              async () => (await loadScaleHubHtml(kv, path)) || '',
+              async () => (await loadScaleHubHtml(kv, path, ssrDeployId(env))) || '',
               EDGE_HTML_TTL_SECONDS,
             );
             if (cached.body) {
@@ -2297,7 +2298,7 @@ export default {
             const cached = await getCachedSsrPage(
               cache,
               ssrPageCacheKey(['page', 'url', path], { deployId: ssrDeployId(env) }),
-              async () => (await loadScaleHubHtml(kv, path)) || '',
+              async () => (await loadScaleHubHtml(kv, path, ssrDeployId(env))) || '',
               EDGE_HTML_TTL_SECONDS,
             );
             if (cached.body) {

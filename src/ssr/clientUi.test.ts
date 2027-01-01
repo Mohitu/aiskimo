@@ -94,20 +94,20 @@ describe.runIf(chromeExecutablePath() != null)('Live AI stats odometer', () => {
         return route.fulfill({ status: 204, body: '' });
       });
       await page.goto('https://aiskimo.com/', { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => {
+      await page.waitForFunction(`() => {
         const od = document.querySelector('[data-od]');
         return Boolean(od && od.querySelectorAll(':scope > span').length >= 7);
-      });
-      const report = await page.evaluate(() => {
-        const total = document.querySelector('[data-total]')?.textContent || '';
+      }`);
+      const report = (await page.evaluate(`(() => {
+        const total = (document.querySelector('[data-total]') || {}).textContent || '';
         const digits = Array.from(document.querySelectorAll('[data-od] > span > span'))
           .map((e) => {
-            const m = (e as HTMLElement).style.transform.match(/translateY\(-(\d+)em\)/);
+            const m = (e.style.transform || '').match(/translateY\\(-(\\d+)em\\)/);
             return m ? m[1] : '?';
           })
           .join('');
         return { total, digits, sample: Boolean(document.querySelector('[data-sample]')) };
-      });
+      })()`)) as { total: string; digits: string; sample: boolean };
       expect(report.total).toBe('1,234,567');
       expect(report.digits).toBe('1234567');
       expect(report.sample).toBe(true);

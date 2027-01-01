@@ -6,6 +6,7 @@ import {
   buildAndStoreTextPages,
   clearTextPageMemo,
   HOME_KV_HTML,
+  homeKvHtmlKey,
   loadHomeHtml,
   loadLlmsTxt,
 } from './textPageCache';
@@ -52,5 +53,17 @@ describe('textPageCache', () => {
     const llms = await loadLlmsTxt(kv);
     expect(llms).toContain('# AIskimo');
     expect(llms).toContain('/tools/');
+  });
+
+  it('keys home HTML by deploy id so a new upload cannot read the previous body', async () => {
+    clearTextPageMemo();
+    const kv = createMemoryCacheKv();
+    const pool = Array.from({ length: 5 }, (_, i) => listing(i + 1));
+    await buildAndStoreTextPages(kv, 'https://aiskimo.com', pool, undefined, 'upload-1');
+    expect(homeKvHtmlKey('upload-1')).toBe('text:v6.upload-1:home:html');
+    expect(await kv.get(homeKvHtmlKey('upload-1'))).toContain('Tool 1');
+    expect(await loadHomeHtml(kv, 'upload-1')).toContain('Tool 1');
+    expect(await loadHomeHtml(kv, 'upload-2')).toBeNull();
+    expect(await loadHomeHtml(kv)).toBeNull();
   });
 });
