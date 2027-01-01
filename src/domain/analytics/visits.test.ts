@@ -39,7 +39,14 @@ describe('visit classification', () => {
     });
     expect(classifyVisit('/', 'Mozilla GPTBot')).toMatchObject({ group: 'crawlers', bot: 'GPTBot' });
     expect(classifyVisit('/api/trust/visits', 'GPTBot')).toBeNull();
-    expect(classifyVisit('/', 'Mozilla/5.0 Chrome')).toBeNull();
+    expect(classifyVisit('/', 'Mozilla/5.0 Chrome')).toMatchObject({ group: 'human' });
+    expect(classifyVisit('/aiskimo-ui.js', 'Mozilla/5.0 Chrome')).toBeNull();
+  });
+
+  it('never counts human visits toward AI total', () => {
+    resetVisitsBufferForTests();
+    expect(bufferVisit('/', 'Mozilla/5.0 (Macintosh) Chrome/120')).toBe(true);
+    expect(peekPendingForTests().totalDelta).toBe(0);
   });
 
   it('excludes own scanners and test browsers', () => {
@@ -70,6 +77,20 @@ describe('visits store', () => {
     expect(kv.store.has('visits:v1:rollup')).toBe(true);
   });
 
+  it('surfaces counts from KV after a single write-enabled flush', async () => {
+    const kv = memKv();
+    expect(bufferVisit('/api/mcp', 'ClaudeBot')).toBe(true);
+    expect(bufferVisit('/llms.txt', 'GPTBot')).toBe(true);
+    expect(bufferVisit('/', 'Mozilla/5.0 Chrome')).toBe(true); // human: not in total
+    expect(await flushVisitsIfNeeded(kv, { AISKIMO_VISITS_KV_WRITE: '1' }, { force: true })).toBe(
+      true,
+    );
+    resetVisitsBufferForTests();
+    const payload = await readVisitsPayload(kv);
+    expect(payload.total).toBe(2);
+    expect(payload.hours.some((n) => n > 0)).toBe(true);
+  });
+
   it('builds a client-valid payload once days exist', async () => {
     bufferVisit('/llms.txt', 'OAI-SearchBot');
     bufferVisit('/', 'Claude-User');
@@ -84,7 +105,7 @@ describe('visits store', () => {
     // Force a past day row by buffering with a mocked clock is hard; instead
     // inject via pending after reset pattern: put yesterday manually.
     const p = peekPendingForTests();
-    p.days['2026-12-30'] = [1, 0, 0, 0];
+    p.days['2026-12-30'] = [1, 0, 0, 0, 0];
     p.dirty = true;
     const full = await readVisitsPayload(undefined);
     expect(isValidVisitsPayload(full)).toBe(true);

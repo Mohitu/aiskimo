@@ -401,7 +401,7 @@ describe.runIf(chromeExecutablePath() != null)('Round 23 Playwright modal discla
         disclaimer?: string;
       };
       expect(report.ok, JSON.stringify(report)).toBe(true);
-      expect(report.foldH).toBe(752);
+      expect(report.foldH).toBe(834);
       expect(report.deClamp).toBe('2');
       expect(report.deLines).toBeLessThanOrEqual(2);
       expect(report.mfpVisible).toBe(true);

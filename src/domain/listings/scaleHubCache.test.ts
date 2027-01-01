@@ -7,6 +7,7 @@ import {
   buildAndStoreScaleHubs,
   clearScaleHubMemo,
   loadScaleHubHtml,
+  scaleHubKvHtmlKey,
 } from './scaleHubCache';
 import { categoryPermissionsPath } from './scalePages';
 
@@ -70,5 +71,16 @@ describe('scaleHubCache', () => {
     expect(html).toBeTruthy();
     expect(html).toContain('permissions');
     expect(html).toContain('rel="canonical"');
+  });
+
+  it('keys hub HTML by deploy id so a new upload cannot read the previous body', async () => {
+    clearScaleHubMemo();
+    const kv = createMemoryCacheKv();
+    const pool = withPermissions(8);
+    await buildAndStoreScaleHubs(kv, 'https://aiskimo.com', pool, undefined, 'upload-1');
+    const path = categoryPermissionsPath('mcp', 1);
+    expect(scaleHubKvHtmlKey('upload-1')).toBe('text:v6.upload-1:scale-hubs:html');
+    expect(await loadScaleHubHtml(kv, path, 'upload-1')).toContain('permissions');
+    expect(await loadScaleHubHtml(kv, path, 'upload-2')).toBeNull();
   });
 });

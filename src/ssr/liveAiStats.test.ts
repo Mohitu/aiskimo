@@ -10,6 +10,9 @@ describe('live AI stats component', () => {
     expect(html).toContain('AI agents reading AIskimo');
     expect(html).toContain('data-src="crawlers"');
     expect(html).toContain('Checked before installing');
+    expect(html).toContain('Human visits per day');
+    expect(html).toContain('data-aa');
+    expect(html).toContain('Your tool here');
     expect(html).not.toContain('Front Row');
   });
 });

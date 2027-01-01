@@ -244,7 +244,8 @@ export function designTileHtml(
   const head = `<div class="top"><div class="hd"><span class="rk">#${rank}</span><h3>${openButton(listing, origin)}</h3></div>${slabHtml(listing, trustDisp)}</div>`;
 
   if (kind === 'sm') {
-    return `<article class="tile sm ${type}${pos}">${head}${chipsHtml(listing, 2)}<div class="ft">${reportLink(origin, listing)}</div></article>`;
+    // Design small tiles: rank, name, Trust Score, chips. No report footer.
+    return `<article class="tile sm ${type}${pos}">${head}${chipsHtml(listing, 2)}</article>`;
   }
 
   const desc = clipAtWord(listing.description, kind === 'xl' ? 220 : 140);

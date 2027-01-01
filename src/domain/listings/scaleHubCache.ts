@@ -16,12 +16,22 @@ import {
 } from './scalePages';
 import { renderCategoryPermissionsPage, renderPermissionTagPage } from '@/ssr/pages';
 import { DIRECTORY_PAGE_SIZE } from './pagination';
+import { ssrDesignCacheToken } from './mosaicCache';
 
-export const SCALE_HUB_KV_PREFIX = 'text:v1:';
-export const SCALE_HUB_KV_HTML = `${SCALE_HUB_KV_PREFIX}scale-hubs:html`;
+export function scaleHubKvPrefix(deployId?: string | null): string {
+  return `text:${ssrDesignCacheToken(deployId)}:`;
+}
+
+export function scaleHubKvHtmlKey(deployId?: string | null): string {
+  return `${scaleHubKvPrefix(deployId)}scale-hubs:html`;
+}
+
+/** Design-only default (no deploy id). Prefer {@link scaleHubKvHtmlKey} when a deploy id is known. */
+export const SCALE_HUB_KV_PREFIX = scaleHubKvPrefix();
+export const SCALE_HUB_KV_HTML = scaleHubKvHtmlKey();
 
 const ISOLATE_TTL_MS = 5 * 60 * 1000;
-type Memo = { at: number; map: Record<string, string> };
+type Memo = { at: number; key: string; map: Record<string, string> };
 let memo: Memo | null = null;
 
 /** Test helper. */
@@ -69,14 +79,16 @@ export async function buildAndStoreScaleHubs(
   origin: string,
   listings: Listing[],
   gate?: KvWriteGate,
+  deployId?: string | null,
 ): Promise<ScaleHubBuildResult> {
   const map = buildScaleHubHtmlMap(origin, listings);
   const body = JSON.stringify(map);
   const builtAt = new Date().toISOString();
+  const key = scaleHubKvHtmlKey(deployId);
   let puts = 0;
   let skipped = 0;
   if (gate) {
-    const changed = await gate.putIfChanged(SCALE_HUB_KV_HTML, body, {
+    const changed = await gate.putIfChanged(key, body, {
       builtAt,
       n: String(Object.keys(map).length),
       kind: 'scale-hubs',
@@ -84,24 +96,24 @@ export async function buildAndStoreScaleHubs(
     if (changed) puts = 1;
     else skipped = 1;
   } else {
-    const existing = await kv.get(SCALE_HUB_KV_HTML);
+    const existing = await kv.get(key);
     if (existing === body) {
       skipped = 1;
     } else {
-      await kv.put(SCALE_HUB_KV_HTML, body, {
+      await kv.put(key, body, {
         metadata: { builtAt, n: String(Object.keys(map).length), kind: 'scale-hubs' },
       });
       puts = 1;
     }
   }
-  memo = { at: Date.now(), map };
-  return { keys: [SCALE_HUB_KV_HTML], puts, skipped, paths: Object.keys(map).length };
+  memo = { at: Date.now(), key, map };
+  return { keys: [key], puts, skipped, paths: Object.keys(map).length };
 }
 
-async function readMap(kv: CacheKv): Promise<Record<string, string> | null> {
+async function readMap(kv: CacheKv, key: string): Promise<Record<string, string> | null> {
   const now = Date.now();
-  if (memo && now - memo.at < ISOLATE_TTL_MS) return memo.map;
-  const raw = await kv.get(SCALE_HUB_KV_HTML);
+  if (memo && memo.key === key && now - memo.at < ISOLATE_TTL_MS) return memo.map;
+  const raw = await kv.get(key);
   if (!raw) {
     memo = null;
     return null;
@@ -109,7 +121,7 @@ async function readMap(kv: CacheKv): Promise<Record<string, string> | null> {
   try {
     const parsed = JSON.parse(raw) as Record<string, string>;
     if (!parsed || typeof parsed !== 'object') return null;
-    memo = { at: now, map: parsed };
+    memo = { at: now, key, map: parsed };
     return parsed;
   } catch {
     return null;
@@ -120,9 +132,10 @@ async function readMap(kv: CacheKv): Promise<Record<string, string> | null> {
 export async function loadScaleHubHtml(
   kv: CacheKv | undefined,
   path: string,
+  deployId?: string | null,
 ): Promise<string | null> {
   if (!kv) return null;
-  const map = await readMap(kv);
+  const map = await readMap(kv, scaleHubKvHtmlKey(deployId));
   if (!map) return null;
   return map[path] ?? null;
 }

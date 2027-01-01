@@ -6,6 +6,7 @@
 import type { Listing } from './types';
 import type { CacheKv } from './cacheKv';
 import type { KvWriteGate } from './kvWriteGate';
+import { ssrDesignCacheToken } from './mosaicCache';
 import { renderHome } from '@/ssr/pages';
 import {
   LLMS_FULL_PAGE_SIZE,
@@ -16,13 +17,31 @@ import {
 import { isListingIndexable } from './seoIndexability';
 import { sortByTrustScore } from './mosaic';
 
-export const TEXT_KV_PREFIX = 'text:v1:';
-export const HOME_KV_HTML = `${TEXT_KV_PREFIX}home:html`;
-export const LLMS_KV_TXT = `${TEXT_KV_PREFIX}llms.txt`;
-export const LLMS_FULL_KV_PREFIX = `${TEXT_KV_PREFIX}llms-full:`;
+/** Design + optional deploy id so a new upload never reads a previous KV HTML body. */
+export function textKvPrefix(deployId?: string | null): string {
+  return `text:${ssrDesignCacheToken(deployId)}:`;
+}
 
-export function llmsFullKvKey(page: number): string {
-  return `${LLMS_FULL_KV_PREFIX}${page}`;
+export function homeKvHtmlKey(deployId?: string | null): string {
+  return `${textKvPrefix(deployId)}home:html`;
+}
+
+export function llmsKvTxtKey(deployId?: string | null): string {
+  return `${textKvPrefix(deployId)}llms.txt`;
+}
+
+export function llmsFullKvPrefix(deployId?: string | null): string {
+  return `${textKvPrefix(deployId)}llms-full:`;
+}
+
+/** Design-only default (no deploy id). Prefer the *Key helpers when a deploy id is known. */
+export const TEXT_KV_PREFIX = textKvPrefix();
+export const HOME_KV_HTML = homeKvHtmlKey();
+export const LLMS_KV_TXT = llmsKvTxtKey();
+export const LLMS_FULL_KV_PREFIX = llmsFullKvPrefix();
+
+export function llmsFullKvKey(page: number, deployId?: string | null): string {
+  return `${llmsFullKvPrefix(deployId)}${page}`;
 }
 
 const ISOLATE_TTL_MS = 5 * 60 * 1000;
@@ -82,6 +101,7 @@ export async function buildAndStoreTextPages(
   origin: string,
   listings: Listing[],
   gate?: KvWriteGate,
+  deployId?: string | null,
 ): Promise<TextPageCacheBuildResult> {
   const published = listings.filter((l) => l.status === 'published');
   const homeListings = sortByTrustScore(published).slice(0, 120);
@@ -97,29 +117,31 @@ export async function buildAndStoreTextPages(
   let puts = 0;
   let skipped = 0;
 
-  const homeResult = await putBody(kv, gate, HOME_KV_HTML, homeHtml, {
+  const homeKey = homeKvHtmlKey(deployId);
+  const llmsKey = llmsKvTxtKey(deployId);
+  const homeResult = await putBody(kv, gate, homeKey, homeHtml, {
     builtAt,
     kind: 'home',
     n: String(published.length),
   });
-  keys.push(HOME_KV_HTML);
+  keys.push(homeKey);
   if (homeResult === 'put') puts += 1;
   else skipped += 1;
-  remember(HOME_KV_HTML, homeHtml);
+  remember(homeKey, homeHtml);
 
-  const llmsResult = await putBody(kv, gate, LLMS_KV_TXT, llms, {
+  const llmsResult = await putBody(kv, gate, llmsKey, llms, {
     builtAt,
     kind: 'llms',
   });
-  keys.push(LLMS_KV_TXT);
+  keys.push(llmsKey);
   if (llmsResult === 'put') puts += 1;
   else skipped += 1;
-  remember(LLMS_KV_TXT, llms);
+  remember(llmsKey, llms);
 
   for (let page = 1; page <= fullPages; page++) {
     if (!isLlmsFullPageInRange(indexableCount, page)) continue;
     const body = renderLlmsFullTxt(origin, published, { page });
-    const key = llmsFullKvKey(page);
+    const key = llmsFullKvKey(page, deployId);
     const result = await putBody(kv, gate, key, body, {
       builtAt,
       kind: 'llms-full',
@@ -134,21 +156,28 @@ export async function buildAndStoreTextPages(
   return { keys, puts, skipped, llmsFullPages: fullPages };
 }
 
-export async function loadHomeHtml(kv: CacheKv | undefined): Promise<string | null> {
+export async function loadHomeHtml(
+  kv: CacheKv | undefined,
+  deployId?: string | null,
+): Promise<string | null> {
   if (!kv) return null;
-  return readCached(kv, HOME_KV_HTML);
+  return readCached(kv, homeKvHtmlKey(deployId));
 }
 
-export async function loadLlmsTxt(kv: CacheKv | undefined): Promise<string | null> {
+export async function loadLlmsTxt(
+  kv: CacheKv | undefined,
+  deployId?: string | null,
+): Promise<string | null> {
   if (!kv) return null;
-  return readCached(kv, LLMS_KV_TXT);
+  return readCached(kv, llmsKvTxtKey(deployId));
 }
 
 export async function loadLlmsFullTxt(
   kv: CacheKv | undefined,
   page: number,
+  deployId?: string | null,
 ): Promise<string | null> {
   if (!kv) return null;
   if (!Number.isInteger(page) || page < 1) return null;
-  return readCached(kv, llmsFullKvKey(page));
+  return readCached(kv, llmsFullKvKey(page, deployId));
 }

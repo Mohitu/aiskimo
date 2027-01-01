@@ -42,10 +42,10 @@ import { listIndexableGaugeDayKeys } from './threatGauge';
  * - compare:v2:index  (pairs + byListing + catalogue generation; no listing bodies)
  * - compare:v2:listing-b:<0-31>  (is-safe shards, hash buckets)
  * - compare:v2:pair-b:<0-31>  (compare shards, hash buckets)
- * - text:v1:home:html
- * - text:v1:llms.txt
- * - text:v1:llms-full:<page>  (one key per llms-full page)
- * - text:v1:scale-hubs:html  (category permissions + permission tag page 1)
+ * - text:<designVersion>[.<deployId>]:home:html
+ * - text:<designVersion>[.<deployId>]:llms.txt
+ * - text:<designVersion>[.<deployId>]:llms-full:<page>  (one key per llms-full page)
+ * - text:<designVersion>[.<deployId>]:scale-hubs:html  (category permissions + permission tag page 1)
  */
 export const REQUEST_SPEED_CACHE_KEYS = {
   compareIndex: COMPARE_KV_INDEX,
@@ -94,6 +94,7 @@ export async function rebuildSeoCaches(
     now?: Date;
     archiveCounts?: SitemapArchiveCounts;
     gaugeDays?: string[];
+    deployId?: string | null;
   },
 ): Promise<SeoCacheRebuildResult> {
   const opened = await openKvWriteGate(kv, opts?.now ?? new Date());
@@ -138,8 +139,8 @@ export async function rebuildSeoCaches(
   const compare = await buildAndStoreComparePairsIndex(kv, listings, opened.gate, {
     shards: true,
   });
-  const text = await buildAndStoreTextPages(kv, origin, listings, opened.gate);
-  const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings, opened.gate);
+  const text = await buildAndStoreTextPages(kv, origin, listings, opened.gate, opts?.deployId);
+  const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings, opened.gate, opts?.deployId);
   const fin = await opened.finalize({
     builtAt: sitemap.builtAt,
     childPaths: sitemap.childPaths,
@@ -189,7 +190,7 @@ export async function writeRequestSpeedCachesOnly(
   kv: CacheKv,
   origin: string,
   listings: Listing[],
-  opts?: { now?: Date },
+  opts?: { now?: Date; deployId?: string | null },
 ): Promise<RequestSpeedCacheWriteResult> {
   const now = opts?.now ?? new Date();
   const day = now.toISOString().slice(0, 10);
@@ -222,8 +223,8 @@ export async function writeRequestSpeedCachesOnly(
   const compare = await buildAndStoreComparePairsIndex(kv, listings, undefined, {
     shards: true,
   });
-  const text = await buildAndStoreTextPages(kv, origin, listings);
-  const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings);
+  const text = await buildAndStoreTextPages(kv, origin, listings, undefined, opts?.deployId);
+  const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings, undefined, opts?.deployId);
   const puts = compare.puts + text.puts + scaleHubs.puts;
   const skipped = compare.skipped + text.skipped + scaleHubs.skipped;
   const keys = [...compare.keys, ...text.keys, ...scaleHubs.keys];
