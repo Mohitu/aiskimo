@@ -152,6 +152,13 @@ import {
   analyticsSampleRate,
   shouldSampleAnalytics,
 } from '../../src/domain/analytics/sampleRate';
+import type { CheckVerdict } from '../../src/domain/analytics/visits';
+import {
+  bufferCheckVerdict,
+  bufferVisit,
+  flushVisitsIfNeeded,
+  readVisitsPayload,
+} from '../../src/domain/analytics/visitsStore';
 import {
   ARCHIVE_PAGE_SIZE,
   archiveAgentByKey,
@@ -238,8 +245,14 @@ export interface Env {
   /**
    * Workers KV for prebuilt sitemaps + alternatives candidate index.
    * Create the namespace at deploy; request handlers never build sitemaps inline.
+   * Also hosts the visits:v1:rollup blob when AISKIMO_VISITS_KV_WRITE is enabled.
    */
   AISKIMO_CACHE?: KVNamespace;
+  /**
+   * Preview-safe gate for durable visit counter KV puts.
+   * Unset / 0 = memory-only (default for preview). Set to 1 to flush rollups.
+   */
+  AISKIMO_VISITS_KV_WRITE?: string;
   /** Optional GitHub token for authenticated advisories / repo API (5k req/hr). */
   GITHUB_TOKEN?: string;
 }
@@ -679,6 +692,18 @@ export default {
     const requestHost = url.hostname;
     const secure = (res: Response) => withSecurity(res, requestHost);
 
+    const scheduleVisitCount = (countPath: string) => {
+      if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') return;
+      if (isStaticAssetPath(countPath)) return;
+      const ua = req.headers.get('user-agent') || '';
+      ctx.waitUntil(
+        (async () => {
+          bufferVisit(countPath, ua);
+          await flushVisitsIfNeeded(env.AISKIMO_CACHE, env);
+        })().catch(() => undefined),
+      );
+    };
+
     // www → apex and http → https (leave *.workers.dev preview hosts alone)
     const hostCanon = apexHttpsRedirectUrl(req);
     if (hostCanon && (method === 'GET' || method === 'HEAD')) {
@@ -692,6 +717,9 @@ export default {
       return secure(Response.redirect(canon, 301));
     }
     path = path.replace(/\/$/, '') || '/';
+
+    // Live AI stats: buffer AI crawler / MCP / assistant / API hits (never KV-per-request).
+    scheduleVisitCount(path);
 
     // Legacy agent API redirects / 405 (relative Location — same-origin)
     if (path.startsWith('/api/agents')) {
@@ -998,13 +1026,28 @@ export default {
         return secure(res);
       }
 
+      if (path === '/api/trust/visits' && method === 'GET') {
+        const payload = await readVisitsPayload(env.AISKIMO_CACHE);
+        const res = Response.json(payload, {
+          headers: {
+            'cache-control': 'public, max-age=20',
+            'access-control-allow-origin': '*',
+          },
+        });
+        await logRequest(env, req, path, 200, 'api');
+        return secure(res);
+      }
+
       if (path === '/api/trust/check-before-install' && method === 'GET') {
-        const res = Response.json(
-          await checkBeforeInstallVerdict(sql!, {
-            url: url.searchParams.get('url') || undefined,
-            slug: url.searchParams.get('slug') || undefined,
-          }),
-        );
+        const verdictBody = await checkBeforeInstallVerdict(sql!, {
+          url: url.searchParams.get('url') || undefined,
+          slug: url.searchParams.get('slug') || undefined,
+        });
+        const v = (verdictBody as { verdict?: string }).verdict;
+        if (v === 'pass' || v === 'caution' || v === 'block' || v === 'unknown') {
+          bufferCheckVerdict(v as CheckVerdict);
+        }
+        const res = Response.json(verdictBody);
         await logRequest(env, req, path, 200, 'api');
         return secure(res);
       }

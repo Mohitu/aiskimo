@@ -70,15 +70,41 @@ export function githubRepoSubpath(raw: string | undefined | null): string {
   }
 }
 
+/**
+ * Canonical key for matching product / registry / GitHub URLs.
+ * Lowercases host (and path, so GitHub owner/repo and npm/PyPI package names match),
+ * strips www., trailing slash, .git, query, and fragment; ignores http vs https;
+ * accepts bare domains (e2b.dev) and host/path without a scheme.
+ */
 export function normalizeListingUrlKey(raw: string): string {
+  let value = raw.trim();
+  if (!value) return '';
+  // git@github.com:owner/repo(.git) → comparable https form
+  const ssh = value.match(/^git@([^:]+):(.+)$/i);
+  if (ssh) value = `https://${ssh[1]}/${ssh[2]}`;
+  if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
   try {
-    const u = new URL(raw);
-    const host = u.hostname.replace(/^www\./, '').toLowerCase();
-    const path = u.pathname.replace(/\/+$/, '') || '/';
-    return `${host}${path}`.toLowerCase();
+    const u = new URL(value);
+    const host = u.hostname.replace(/^www\./i, '').toLowerCase();
+    const path = u.pathname
+      .replace(/\.git$/i, '')
+      .replace(/\/+$/, '')
+      .toLowerCase();
+    return `${host}${path}`;
   } catch {
     return raw.trim().toLowerCase();
   }
+}
+
+/** True when two URLs refer to the same install target under normalizeListingUrlKey. */
+export function listingUrlsMatch(a: string | undefined | null, b: string | undefined | null): boolean {
+  if (!a?.trim() || !b?.trim()) return false;
+  const ka = normalizeListingUrlKey(a);
+  const kb = normalizeListingUrlKey(b);
+  if (ka && kb && ka === kb) return true;
+  const ra = normalizeGithubRepoUrl(a);
+  const rb = normalizeGithubRepoUrl(b);
+  return Boolean(ra && rb && ra === rb);
 }
 
 /**

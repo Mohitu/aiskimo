@@ -6,7 +6,6 @@
  * SSR reproduces that chrome so Trust Index pages feel like the same product.
  */
 
-import { enabledListedOnLinks } from '@/config/listedOn';
 import { color as tokenColor, font as tokenFont, radius, shadow } from '@/theme/tokens';
 import { clipTitle } from '@/ssr/title';
 import { DESIGN_CSS } from '@/ssr/designCss';
@@ -37,21 +36,6 @@ export type NavActive =
   | 'agents'
   | 'privacy'
   | 'listing';
-
-function listedOnStrip(): string {
-  const links = enabledListedOnLinks();
-  if (!links.length) return '';
-  const anchors = links
-    .map(
-      (l) =>
-        `<a href="${escapeHtml(l.href)}" rel="noopener" target="_blank">${escapeHtml(l.label)}</a>`,
-    )
-    .join('\n  ');
-  return `<nav class="site-listed-on" aria-label="Listed on">
-  <span>Listed on:</span>
-  ${anchors}
-</nav>`;
-}
 
 export function escapeHtml(value: string): string {
   return stripEmDashes(value)
@@ -260,19 +244,10 @@ a.chip,a.chip:hover,a.chip:focus-visible,a.chip:visited{position:relative;z-inde
   const pgClass = opts.pgClass ?? 'pg';
   const mainClassAttr = opts.mainClass ? ` class="${escapeHtml(opts.mainClass)}"` : '';
 
-  const designFooter = `<footer class="foot"><div class="wrap">
-    <div><a class="logo" href="/"><img src="${escapeHtml(logoSrc)}" alt="">AIskimo</a>
-      <p>Operated by AI×CYBER. Automated scores with evidence. Not a penetration test or certification.</p>
-      ${listedOnStrip()}
-    </div>
-    <nav class="fl4" aria-label="Footer">
-      <div><a href="/directory">Directory</a><a href="/checked">Checked</a><a href="/agent-security">Agent security</a><a href="/security-skills">Security skills</a></div>
-      <div><a href="/threat-gauge">Threat gauge</a><a href="/check">Check</a><a href="/about">About</a><a href="/methodology">Methodology</a></div>
-      <div><a href="/connect">MCP setup</a><a href="/archive">Archive</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
-      <div><a href="${COMPANY_URL}">aixcyber.com</a><a href="${COMPANY_LINKEDIN}">LinkedIn</a><a href="/sitemap.xml">Sitemap</a><a href="/llms.txt">llms.txt</a></div>
-    </nav>
-  </div></footer>`;
+  // v5 handoff footer (links use live site paths; listed-on strip is not in the design).
+  const designFooter = `<footer class="foot"><div class="wrap"><div><a class="logo" href="/"><img src="${escapeHtml(logoSrc)}" alt="">AIskimo</a><p>Operated by AI×CYBER. Automated scores with evidence. Not a penetration test or certification.</p></div><nav class="fl4" aria-label="Footer"><div><a href="/search">Directory</a><a href="/checked">Checked</a><a href="/agent-security">Agent security</a><a href="/security-skills">Security skills</a></div><div><a href="/threat-gauge">Threat gauge</a><a href="/check">Check</a><a href="/about">About</a><a href="/methodology">Methodology</a></div><div><a href="/connect">MCP setup</a><a href="/archive">Archive</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div><div><a href="${COMPANY_URL}" target="_blank" rel="noopener">aixcyber.com</a><a href="${COMPANY_LINKEDIN}" target="_blank" rel="noopener">LinkedIn</a><a href="/sitemap.xml">Sitemap</a><a href="/llms.txt">llms.txt</a></div></nav></div></footer>`;
 
+  // v5 handoff header. Form wiring (vs design <label>) is an allowed difference.
   const designHeader = `<header class="hdr"><div class="wrap">
     <a class="logo" href="/" aria-label="AIskimo home"><img src="${escapeHtml(logoSrc)}" alt="">AIskimo</a>
     <form class="hs" action="/search" method="get" role="search" data-typeahead data-header-search>

@@ -4,7 +4,9 @@ import {
   dedupeImportCandidates,
   ensureImportDescription,
   importDedupeKey,
+  listingUrlsMatch,
   normalizeGithubRepoUrl,
+  normalizeListingUrlKey,
   retryAfterMs,
 } from './importSources';
 import { fetchMcpRegistryCandidates } from './mcpRegistryImport';
@@ -26,6 +28,55 @@ describe('normalizeGithubRepoUrl', () => {
     expect(normalizeGithubRepoUrl('https://example.com/x')).toBeNull();
     expect(normalizeGithubRepoUrl('https://github.com/topics/mcp')).toBeNull();
     expect(normalizeGithubRepoUrl('')).toBeNull();
+  });
+});
+
+describe('normalizeListingUrlKey (check-before-install matching)', () => {
+  const e2bKey = 'github.com/e2b-dev/e2b';
+
+  it('lowercases host and GitHub owner/repo', () => {
+    expect(normalizeListingUrlKey('https://GitHub.com/E2B-Dev/E2B')).toBe(e2bKey);
+    expect(normalizeListingUrlKey('https://github.com/e2b-dev/e2b')).toBe(e2bKey);
+  });
+
+  it('strips trailing slash, .git, query, fragment, and www.', () => {
+    expect(normalizeListingUrlKey('https://www.github.com/e2b-dev/e2b/')).toBe(e2bKey);
+    expect(normalizeListingUrlKey('https://github.com/e2b-dev/e2b.git')).toBe(e2bKey);
+    expect(normalizeListingUrlKey('https://github.com/e2b-dev/e2b?utm=1#readme')).toBe(e2bKey);
+  });
+
+  it('treats http and https the same', () => {
+    expect(normalizeListingUrlKey('http://github.com/e2b-dev/e2b')).toBe(e2bKey);
+    expect(normalizeListingUrlKey('https://github.com/e2b-dev/e2b')).toBe(e2bKey);
+  });
+
+  it('matches npm package names case-insensitively', () => {
+    const key = 'npmjs.com/package/@modelcontextprotocol/sdk';
+    expect(normalizeListingUrlKey('https://www.npmjs.com/package/@ModelContextProtocol/SDK')).toBe(
+      key,
+    );
+    expect(normalizeListingUrlKey('https://npmjs.com/package/@modelcontextprotocol/sdk/')).toBe(key);
+  });
+
+  it('matches PyPI package names case-insensitively', () => {
+    const key = 'pypi.org/project/mcp';
+    expect(normalizeListingUrlKey('https://pypi.org/project/MCP/')).toBe(key);
+    expect(normalizeListingUrlKey('http://www.pypi.org/project/mcp')).toBe(key);
+  });
+
+  it('matches bare domains and scheme-less host/path', () => {
+    expect(normalizeListingUrlKey('e2b.dev')).toBe('e2b.dev');
+    expect(normalizeListingUrlKey('https://www.e2b.dev/')).toBe('e2b.dev');
+    expect(normalizeListingUrlKey('github.com/e2b-dev/E2B')).toBe(e2bKey);
+  });
+
+  it('listingUrlsMatch covers the e2b casing regression', () => {
+    expect(
+      listingUrlsMatch('https://github.com/e2b-dev/e2b', 'https://github.com/e2b-dev/E2B'),
+    ).toBe(true);
+    expect(listingUrlsMatch('https://github.com/e2b-dev/e2b', 'http://www.github.com/e2b-dev/e2b.git')).toBe(
+      true,
+    );
   });
 });
 
