@@ -116,6 +116,7 @@ describe('comparePairsCache', () => {
     expect(pair?.b.slug).toBe('beta');
     expect(pair?.a.trust?.checks?.some((c) => c.id === 'permissions')).toBe(true);
     expect(await kv.get(comparePairKvKey('alpha', 'beta'))).toBeTruthy();
+    expect([...kv.store.keys()].filter((k) => k.startsWith('compare:v2:')).length).toBe(1 + 32 + 32);
 
     const shard = await loadCompareListingShard(kv, 'alpha');
     expect(shard?.listing.slug).toBe('alpha');
@@ -155,8 +156,65 @@ describe('comparePairsCache', () => {
     ];
     const kv = createMemoryCacheKv();
     const stored = await buildAndStoreComparePairsIndex(kv, pool, undefined, { shards: false });
-    expect(stored.keys).toEqual(['compare:v1:index']);
+    expect(stored.keys).toEqual(['compare:v2:index']);
     expect(await loadComparePairShard(kv, 'alpha', 'beta')).toBeNull();
     expect(await isAllowedComparePairFromKv(kv, 'alpha', 'beta')).toBe(true);
+  });
+
+  it('stays under Free-plan write budget for a catalogue-sized first fill and 0 on no-change', async () => {
+    clearComparePairsMemo();
+    const pool = Array.from({ length: 271 }, (_, i) =>
+      listing(`tool-${i + 1}`, scored(i % 2 === 0 ? 'strong' : 'good', 60 + (i % 30), i % 3 === 0 ? 'pass' : 'warn')),
+    );
+    const kv = createMemoryCacheKv();
+    const first = await buildAndStoreComparePairsIndex(kv, pool, undefined, { shards: true });
+    expect(first.puts).toBe(1 + 32 + 32);
+    expect(first.puts).toBeLessThan(1000);
+    const second = await buildAndStoreComparePairsIndex(kv, pool, undefined, { shards: true });
+    expect(second.puts).toBe(0);
+    expect(second.skipped).toBe(1 + 32 + 32);
+  });
+
+  it('treats a generation mismatch as stale and ignores leftover pair bodies', async () => {
+    clearComparePairsMemo();
+    const a = listing('alpha', scored('strong', 88, 'pass'));
+    const b = listing('beta', scored('good', 70, 'warn'));
+    const kv = createMemoryCacheKv();
+    await buildAndStoreComparePairsIndex(kv, [a, b], undefined, { shards: true });
+    const pairKey = comparePairKvKey('alpha', 'beta');
+    const bucket = JSON.parse((await kv.get(pairKey))!);
+    const id = Object.keys(bucket.entries)[0]!;
+    bucket.entries[id].hash = 'deadbeef';
+    await kv.put(pairKey, JSON.stringify(bucket));
+    clearComparePairsMemo();
+    expect(await loadComparePairShard(kv, 'alpha', 'beta')).toBeNull();
+  });
+
+  it('does not serve a removed listing or a pair dropped from the index', async () => {
+    clearComparePairsMemo();
+    const a = listing('alpha', scored('strong', 88, 'pass'));
+    const b = listing('beta', scored('good', 70, 'warn'));
+    const kv = createMemoryCacheKv();
+    await buildAndStoreComparePairsIndex(kv, [a, b], undefined, { shards: true });
+    await buildAndStoreComparePairsIndex(kv, [a], undefined, { shards: true });
+    clearComparePairsMemo();
+    expect(await loadCompareListingShard(kv, 'beta')).toBeNull();
+    expect(await loadComparePairShard(kv, 'alpha', 'beta')).toBeNull();
+    expect(await isAllowedComparePairFromKv(kv, 'alpha', 'beta')).toBe(false);
+  });
+
+  it('picks up a score change on the next fill', async () => {
+    clearComparePairsMemo();
+    const a = listing('alpha', scored('strong', 88, 'pass'));
+    const b = listing('beta', scored('good', 70, 'warn'));
+    const kv = createMemoryCacheKv();
+    await buildAndStoreComparePairsIndex(kv, [a, b], undefined, { shards: true });
+    const updated = listing('alpha', scored('good', 61, 'warn'));
+    const result = await buildAndStoreComparePairsIndex(kv, [updated, b], undefined, { shards: true });
+    expect(result.puts).toBeGreaterThan(0);
+    expect(result.puts).toBeLessThan(1 + 32 + 32);
+    clearComparePairsMemo();
+    const shard = await loadCompareListingShard(kv, 'alpha');
+    expect(shard?.listing.trust?.security.score).toBe(61);
   });
 });

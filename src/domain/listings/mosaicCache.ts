@@ -126,11 +126,13 @@ export function ssrCacheHeaders(cacheStatus: 'HIT' | 'MISS', cacheSeconds = 60):
  */
 export function ssrEdgeCacheHeaders(
   cacheStatus: 'HIT' | 'MISS',
-  opts?: { noindex?: boolean; serverTiming?: string },
+  opts?: { noindex?: boolean; serverTiming?: string; ttlSeconds?: number; swrSeconds?: number },
 ): Record<string, string> {
+  const sMax = opts?.ttlSeconds ?? EDGE_HTML_TTL_SECONDS;
+  const swr = opts?.swrSeconds ?? 86400;
   const headers: Record<string, string> = {
     'content-type': 'text/html; charset=utf-8',
-    'cache-control': `public, max-age=60, s-maxage=${EDGE_HTML_TTL_SECONDS}, stale-while-revalidate=86400`,
+    'cache-control': `public, max-age=60, s-maxage=${sMax}, stale-while-revalidate=${swr}`,
     'x-aiskimo-cache': cacheStatus,
   };
   if (opts?.noindex) headers['X-Robots-Tag'] = 'noindex, follow';

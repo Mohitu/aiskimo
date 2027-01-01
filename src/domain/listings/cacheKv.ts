@@ -19,7 +19,11 @@ export type CacheKvListResult = {
 export interface CacheKv {
   get(key: string): Promise<string | null>;
   getWithMetadata(key: string): Promise<CacheKvGetResult>;
-  put(key: string, value: string, options?: { metadata?: CacheKvMetadata }): Promise<void>;
+  put(
+    key: string,
+    value: string,
+    options?: { metadata?: CacheKvMetadata; expirationTtl?: number },
+  ): Promise<void>;
   list?(options: {
     prefix: string;
     cursor?: string;
@@ -44,6 +48,7 @@ export function createMemoryCacheKv(): CacheKv & {
     },
     async put(key, value, options) {
       store.set(key, { value, metadata: options?.metadata ?? null });
+      void options?.expirationTtl;
     },
     async list(options) {
       const keys = [...store.keys()]
@@ -88,7 +93,11 @@ export function asCacheKv(ns: unknown): CacheKv | undefined {
       key: string,
       opts?: { type: string },
     ) => Promise<{ value: string | null; metadata: unknown }>;
-    put: (key: string, value: string, options?: { metadata?: unknown }) => Promise<void>;
+    put: (
+      key: string,
+      value: string,
+      options?: { metadata?: unknown; expirationTtl?: number },
+    ) => Promise<void>;
     list?: (options: {
       prefix: string;
       cursor?: string;

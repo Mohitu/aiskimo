@@ -84,10 +84,15 @@ export async function buildAndStoreScaleHubs(
     if (changed) puts = 1;
     else skipped = 1;
   } else {
-    await kv.put(SCALE_HUB_KV_HTML, body, {
-      metadata: { builtAt, n: String(Object.keys(map).length), kind: 'scale-hubs' },
-    });
-    puts = 1;
+    const existing = await kv.get(SCALE_HUB_KV_HTML);
+    if (existing === body) {
+      skipped = 1;
+    } else {
+      await kv.put(SCALE_HUB_KV_HTML, body, {
+        metadata: { builtAt, n: String(Object.keys(map).length), kind: 'scale-hubs' },
+      });
+      puts = 1;
+    }
   }
   memo = { at: Date.now(), map };
   return { keys: [SCALE_HUB_KV_HTML], puts, skipped, paths: Object.keys(map).length };

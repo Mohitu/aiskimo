@@ -63,7 +63,7 @@ describe('SEO cache rebuild write budget (Round 10b)', () => {
     // https://developers.cloudflare.com/kv/platform/pricing/
     expect(KV_FREE_WRITES_PER_DAY).toBe(1_000);
     expect(SEO_CACHE_WRITE_WARN).toBe(800);
-    expect(SEO_CACHE_MAX_WRITES_PER_REBUILD).toBe(24);
+    expect(SEO_CACHE_MAX_WRITES_PER_REBUILD).toBe(120);
     expect(SEO_REBUILD_DEBOUNCE_MS).toBe(15 * 60 * 1000);
   });
 
@@ -224,8 +224,11 @@ describe('SEO cache rebuild write budget (Round 10b)', () => {
     expect(result.keys.some((k) => k.startsWith(REQUEST_SPEED_CACHE_KEYS.comparePairPrefix))).toBe(
       true,
     );
+    expect(result.puts).toBeLessThan(200);
+    const again = await writeRequestSpeedCachesOnly(kv, 'https://aiskimo.com', listings);
+    expect(again.puts).toBe(0);
     expect(result.compareListings).toBeGreaterThan(0);
-    expect(result.keys.every((k) => k.startsWith('compare:v1:') || k.startsWith('text:v1:'))).toBe(
+    expect(result.keys.every((k) => k.startsWith('compare:v2:') || k.startsWith('text:v1:'))).toBe(
       true,
     );
     expect(await kv.get(REQUEST_SPEED_CACHE_KEYS.compareIndex)).toBeTruthy();

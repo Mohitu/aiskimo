@@ -14,8 +14,12 @@ export const KV_FREE_WRITES_PER_DAY = 1_000;
 /** Warn in logs / meta once daily writes exceed this soft budget. */
 export const SEO_CACHE_WRITE_WARN = 800;
 
-/** Hard ceiling for puts in one full rebuild at current catalogue size. */
-export const SEO_CACHE_MAX_WRITES_PER_REBUILD = 24;
+/**
+ * Hard ceiling for puts in one full rebuild at current catalogue size.
+ * Compare shards are hash-bucketed (~65 keys) so a first rebuild still fits
+ * well under the Free-plan 1,000 writes/day cap.
+ */
+export const SEO_CACHE_MAX_WRITES_PER_REBUILD = 120;
 
 /** Post-rescan debounce window. */
 export const SEO_REBUILD_DEBOUNCE_MS = 15 * 60 * 1000;
@@ -55,7 +59,12 @@ export function contentHash(body: string): string {
 }
 
 export type KvWriteGate = {
-  putIfChanged(key: string, value: string, metadata?: CacheKvMetadata): Promise<boolean>;
+  putIfChanged(
+    key: string,
+    value: string,
+    metadata?: CacheKvMetadata,
+    opts?: { expirationTtl?: number },
+  ): Promise<boolean>;
   readonly putCount: number;
   readonly skippedCount: number;
   readonly pendingHashes: Record<string, string>;
@@ -130,13 +139,16 @@ export async function openKvWriteGate(kv: CacheKv, now = new Date()): Promise<Op
     get pendingHashes() {
       return pendingHashes;
     },
-    async putIfChanged(key, value, metadata) {
+    async putIfChanged(key, value, metadata, opts) {
       const hash = contentHash(value);
       if (pendingHashes[key] === hash) {
         skippedCount += 1;
         return false;
       }
-      await kv.put(key, value, metadata ? { metadata } : undefined);
+      await kv.put(key, value, {
+        ...(metadata ? { metadata } : {}),
+        ...(opts?.expirationTtl ? { expirationTtl: opts.expirationTtl } : {}),
+      });
       pendingHashes[key] = hash;
       putCount += 1;
       dirty = true;

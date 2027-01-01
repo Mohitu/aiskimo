@@ -52,9 +52,10 @@ import {
 } from '../../src/domain/listings/seoCacheRebuild';
 import {
   isAllowedComparePairFromKv,
-  loadCompareListingShard,
+  loadCompareGeneration,
+  loadCompareListingShardDetailed,
   loadCompareListingsBySlug,
-  loadComparePairShard,
+  loadComparePairShardDetailed,
   loadComparePeerSlugs,
 } from '../../src/domain/listings/comparePairsCache';
 import { createTimingTracker } from '../../src/domain/listings/serverTiming';
@@ -1963,23 +1964,27 @@ export default {
           const timing = createTimingTracker();
           const kv = asCacheKv(env.AISKIMO_CACHE);
           const cache = edgeCache();
+          timing.mark('kv');
+          const gen = (await loadCompareGeneration(kv)) ?? 'stale';
+          timing.end('kv');
           const cached = await getCachedSsrPage(
             cache,
-            `page:url:${path}`,
+            `page:url:${path}:g:${gen}`,
             async () => {
               timing.mark('kv');
-              const shard = await loadCompareListingShard(kv, isSafeSlug);
+              const loaded = await loadCompareListingShardDetailed(kv, isSafeSlug);
               timing.end('kv');
-              if (shard && shard.listing.status === 'published') {
+              if (loaded.status === 'disallowed') return '';
+              if (loaded.status === 'hit' && loaded.value.listing.status === 'published') {
                 timing.mark('render');
-                const htmlBody = renderIsSafePage(pub, shard.listing, [
-                  shard.listing,
-                  ...shard.peers,
+                const htmlBody = renderIsSafePage(pub, loaded.value.listing, [
+                  loaded.value.listing,
+                  ...loaded.value.peers,
                 ]);
                 timing.end('render');
                 return htmlBody;
               }
-              // Cold fallback: Hyperdrive only when shards are missing.
+              // Stale / missing shard: Hyperdrive fallback so score changes still render.
               timing.mark('db');
               const db = requireSql();
               const listing = await getBySlug(db, isSafeSlug);
@@ -2019,6 +2024,8 @@ export default {
             headers: ssrEdgeCacheHeaders(cached.cacheStatus, {
               noindex: true,
               serverTiming: timing.header(),
+              ttlSeconds: 120,
+              swrSeconds: 30,
             }),
           });
           await logRequest(env, req, path, 200, 'ssr');
@@ -2040,19 +2047,23 @@ export default {
           const timing = createTimingTracker();
           const kv = asCacheKv(env.AISKIMO_CACHE);
           const cache = edgeCache();
+          timing.mark('kv');
+          const gen = (await loadCompareGeneration(kv)) ?? 'stale';
+          timing.end('kv');
           const cached = await getCachedSsrPage(
             cache,
-            `page:url:${path}`,
+            `page:url:${path}:g:${gen}`,
             async () => {
               timing.mark('kv');
-              const shard = await loadComparePairShard(kv, compareSlugs.a, compareSlugs.b);
+              const loaded = await loadComparePairShardDetailed(kv, compareSlugs.a, compareSlugs.b);
               timing.end('kv');
-              if (shard) {
+              if (loaded.status === 'disallowed') return '';
+              if (loaded.status === 'hit') {
                 timing.mark('render');
-                const htmlBody = renderComparePage(pub, shard.a, shard.b, [
-                  shard.a,
-                  shard.b,
-                  ...shard.related,
+                const htmlBody = renderComparePage(pub, loaded.value.a, loaded.value.b, [
+                  loaded.value.a,
+                  loaded.value.b,
+                  ...loaded.value.related,
                 ]);
                 timing.end('render');
                 return htmlBody;
@@ -2120,6 +2131,8 @@ export default {
             status: 200,
             headers: ssrEdgeCacheHeaders(cached.cacheStatus, {
               serverTiming: timing.header(),
+              ttlSeconds: 120,
+              swrSeconds: 30,
             }),
           });
           await logRequest(env, req, path, 200, 'ssr');

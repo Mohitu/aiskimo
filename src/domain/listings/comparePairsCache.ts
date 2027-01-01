@@ -1,17 +1,21 @@
 /**
  * Precomputed compare / is-safe payloads for Workers KV (AISKIMO_CACHE).
  *
- * Request path prefers tiny per-pair / per-listing shards so we never parse the
- * full catalogue index on every hit:
- *   compare:v1:pair:<a>-vs-<b>
- *   compare:v1:listing:<slug>
+ * Free-plan KV is 1,000 writes/day, so we do not store one key per pair/listing.
+ * Bodies live in hash buckets; a small index carries the catalogue generation:
+ *   compare:v2:index
+ *   compare:v2:listing-b:<0..31>
+ *   compare:v2:pair-b:<0..31>
  *
- * A light index (pairs + byListing only) remains for allow-checks / sitemap.
+ * Readers treat a missing, expired, or generation-mismatched bucket as stale
+ * and fall back to DB. Disallowed / removed slugs are decided from the index,
+ * never from leftover bucket bodies.
  */
 
 import type { Listing } from './types';
 import type { CacheKv } from './cacheKv';
 import type { KvWriteGate } from './kvWriteGate';
+import { contentHash } from './kvWriteGate';
 import type { CheckResult, DualTrustReport } from '@/domain/trust/types';
 import {
   buildComparePairs,
@@ -21,49 +25,123 @@ import {
   type ComparePair,
 } from './scalePages';
 
-export const COMPARE_KV_PREFIX = 'compare:v1:';
+export const COMPARE_KV_PREFIX = 'compare:v2:';
 export const COMPARE_KV_INDEX = `${COMPARE_KV_PREFIX}index`;
+export const COMPARE_KV_LISTING_BUCKET_PREFIX = `${COMPARE_KV_PREFIX}listing-b:`;
+export const COMPARE_KV_PAIR_BUCKET_PREFIX = `${COMPARE_KV_PREFIX}pair-b:`;
+/** @deprecated v1 per-slug / per-pair keys; readers ignore them. */
 export const COMPARE_KV_PAIR_PREFIX = `${COMPARE_KV_PREFIX}pair:`;
+/** @deprecated v1 per-slug keys; readers ignore them. */
 export const COMPARE_KV_LISTING_PREFIX = `${COMPARE_KV_PREFIX}listing:`;
 
-/** Light index: pair keys + peer slug map. No listing bodies. */
+export const COMPARE_LISTING_BUCKETS = 32;
+export const COMPARE_PAIR_BUCKETS = 32;
+/** KV expirationTtl. Missing/expired keys fall back to DB. */
+export const COMPARE_KV_TTL_SECONDS = 48 * 60 * 60;
+/** Isolate memo for the light index (short so score changes show up quickly). */
+const ISOLATE_TTL_MS = 60 * 1000;
+
 export type ComparePairsIndex = {
+  gen: string;
+  builtAt: string;
+  ttlSeconds: number;
   pairs: string[];
   byListing: Record<string, string[]>;
-  /** @deprecated Prefer shards; kept for older readers during rollout. */
+  published: string[];
+  /** Per-slug body hash so one rescan rewrites only touched buckets. */
+  listingHashes: Record<string, string>;
+  pairHashes: Record<string, string>;
+  /** @deprecated Prefer buckets; kept for older readers during rollout. */
   listings?: Record<string, Listing>;
 };
 
 export type CompareListingShard = {
   listing: Listing;
   peers: Listing[];
+  hash: string;
 };
 
 export type ComparePairShard = {
   a: Listing;
   b: Listing;
   related: Listing[];
+  hash: string;
 };
 
-const ISOLATE_TTL_MS = 5 * 60 * 1000;
+type ListingBucket = { entries: Record<string, CompareListingShard> };
+type PairBucket = { entries: Record<string, ComparePairShard> };
 
-type Memo = { at: number; index: ComparePairsIndex; set: Set<string> };
+export type CompareShardLoad<T> =
+  | { status: 'hit'; gen: string; value: T }
+  | { status: 'disallowed'; gen: string }
+  | { status: 'stale'; gen: string | null }
+  | { status: 'miss'; gen: string | null };
+
+const ISOLATE_BUCKET_TTL_MS = 60 * 1000;
+
+type Memo = { at: number; index: ComparePairsIndex; set: Set<string>; published: Set<string> };
 let memo: Memo | null = null;
+const listingBucketMemo = new Map<string, { at: number; bucket: ListingBucket }>();
+const pairBucketMemo = new Map<string, { at: number; bucket: PairBucket }>();
 
 /** Test helper. */
 export function clearComparePairsMemo(): void {
   memo = null;
+  listingBucketMemo.clear();
+  pairBucketMemo.clear();
 }
 
-/** KV key for one allowed compare pair (canonical slug order). */
-export function comparePairKvKey(aSlug: string, bSlug: string): string {
+/** Stable bucket id 0..n-1 (FNV-1a). */
+export function compareBucketIndex(key: string, buckets: number): number {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) % buckets;
+}
+
+export function compareListingBucketKey(slug: string): string {
+  return `${COMPARE_KV_LISTING_BUCKET_PREFIX}${compareBucketIndex(slug, COMPARE_LISTING_BUCKETS)}`;
+}
+
+export function comparePairBucketKey(aSlug: string, bSlug: string): string {
   const [left, right] = aSlug.localeCompare(bSlug) <= 0 ? [aSlug, bSlug] : [bSlug, aSlug];
-  return `${COMPARE_KV_PAIR_PREFIX}${left}-vs-${right}`;
+  return `${COMPARE_KV_PAIR_BUCKET_PREFIX}${compareBucketIndex(`${left}|${right}`, COMPARE_PAIR_BUCKETS)}`;
 }
 
-/** KV key for one listing shard (subject + peer bodies). */
+/** Canonical pair body id inside a bucket. */
+export function comparePairEntryId(aSlug: string, bSlug: string): string {
+  const [left, right] = aSlug.localeCompare(bSlug) <= 0 ? [aSlug, bSlug] : [bSlug, aSlug];
+  return `${left}|${right}`;
+}
+
+/** @deprecated Use comparePairBucketKey. Kept so older tests can name a pair. */
+export function comparePairKvKey(aSlug: string, bSlug: string): string {
+  return comparePairBucketKey(aSlug, bSlug);
+}
+
+/** @deprecated Use compareListingBucketKey. */
 export function compareListingKvKey(slug: string): string {
-  return `${COMPARE_KV_LISTING_PREFIX}${slug}`;
+  return compareListingBucketKey(slug);
+}
+
+/** Generation fingerprint: published slugs + scores + checked/updated times. */
+export function catalogueGeneration(listings: Listing[]): string {
+  const rows = listings
+    .filter((l) => l.status === 'published')
+    .map((l) =>
+      [
+        l.slug,
+        l.updatedAt,
+        l.trust?.checkedAt ?? '',
+        l.trust?.security.score ?? '',
+        l.trust?.trust.score ?? '',
+        l.trust?.label ?? '',
+      ].join('|'),
+    )
+    .sort();
+  return contentHash(rows.join('\n'));
 }
 
 /**
@@ -125,34 +203,57 @@ function slimCheck(check: CheckResult): CheckResult {
   };
 }
 
-export function buildComparePairsIndex(listings: Listing[]): ComparePairsIndex {
+export function buildComparePairsIndex(listings: Listing[], builtAt = new Date().toISOString()): ComparePairsIndex {
+  const published = listings.filter((l) => l.status === 'published');
   const pairs = buildComparePairs(listings);
   const byListing = buildComparePeersByListing(listings);
   return {
+    gen: catalogueGeneration(listings),
+    builtAt,
+    ttlSeconds: COMPARE_KV_TTL_SECONDS,
     pairs: pairs.map((p) => comparePairKey(p.a, p.b)),
     byListing,
+    published: published.map((l) => l.slug).sort(),
+    listingHashes: {},
+    pairHashes: {},
   };
 }
 
-function buildShards(listings: Listing[]): {
+function buildBuckets(listings: Listing[], builtAt: string): {
   index: ComparePairsIndex;
-  listingShards: Map<string, CompareListingShard>;
-  pairShards: Map<string, ComparePairShard>;
+  listingBuckets: ListingBucket[];
+  pairBuckets: PairBucket[];
+  listingCount: number;
+  pairCount: number;
 } {
-  const index = buildComparePairsIndex(listings);
+  const index = buildComparePairsIndex(listings, builtAt);
   const bySlug = new Map(
     listings.filter((l) => l.status === 'published').map((l) => [l.slug, slimListingForCompare(l)]),
   );
-  const listingShards = new Map<string, CompareListingShard>();
-  for (const [slug, peers] of Object.entries(index.byListing)) {
+  const listingBuckets: ListingBucket[] = Array.from({ length: COMPARE_LISTING_BUCKETS }, () => ({
+    entries: {},
+  }));
+  const putListing = (slug: string, peers: Listing[]) => {
     const subject = bySlug.get(slug);
-    if (!subject) continue;
-    listingShards.set(slug, {
-      listing: subject,
-      peers: peers.map((p) => bySlug.get(p)).filter((row): row is Listing => Boolean(row)),
-    });
+    if (!subject) return;
+    const shard: CompareListingShard = { listing: subject, peers, hash: '' };
+    shard.hash = contentHash(JSON.stringify({ listing: shard.listing, peers: shard.peers }));
+    index.listingHashes[slug] = shard.hash;
+    listingBuckets[compareBucketIndex(slug, COMPARE_LISTING_BUCKETS)]!.entries[slug] = shard;
+  };
+  for (const [slug, peers] of Object.entries(index.byListing)) {
+    putListing(
+      slug,
+      peers.map((p) => bySlug.get(p)).filter((row): row is Listing => Boolean(row)),
+    );
   }
-  const pairShards = new Map<string, ComparePairShard>();
+  for (const slug of index.published) {
+    if (index.listingHashes[slug]) continue;
+    putListing(slug, []);
+  }
+  const pairBuckets: PairBucket[] = Array.from({ length: COMPARE_PAIR_BUCKETS }, () => ({
+    entries: {},
+  }));
   for (const key of index.pairs) {
     const [aSlug, bSlug] = key.split('|');
     if (!aSlug || !bSlug) continue;
@@ -160,13 +261,20 @@ function buildShards(listings: Listing[]): {
     const b = bySlug.get(bSlug);
     if (!a || !b) continue;
     const relatedSlugs = (index.byListing[aSlug] ?? []).filter((s) => s !== bSlug).slice(0, 4);
-    pairShards.set(comparePairKvKey(aSlug, bSlug), {
+    const id = comparePairEntryId(aSlug, bSlug);
+    const shard: ComparePairShard = {
       a,
       b,
       related: relatedSlugs.map((s) => bySlug.get(s)).filter((row): row is Listing => Boolean(row)),
-    });
+      hash: '',
+    };
+    shard.hash = contentHash(JSON.stringify({ a: shard.a, b: shard.b, related: shard.related }));
+    index.pairHashes[id] = shard.hash;
+    pairBuckets[compareBucketIndex(id, COMPARE_PAIR_BUCKETS)]!.entries[id] = shard;
   }
-  return { index, listingShards, pairShards };
+  const listingCount = listingBuckets.reduce((n, b) => n + Object.keys(b.entries).length, 0);
+  const pairCount = pairBuckets.reduce((n, b) => n + Object.keys(b.entries).length, 0);
+  return { index, listingBuckets, pairBuckets, listingCount, pairCount };
 }
 
 async function putBody(
@@ -175,12 +283,19 @@ async function putBody(
   body: string,
   meta: Record<string, string>,
   gate?: KvWriteGate,
+  force = false,
 ): Promise<'put' | 'skip'> {
-  if (gate) {
-    const changed = await gate.putIfChanged(key, body, meta);
+  if (!force && gate) {
+    const changed = await gate.putIfChanged(key, body, meta, {
+      expirationTtl: COMPARE_KV_TTL_SECONDS,
+    });
     return changed ? 'put' : 'skip';
   }
-  await kv.put(key, body, { metadata: meta });
+  if (!force) {
+    const existing = await kv.get(key);
+    if (existing === body) return 'skip';
+  }
+  await kv.put(key, body, { metadata: meta, expirationTtl: COMPARE_KV_TTL_SECONDS });
   return 'put';
 }
 
@@ -190,12 +305,12 @@ export type CompareStoreResult = {
   listings: number;
   puts: number;
   skipped: number;
+  gen: string;
 };
 
 /**
- * Write light index (+ optional per-pair / per-listing shards).
- * Gated SEO rebuilds default to index-only to stay under Free-plan write caps.
- * Preview `writeRequestSpeedCachesOnly` passes `{ shards: true }`.
+ * Write light index plus listing/pair buckets.
+ * `shards: false` writes the index only (legacy callers).
  */
 export async function buildAndStoreComparePairsIndex(
   kv: CacheKv,
@@ -203,9 +318,25 @@ export async function buildAndStoreComparePairsIndex(
   gate?: KvWriteGate,
   opts?: { shards?: boolean },
 ): Promise<CompareStoreResult> {
-  const writeShards = opts?.shards === true || (!gate && opts?.shards !== false);
-  const built = buildShards(listings);
-  const builtAt = new Date().toISOString();
+  const writeShards = opts?.shards !== false;
+  const gen = catalogueGeneration(listings);
+  let builtAt = new Date().toISOString();
+  let refreshTtl = false;
+  try {
+    const prevRaw = await kv.get(COMPARE_KV_INDEX);
+    if (prevRaw) {
+      const prev = JSON.parse(prevRaw) as ComparePairsIndex;
+      const ageMs = Date.now() - Date.parse(prev.builtAt || '');
+      if (Number.isFinite(ageMs) && ageMs >= 24 * 60 * 60 * 1000) refreshTtl = true;
+      // Reuse builtAt so unchanged bodies skip; refresh TTL once a day.
+      else if (prev?.gen === gen && Number.isFinite(ageMs)) {
+        builtAt = prev.builtAt;
+      }
+    }
+  } catch {
+    /* rebuild builtAt */
+  }
+  const built = buildBuckets(listings, builtAt);
   const keys: string[] = [];
   let puts = 0;
   let skipped = 0;
@@ -215,34 +346,38 @@ export async function buildAndStoreComparePairsIndex(
     kv,
     COMPARE_KV_INDEX,
     indexBody,
-    { builtAt, n: String(built.index.pairs.length), kind: 'compare-index' },
+    { builtAt, n: String(built.index.pairs.length), kind: 'compare-index', gen: built.index.gen },
     gate,
+    refreshTtl,
   );
   keys.push(COMPARE_KV_INDEX);
   if (indexResult === 'put') puts += 1;
   else skipped += 1;
 
   if (writeShards) {
-    for (const [slug, shard] of built.listingShards) {
-      const key = compareListingKvKey(slug);
+    for (let i = 0; i < COMPARE_LISTING_BUCKETS; i++) {
+      const key = `${COMPARE_KV_LISTING_BUCKET_PREFIX}${i}`;
       const result = await putBody(
         kv,
         key,
-        JSON.stringify(shard),
-        { builtAt, kind: 'compare-listing', slug },
+        JSON.stringify(built.listingBuckets[i]),
+        { builtAt, kind: 'compare-listing-bucket', gen: built.index.gen },
         gate,
+        refreshTtl,
       );
       keys.push(key);
       if (result === 'put') puts += 1;
       else skipped += 1;
     }
-    for (const [key, shard] of built.pairShards) {
+    for (let i = 0; i < COMPARE_PAIR_BUCKETS; i++) {
+      const key = `${COMPARE_KV_PAIR_BUCKET_PREFIX}${i}`;
       const result = await putBody(
         kv,
         key,
-        JSON.stringify(shard),
-        { builtAt, kind: 'compare-pair' },
+        JSON.stringify(built.pairBuckets[i]),
+        { builtAt, kind: 'compare-pair-bucket', gen: built.index.gen },
         gate,
+        refreshTtl,
       );
       keys.push(key);
       if (result === 'put') puts += 1;
@@ -250,19 +385,40 @@ export async function buildAndStoreComparePairsIndex(
     }
   }
 
-  memo = { at: Date.now(), index: built.index, set: new Set(built.index.pairs) };
+  memo = {
+    at: Date.now(),
+    index: built.index,
+    set: new Set(built.index.pairs),
+    published: new Set(built.index.published),
+  };
+  listingBucketMemo.clear();
+  pairBucketMemo.clear();
   return {
     keys,
-    pairs: built.index.pairs.length,
-    listings: built.listingShards.size,
+    pairs: built.pairCount,
+    listings: built.listingCount,
     puts,
     skipped,
+    gen: built.index.gen,
   };
+}
+
+function indexExpired(index: ComparePairsIndex, now = Date.now()): boolean {
+  const built = Date.parse(index.builtAt);
+  if (!Number.isFinite(built)) return true;
+  const ttlMs = (index.ttlSeconds || COMPARE_KV_TTL_SECONDS) * 1000;
+  return now - built > ttlMs;
 }
 
 async function readIndex(kv: CacheKv): Promise<Memo | null> {
   const now = Date.now();
-  if (memo && now - memo.at < ISOLATE_TTL_MS) return memo;
+  if (memo && now - memo.at < ISOLATE_TTL_MS) {
+    if (indexExpired(memo.index, now)) {
+      memo = null;
+      return null;
+    }
+    return memo;
+  }
   const raw = await kv.get(COMPARE_KV_INDEX);
   if (!raw) {
     memo = null;
@@ -272,75 +428,158 @@ async function readIndex(kv: CacheKv): Promise<Memo | null> {
     const parsed = JSON.parse(raw) as ComparePairsIndex;
     if (!Array.isArray(parsed?.pairs) || typeof parsed.byListing !== 'object') return null;
     const index: ComparePairsIndex = {
+      gen: typeof parsed.gen === 'string' ? parsed.gen : '',
+      builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : '',
+      ttlSeconds: Number(parsed.ttlSeconds) || COMPARE_KV_TTL_SECONDS,
       pairs: parsed.pairs,
       byListing: parsed.byListing ?? {},
+      published: Array.isArray(parsed.published) ? parsed.published : Object.keys(parsed.byListing ?? {}),
+      listingHashes: parsed.listingHashes && typeof parsed.listingHashes === 'object' ? parsed.listingHashes : {},
+      pairHashes: parsed.pairHashes && typeof parsed.pairHashes === 'object' ? parsed.pairHashes : {},
       listings: parsed.listings && typeof parsed.listings === 'object' ? parsed.listings : undefined,
     };
-    memo = { at: now, index, set: new Set(index.pairs) };
+    if (!index.gen || indexExpired(index, now)) {
+      memo = null;
+      return null;
+    }
+    memo = {
+      at: now,
+      index,
+      set: new Set(index.pairs),
+      published: new Set(index.published),
+    };
     return memo;
   } catch {
     return null;
   }
 }
 
-/** True when the pair is allowed. Prefer pair shard existence; fall back to light index. */
+async function readListingBucket(kv: CacheKv, key: string): Promise<ListingBucket | null> {
+  const now = Date.now();
+  const hit = listingBucketMemo.get(key);
+  if (hit && now - hit.at < ISOLATE_BUCKET_TTL_MS) return hit.bucket;
+  const raw = await kv.get(key);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as ListingBucket;
+    if (!parsed || typeof parsed.entries !== 'object') return null;
+    listingBucketMemo.set(key, { at: now, bucket: parsed });
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function readPairBucket(kv: CacheKv, key: string): Promise<PairBucket | null> {
+  const now = Date.now();
+  const hit = pairBucketMemo.get(key);
+  if (hit && now - hit.at < ISOLATE_BUCKET_TTL_MS) return hit.bucket;
+  const raw = await kv.get(key);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as PairBucket;
+    if (!parsed || typeof parsed.entries !== 'object') return null;
+    pairBucketMemo.set(key, { at: now, bucket: parsed });
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Current catalogue generation from the index, or null when missing/stale. */
+export async function loadCompareGeneration(kv: CacheKv | undefined): Promise<string | null> {
+  if (!kv) return null;
+  const hit = await readIndex(kv);
+  return hit?.index.gen ?? null;
+}
+
 export async function isAllowedComparePairFromKv(
   kv: CacheKv | undefined,
   aSlug: string,
   bSlug: string,
 ): Promise<boolean | null> {
   if (!kv) return null;
-  const pairKey = comparePairKvKey(aSlug, bSlug);
-  const pairRaw = await kv.get(pairKey);
-  if (pairRaw) return true;
   const hit = await readIndex(kv);
   if (!hit) return null;
   return hit.set.has(comparePairKey(aSlug, bSlug));
 }
 
-/** Load one listing shard (subject + peer bodies). Null when missing. */
+export async function loadCompareListingShardDetailed(
+  kv: CacheKv | undefined,
+  slug: string,
+): Promise<CompareShardLoad<CompareListingShard>> {
+  if (!kv || !slug) return { status: 'miss', gen: null };
+  const hit = await readIndex(kv);
+  if (!hit) return { status: 'stale', gen: null };
+  if (!hit.published.has(slug)) return { status: 'disallowed', gen: hit.index.gen };
+  const bucket = await readListingBucket(kv, compareListingBucketKey(slug));
+  if (!bucket) return { status: 'stale', gen: hit.index.gen };
+  const shard = bucket.entries[slug];
+  if (!shard?.listing?.slug) return { status: 'stale', gen: hit.index.gen };
+  if (hit.index.listingHashes[slug] && shard.hash !== hit.index.listingHashes[slug]) {
+    return { status: 'stale', gen: hit.index.gen };
+  }
+  return {
+    status: 'hit',
+    gen: hit.index.gen,
+    value: {
+      listing: shard.listing,
+      peers: Array.isArray(shard.peers) ? shard.peers : [],
+      hash: shard.hash || '',
+    },
+  };
+}
+
+export async function loadComparePairShardDetailed(
+  kv: CacheKv | undefined,
+  aSlug: string,
+  bSlug: string,
+): Promise<CompareShardLoad<ComparePairShard>> {
+  if (!kv) return { status: 'miss', gen: null };
+  const hit = await readIndex(kv);
+  if (!hit) return { status: 'stale', gen: null };
+  if (!hit.set.has(comparePairKey(aSlug, bSlug))) {
+    return { status: 'disallowed', gen: hit.index.gen };
+  }
+  const bucket = await readPairBucket(kv, comparePairBucketKey(aSlug, bSlug));
+  if (!bucket) return { status: 'stale', gen: hit.index.gen };
+  const id = comparePairEntryId(aSlug, bSlug);
+  const shard = bucket.entries[id];
+  if (!shard?.a?.slug || !shard?.b?.slug) return { status: 'stale', gen: hit.index.gen };
+  if (hit.index.pairHashes[id] && shard.hash !== hit.index.pairHashes[id]) {
+    return { status: 'stale', gen: hit.index.gen };
+  }
+  return {
+    status: 'hit',
+    gen: hit.index.gen,
+    value: {
+      a: shard.a,
+      b: shard.b,
+      related: Array.isArray(shard.related) ? shard.related : [],
+      hash: shard.hash || '',
+    },
+  };
+}
+
+/** Load one listing shard (subject + peer bodies). Null when missing, stale, or unpublished. */
 export async function loadCompareListingShard(
   kv: CacheKv | undefined,
   slug: string,
 ): Promise<CompareListingShard | null> {
-  if (!kv || !slug) return null;
-  const raw = await kv.get(compareListingKvKey(slug));
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as CompareListingShard;
-    if (!parsed?.listing?.slug) return null;
-    return {
-      listing: parsed.listing,
-      peers: Array.isArray(parsed.peers) ? parsed.peers : [],
-    };
-  } catch {
-    return null;
-  }
+  const row = await loadCompareListingShardDetailed(kv, slug);
+  return row.status === 'hit' ? row.value : null;
 }
 
-/** Load one pair shard for zero-DB compare render. Null when missing / disallowed. */
+/** Load one pair shard for zero-DB compare render. Null when missing, stale, or disallowed. */
 export async function loadComparePairShard(
   kv: CacheKv | undefined,
   aSlug: string,
   bSlug: string,
 ): Promise<ComparePairShard | null> {
-  if (!kv) return null;
-  const raw = await kv.get(comparePairKvKey(aSlug, bSlug));
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as ComparePairShard;
-    if (!parsed?.a?.slug || !parsed?.b?.slug) return null;
-    return {
-      a: parsed.a,
-      b: parsed.b,
-      related: Array.isArray(parsed.related) ? parsed.related : [],
-    };
-  } catch {
-    return null;
-  }
+  const row = await loadComparePairShardDetailed(kv, aSlug, bSlug);
+  return row.status === 'hit' ? row.value : null;
 }
 
-/** Peer slugs for one listing from the light index (or listing shard). */
 export async function loadComparePeerSlugs(
   kv: CacheKv | undefined,
   slug: string,
@@ -353,10 +592,6 @@ export async function loadComparePeerSlugs(
   return hit.index.byListing[slug] ?? [];
 }
 
-/**
- * Hydrate listings for the given slugs from listing shards (or legacy index bodies).
- * Returns null when nothing is available; missing slugs are omitted.
- */
 export async function loadCompareListingsBySlug(
   kv: CacheKv | undefined,
   slugs: string[],
@@ -372,7 +607,6 @@ export async function loadCompareListingsBySlug(
     if (shard) {
       any = true;
       out.push(shard.listing);
-      continue;
     }
   }
   if (any) return out;
@@ -393,7 +627,6 @@ export async function loadComparePairsIndex(
   return hit?.index ?? null;
 }
 
-/** Convert stored pairs back to ComparePair objects (for tests / debugging). */
 export function pairsFromIndex(index: ComparePairsIndex): ComparePair[] {
   return index.pairs.map((key) => {
     const [a, b] = key.split('|');
@@ -401,7 +634,11 @@ export function pairsFromIndex(index: ComparePairsIndex): ComparePair[] {
   });
 }
 
-/** Path used when naming pair shards (matches public compare URLs). */
 export function comparePairShardPath(a: string, b: string): string {
   return comparePath(a, b);
+}
+
+/** Expected first-fill compare key count (index + listing buckets + pair buckets). */
+export function compareSpeedCacheKeyCount(shards = true): number {
+  return shards ? 1 + COMPARE_LISTING_BUCKETS + COMPARE_PAIR_BUCKETS : 1;
 }

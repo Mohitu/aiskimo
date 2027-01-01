@@ -28,6 +28,7 @@ import {
   KV_FREE_WRITES_PER_DAY,
   SEO_CACHE_MAX_WRITES_PER_REBUILD,
   SEO_CACHE_WRITE_WARN,
+  SEO_META_KEY,
   SEO_REBUILD_DEBOUNCE_MS,
   openKvWriteGate,
 } from './kvWriteGate';
@@ -38,9 +39,9 @@ import { listIndexableGaugeDayKeys } from './threatGauge';
  * Does not touch sitemap:v1:*, alts:v1:*, lists:v1:*, or seo:v1:* that production reads.
  *
  * Keys written:
- * - compare:v1:index  (light pairs + byListing; no listing bodies)
- * - compare:v1:listing:<slug>  (subject + peer bodies for is-safe)
- * - compare:v1:pair:<a>-vs-<b>  (both sides + related peers for compare)
+ * - compare:v2:index  (pairs + byListing + catalogue generation; no listing bodies)
+ * - compare:v2:listing-b:<0-31>  (is-safe shards, hash buckets)
+ * - compare:v2:pair-b:<0-31>  (compare shards, hash buckets)
  * - text:v1:home:html
  * - text:v1:llms.txt
  * - text:v1:llms-full:<page>  (one key per llms-full page)
@@ -48,8 +49,8 @@ import { listIndexableGaugeDayKeys } from './threatGauge';
  */
 export const REQUEST_SPEED_CACHE_KEYS = {
   compareIndex: COMPARE_KV_INDEX,
-  compareListingPrefix: 'compare:v1:listing:',
-  comparePairPrefix: 'compare:v1:pair:',
+  compareListingPrefix: 'compare:v2:listing-b:',
+  comparePairPrefix: 'compare:v2:pair-b:',
   homeHtml: HOME_KV_HTML,
   llmsTxt: LLMS_KV_TXT,
   llmsFullPrefix: LLMS_FULL_KV_PREFIX,
@@ -133,9 +134,9 @@ export async function rebuildSeoCaches(
   );
   const alts = await buildAndStoreAltsCandidateIndex(kv, listings, opened.gate);
   const lists = await buildAndStoreOrderedListIds(kv, listings, opened.gate);
-  // Index-only under the SEO write gate (shards would blow Free-plan KV puts).
+  // Hash-bucketed shards: ~65 compare keys, gated so unchanged buckets skip.
   const compare = await buildAndStoreComparePairsIndex(kv, listings, opened.gate, {
-    shards: false,
+    shards: true,
   });
   const text = await buildAndStoreTextPages(kv, origin, listings, opened.gate);
   const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings, opened.gate);
@@ -169,30 +170,84 @@ export type RequestSpeedCacheWriteResult = {
   llmsFullPages: number;
   scaleHubPaths: number;
   puts: number;
+  skipped: number;
+  writesToday: number;
+  capped: boolean;
+  gen: string;
 };
 
+/** Per-run ceiling so a preview fill cannot eat the Free-plan day by itself. */
+export const REQUEST_SPEED_MAX_WRITES_PER_FILL = 120;
+
 /**
- * Preview / timing helper: write compare shards + home/llms + scale-hub caches.
- * Never opens the SEO write gate and never puts sitemap/alts/lists/seo meta.
+ * Preview / timing helper: write compare buckets + home/llms + scale-hub caches.
+ * Hash-skips unchanged bodies. Never puts sitemap/alts/lists/seo meta.
+ * Reads seo:v1:meta (read-only) and refuses the fill when remaining daily
+ * writes would drop below the Free-plan cap.
  */
 export async function writeRequestSpeedCachesOnly(
   kv: CacheKv,
   origin: string,
   listings: Listing[],
+  opts?: { now?: Date },
 ): Promise<RequestSpeedCacheWriteResult> {
+  const now = opts?.now ?? new Date();
+  const day = now.toISOString().slice(0, 10);
+  let writesToday = 0;
+  try {
+    const metaRaw = await kv.get(SEO_META_KEY);
+    if (metaRaw) {
+      const parsed = JSON.parse(metaRaw) as { day?: string; writesToday?: number };
+      if (parsed?.day === day) writesToday = Number(parsed.writesToday) || 0;
+    }
+  } catch {
+    writesToday = 0;
+  }
+  const remaining = Math.max(0, KV_FREE_WRITES_PER_DAY - writesToday);
+  if (remaining < 1) {
+    return {
+      keys: [],
+      comparePairs: 0,
+      compareListings: 0,
+      llmsFullPages: 0,
+      scaleHubPaths: 0,
+      puts: 0,
+      skipped: 0,
+      writesToday,
+      capped: true,
+      gen: '',
+    };
+  }
+
   const compare = await buildAndStoreComparePairsIndex(kv, listings, undefined, {
     shards: true,
   });
   const text = await buildAndStoreTextPages(kv, origin, listings);
   const scaleHubs = await buildAndStoreScaleHubs(kv, origin, listings);
+  const puts = compare.puts + text.puts + scaleHubs.puts;
+  const skipped = compare.skipped + text.skipped + scaleHubs.skipped;
   const keys = [...compare.keys, ...text.keys, ...scaleHubs.keys];
+  if (puts > REQUEST_SPEED_MAX_WRITES_PER_FILL || writesToday + puts > KV_FREE_WRITES_PER_DAY) {
+    console.warn(
+      JSON.stringify({
+        kind: 'request_speed_write_cap',
+        puts,
+        writesToday,
+        cap: REQUEST_SPEED_MAX_WRITES_PER_FILL,
+      }),
+    );
+  }
   return {
     keys,
     comparePairs: compare.pairs,
     compareListings: compare.listings,
     llmsFullPages: text.llmsFullPages,
     scaleHubPaths: scaleHubs.paths,
-    puts: compare.puts + text.puts + scaleHubs.puts,
+    puts,
+    skipped,
+    writesToday: writesToday + puts,
+    capped: puts > REQUEST_SPEED_MAX_WRITES_PER_FILL || writesToday + puts > KV_FREE_WRITES_PER_DAY,
+    gen: compare.gen,
   };
 }
 

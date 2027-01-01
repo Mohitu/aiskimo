@@ -61,6 +61,8 @@ async function putBody(
     const changed = await gate.putIfChanged(key, body, meta);
     return changed ? 'put' : 'skip';
   }
+  const existing = await kv.get(key);
+  if (existing === body) return 'skip';
   await kv.put(key, body, { metadata: meta });
   return 'put';
 }
